@@ -69,7 +69,15 @@ dl_dep = cc.find_library('dl', required: false)
 threads_dep = dependency('threads').partial_dependency(compile_args: false, link_args: true)
 zlib_dep = dependency('zlib')
 
-top_include = include_directories('src')
+top_include = include_directories('src', meson.project_build_root())
+
+# Generated build metadata shared with the Make/CMake builds upstream: the
+# same script writes coduomp_build_identity.h (CODUOMP_GIT_REVISION) into the
+# build directory, preserving its timestamp when the content is unchanged.
+build_identity_h = custom_target('coduomp_build_identity',
+  output: 'coduomp_build_identity.h',
+  command: [find_program('sh'), root + '/tools/build-identity.sh', root, '@OUTPUT@'],
+  build_by_default: true)
 
 # Source manifests live in meson/sources/*.txt.  They are one path per line so
 # they remain reviewable without turning meson.build into a thousand-line
@@ -285,14 +293,14 @@ if get_option('client')
   # the optimization flag, so those seven files compiled at -O0.  Keep the
   # observed output here; moving them into the hot library is a separate
   # performance change that should be measured on its own.
-  client_hot_lib = static_library('coduomp_client_hot', client_hot_c,
+  client_hot_lib = static_library('coduomp_client_hot', client_hot_c + build_identity_h,
     c_args: client_c_args + ['-O2', '-fno-strict-aliasing'],
     include_directories: top_include,
     dependencies: client_deps,
     pic: false)
 
   coduomp_client = executable('CoDUOMP',
-    client_rest_c + client_cxx,
+    client_rest_c + client_cxx + build_identity_h,
     c_args: client_c_args,
     cpp_args: client_cxx_args,
     include_directories: top_include,

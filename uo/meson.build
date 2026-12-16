@@ -8,7 +8,7 @@ cgame = shared_library('uo_cgame_mp_' + module_arch, cgame_c,
   install: true,
   install_dir: join_paths(get_option('bindir'), 'uo'))
 
-ui = shared_library('uo_ui_mp_' + module_arch, ui_c,
+ui = shared_library('uo_ui_mp_' + module_arch, ui_c + build_identity_h,
   c_args: ui_c_args,
   include_directories: top_include,
   dependencies: [m_dep],

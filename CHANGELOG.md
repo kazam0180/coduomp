@@ -11,6 +11,7 @@ This is a feature-oriented summary of lasting, user-visible differences from the
 - Local server map list limit increased to 2048
 - A client with an invalid CD key can join servers that do not request authorization. Servers that request it still reject the connection.
 - Restoring HUD defaults keeps the element's movement interpolation state.
+- Spectators can lock onto a player with persistent HUD status and wheel/button cycling, and render local X-ray silhouettes of other players (`cg_spectatorXray`, friendly/enemy colors distinguished) under private observer control.
 - Sound Options has independent Effects Volume and Music Volume sliders. The existing `mss_volume` cvar controls effects/SFX, and the new `musicVolume` cvar controls music; both use a 0-1 range, with 0 muting that category. There is no separate `sfxVolume` cvar. The retired `playMusic` switch is replaced by the music slider; existing effects-volume and music-mute preferences seed the first independent music setting.
 
 ### Server browser

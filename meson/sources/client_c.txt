@@ -24,7 +24,6 @@ src/animation/xmodel_assets.c
 src/animation/xmodel_endian.c
 src/animation/xmodel_lifecycle.c
 src/animation/xmodel_quaternion.c
-src/client/common/client_common.c
 src/client/common/client_legacy_crt.c
 src/client/common/localized_float.c
 src/client/engine/animation/dobj_core.c
@@ -61,6 +60,7 @@ src/client/engine/client/key_input.c
 src/client/engine/client/reliable_commands.c
 src/client/engine/client/screen.c
 src/client/engine/client/server_browser.c
+src/client/engine/client/server_favorites.c
 src/client/engine/client/server_commands.c
 src/client/engine/client/server_message_entities.c
 src/client/engine/client/snapshots.c
