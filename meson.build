@@ -69,7 +69,7 @@ dl_dep = cc.find_library('dl', required: false)
 threads_dep = dependency('threads').partial_dependency(compile_args: false, link_args: true)
 zlib_dep = dependency('zlib')
 
-top_include = include_directories('src', meson.project_build_root())
+top_include = include_directories('src', '.')
 
 # Generated build metadata shared with the Make/CMake builds upstream: the
 # same script writes coduomp_build_identity.h (CODUOMP_GIT_REVISION) into the
@@ -363,7 +363,7 @@ if get_option('client')
   clang = find_program('clang', required: false)
   if clang.found()
     run_target('ui-syntax-check',
-      command: [clang, '-fsyntax-only', '-I', root + '/src'] + ui_c_args + [
+      command: [clang, '-fsyntax-only', '-I', root + '/src', '-I', meson.project_build_root()] + ui_c_args + [
         # Clang 23 warns about three retained endian dispatch pointers that the
         # old clang did not flag.  The check is for width bugs, not dead code.
         '-Wno-unused-but-set-global',
