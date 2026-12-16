@@ -108,16 +108,18 @@ int32_t ThreadInfoCompare(const void *left, const void *right)
     return result;
 }
 
-float Scr_GetEntryUsage(script_variable_type_t type,
-                        VariableUnion value)
+WIDE_FLOAT Scr_GetEntryUsage(script_variable_type_t type,
+                              VariableUnion value)
 {
     uint16_t object = (uint16_t)value.payload;
 
     /* CoDUOMP.exe 0x00486891 compares the unmasked low type byte. */
     if ((uint8_t)type == SCRIPT_VAR_OBJECT &&
         GetVarType(object) == SCRIPT_VAR_ARRAY) {
-        /* Stock 0x80a940f adds 1.0 to the fild-exact count (no float cast). */
-        return Scr_GetObjectUsage(object) /
+        /* Stock 0x80a940f adds 1.0 to the fild-exact count (no float cast).
+         * CoDUOMP.exe 0x004868c6..0x004868d2 returns the quotient in st(0)
+         * without a binary32 store. */
+        return (WIDE_FLOAT)Scr_GetObjectUsage(object) /
                (script_variableNodes[object].payload.halves.valueOrRefCount + 1.0f);
     }
 
@@ -128,7 +130,7 @@ float Scr_GetEntryUsage(script_variable_type_t type,
  * store.  The long-double carrier preserves that unspilled x87 result for the
  * native evaluation. Windows likewise performs the expression without an
  * intervening binary32 spill and defines the maintained behavior. */
-long double
+WIDE_FLOAT
 Scr_GetEntryUsageForNode(script_variable_node_t *node)
 {
     return 1.0f + Scr_GetEntryUsage(
@@ -156,7 +158,11 @@ float Scr_GetObjectUsage(uint16_t object)
 
     for (uint16_t child = FindNextSibling(object);
          child != 0; child = FindNextSibling(child)) {
-        usage += Scr_GetEntryUsageForNode(&script_variableNodes[child]);
+        script_variable_node_t *node = &script_variableNodes[child];
+
+        /* CoDUOMP.exe 0x00486dab..0x00486de0 adds the unrounded entry
+         * quotient to usage, then 1.0, before the single binary32 store. */
+        usage = (Scr_GetEntryUsage((script_variable_type_t)(node->packedTypeIndex & SCRIPT_VARIABLE_NODE_TYPE_MASK), node->payload) + usage) + 1.0f;
     }
 
     return usage;
@@ -246,8 +252,8 @@ void Scr_DumpScriptThreads(void)
         script_usage_stack_signature_t *signature = &signatures[first];
         int32_t next = first;
         int32_t count = 0;
-        long double variableUsage = 0.0L;
-        long double endonUsage = 0.0L;
+        WIDE_FLOAT variableUsage = 0.0L;
+        WIDE_FLOAT endonUsage = 0.0L;
 
         do {
             variableUsage += signatures[next].variableUsage;

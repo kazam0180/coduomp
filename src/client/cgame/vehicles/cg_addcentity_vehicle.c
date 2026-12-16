@@ -40,7 +40,7 @@
 
 /* Config-string base added to cent->currentState.iHeadIcon before the CG_ConfigString lookup
  * that yields the head-icon shader name (ADD ECX,0x25 at 0x30021812). Same +37 base
- * used by CG_AddHeadIcon (0x30032ac0) and the sibling builder at 0x300217ef. */
+ * used by CG_PlayerSprites (0x30032ac0) and the sibling builder at 0x300217ef. */
 enum { CG_HEADICON_CONFIGSTRING_BASE = 37 };
 
 /* Vertical lift (world units) applied to the DObj model's lighting origin: the entity
@@ -60,6 +60,39 @@ enum { CG_VEHICLE_HEADICON_YAW = 100 };
 static qboolean cgame_compat_reported_invalid_vehicle_occupant;
 static qboolean cgame_compat_reported_invalid_vehicle_driver;
 
+/* NOT_FROM_ORIGINAL_SOURCE: replace hidden tank occupants with an occupied-tank
+ * silhouette. The driver reference works even when its body is not submitted;
+ * current player entities also cover a gunner remaining after the driver exits.
+ * Empty tanks and the tank containing the followed camera are not highlighted. */
+static int32_t coduomp_tank_xray_flags(const centity_t *tank)
+{
+    if (!coduomp_spectator_xray_active() || tank->currentState.vehicleType != VEHICLE_TYPE_TANK)
+        return 0;
+    if ((cg.snap->ps.entityStateFlags & EF_IN_VEHICLE) != 0 &&
+        cg.snap->ps.viewLockedEntityNum == tank->currentState.number)
+        return 0;
+
+    const clientInfo_t *occupant = NULL;
+    const int32_t driver = tank->currentState.vehicleEntityNum;
+    if ((uint32_t)driver < MAX_CLIENTS && bgs.clientinfo[driver].infoValid &&
+        bgs.clientinfo[driver].team != TEAM_SPECTATOR)
+        occupant = &bgs.clientinfo[driver];
+    for (int32_t client = 0; occupant == NULL && client < MAX_CLIENTS; ++client) {
+        const centity_t *rider = &cg_entities[client];
+        const int32_t rosterIndex = rider->currentState.clientNum;
+        if (rider->currentValid && rider->currentState.eType == ET_PLAYER &&
+            (rider->currentState.eFlags & EF_IN_VEHICLE) != 0 &&
+            rider->currentState.vehicleEntityNum == tank->currentState.number &&
+            (uint32_t)rosterIndex < MAX_CLIENTS && bgs.clientinfo[rosterIndex].infoValid &&
+            bgs.clientinfo[rosterIndex].team != TEAM_SPECTATOR)
+            occupant = &bgs.clientinfo[rosterIndex];
+    }
+    if (occupant == NULL)
+        return 0;
+    return RF_CODUOMP_SPECTATOR_XRAY |
+        (coduomp_xray_player_is_friendly(occupant) ? RF_CODUOMP_XRAY_FRIENDLY : 0);
+}
+
 void CG_AddCEntity_Vehicle(centity_t *cent /* EBX */)
 {
     /* 0x30021678: MOV AL,[EBX+8]; TEST AL,AL; JS -> low byte's sign bit = eFlags bit 7. */
@@ -74,7 +107,7 @@ void CG_AddCEntity_Vehicle(centity_t *cent /* EBX */)
                   modelIndex);
         return;
     }
-    qhandle_t modelHandle = cg_gameModels[modelIndex];
+    qhandle_t modelHandle = cgs.gameModels[modelIndex];
     int32_t eType = cent->currentState.eType;
     int32_t entityNum = cent->currentState.number;
     CG_RefreshEntityDObjAnimTree(entityNum, eType, modelHandle);
@@ -82,8 +115,7 @@ void CG_AddCEntity_Vehicle(centity_t *cent /* EBX */)
     /* 0x3002169e..0x300216b3: handle = (int32_t)cgame_syscall(CG_DOBJ_GET_HANDLE, cent->currentState.number).
      * A zero handle means no DObj skeleton -> nothing to render, and no head icon. */
     entityNum = cent->currentState.number;
-    struct DObj_s *dobj = (struct DObj_s *)cgame_syscall(
-        CG_DOBJ_GET_HANDLE, entityNum);
+    struct DObj_s *dobj = trap_GetDObj(entityNum);
     if (dobj == NULL)
         return;
 
@@ -114,10 +146,10 @@ void CG_AddCEntity_Vehicle(centity_t *cent /* EBX */)
     /* lightingOrigin = entity origin, lifted 32 units in Z (0x300216ff..0x30021742).
      * Instead of CG_General's CG_SetupWeaponLightingOrigin call, the vehicle path fills
      * the lighting origin inline: X/Y from lerpOrigin, Z = lerpOrigin[2] + 32. */
-    uint32_t currentTime = cg_time;
-    long double lightingZ =
-        (long double)cent->lerpOrigin[2] +
-        (long double)CG_VEHICLE_LIGHTING_ORIGIN_ZLIFT;
+    int32_t currentTime = cg.time;
+    WIDE_FLOAT lightingZ =
+        (WIDE_FLOAT)cent->lerpOrigin[2] +
+        (WIDE_FLOAT)CG_VEHICLE_LIGHTING_ORIGIN_ZLIFT;
     int32_t miscTime = cent->miscTime;
     memcpy(&re.lightingOrigin[0], &cent->lerpOrigin[0], sizeof(re.lightingOrigin[0]));
     memcpy(&re.lightingOrigin[1], &cent->lerpOrigin[1], sizeof(re.lightingOrigin[1]));
@@ -126,11 +158,13 @@ void CG_AddCEntity_Vehicle(centity_t *cent /* EBX */)
     /* shaderTime = model age in seconds = (cg.time - cent->miscTime) * 0.001. The
      * subtraction is done in integer ms (SUB EDX,EDI), then FILD/FMUL to float
      * (0x30021705/0x30021723/0x30021731/0x3002173c/0x30021755). */
-    int32_t ageMs = coduo_int32_from_bits(currentTime - (uint32_t)miscTime);
-    re.shaderTime = (float)((long double)ageMs * (long double)CG_MS_TO_SECONDS);
+    int32_t ageMs = coduo_wrap_sub_i32(currentTime, miscTime);
+    re.shaderTime = (float)((WIDE_FLOAT)ageMs * (WIDE_FLOAT)CG_MS_TO_SECONDS);
 
     /* DObj handle, owning centity, render kind, and flags (0x30021746..0x30021763). */
     re.renderfx    = (int32_t)(RF_DOBJ_MODEL | RF_LIGHTING_ORIGIN); /* 0x2080 */
+    /* NOT_FROM_ORIGINAL_SOURCE: observer-only occupied tank silhouette. */
+    re.renderfx |= coduomp_tank_xray_flags(cent);
     re.dobj = dobj;                                                   /* re+0x90 = ESI */
     re.owner       = cent;                                           /* re+0x94 = EBX */
     re.reType      = RT_MODEL;                                       /* re+0x00 = 1 */
@@ -148,14 +182,14 @@ void CG_AddCEntity_Vehicle(centity_t *cent /* EBX */)
         return;
 
     /* The occupant is the local player themselves -> suppress (their own icon). */
-    int32_t localClientNum = cg_snap->ps.psClientNum;
+    int32_t localClientNum = cg.snap->ps.psClientNum;
     if (vehicleClient == localClientNum)
         return;
 
     /* When the local player is spectating in first person and following an entity, and
      * the followed entity IS this vehicle centity, suppress the icon (you are it). */
-    if ((cg_snap->ps.entityStateFlags & EF_IN_VEHICLE) != 0 &&
-        cg_snap->ps.viewLockedEntityNum == cent->currentState.number)
+    if ((cg.snap->ps.entityStateFlags & EF_IN_VEHICLE) != 0 &&
+        cg.snap->ps.viewLockedEntityNum == cent->currentState.number)
         return;
 
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */

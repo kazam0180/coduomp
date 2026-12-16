@@ -24,7 +24,7 @@
  *   0x30047bfa  MOV EAX,[self+0xcc]            weaponModel (index into cg_weaponInfos)
  *   0x30047c00  TEST EAX; JZ end               skip if no weapon
  *   0x30047c08  CMP EAX,[bg_numWeapons]; JLE ok
- *   0x30047c10  else Com_ErrorMessage("CG_FireWeapon: ent->weapon > BG_GetNumWeapons()")
+ *   0x30047c10  else CG_Error("CG_FireWeapon: ent->weapon > BG_GetNumWeapons()")
  *               and RET (the shared CG_FireWeapon range error; reuse anchors identity).
  *
  * Effect selection (0x30047c22..): record = &cg_weaponInfos[weaponModel]
@@ -34,8 +34,8 @@
  *
  * Object id for the tag resolve (0x30047c45.. and its 0xa6-less twin 0x30047cab..):
  *   objId = self->number, UNLESS this is the local player's own first-person view --
- *   cg_snap->ps.playerStateFlags has PSF_PLAYER_ENTITY_MASK set AND
- *   self->number == cg_snap->ps.psClientNum -- in which case objId = weaponModel + 0x400
+ *   cg.snap->ps.playerStateFlags has PSF_PLAYER_ENTITY_MASK set AND
+ *   self->number == cg.snap->ps.psClientNum -- in which case objId = weaponModel + 0x400
  *   (the view-weapon DObj handle, so the brass ejects from the first-person model).
  *
  * Play:
@@ -84,7 +84,7 @@ void CG_EjectWeaponBrass(entityState_t *self, int eventId)
     }
     if (weaponIndex > bg_numWeapons) {
         /* 0x30047c10 pushes this object itself as the sole format argument. */
-        Com_ErrorMessage(cg_weaponIndexOutOfRangeErrorMessage);
+        CG_Error(cg_weaponIndexOutOfRangeErrorMessage);
         return;
     }
 
@@ -107,7 +107,7 @@ void CG_EjectWeaponBrass(entityState_t *self, int eventId)
 
     /* Resolve the eject tag on the firing object; for the local player's own
      * first-person view, eject from the view-weapon DObj (weaponModel + 0x400). */
-    snapshot = cg_snap; /* 0x30047c45/0x30047cab: one snapshot-pointer load */
+    snapshot = cg.snap; /* 0x30047c45/0x30047cab: one snapshot-pointer load */
     if ((snapshot->ps.playerStateFlags & PSF_PLAYER_ENTITY_MASK) != 0
         && self->number == snapshot->ps.psClientNum) {
         objId = coduo_int32_from_bits(
@@ -118,8 +118,7 @@ void CG_EjectWeaponBrass(entityState_t *self, int eventId)
     }
 
     boltInfo.entityNum = objId;
-    tagIndex = coduo_int32_from_bits((uint32_t)cgame_syscall(
-        CG_RESOLVE_TAG, objId, (intptr_t)cg_brassEjectTagName));
+    tagIndex = trap_FX_GetBoneIndex(objId, cg_brassEjectTagName);
     boltInfo.boneIndex = tagIndex;
     if (tagIndex < 0) {
         return;
@@ -130,9 +129,5 @@ void CG_EjectWeaponBrass(entityState_t *self, int eventId)
      * not retain its pre-syscall value across that call. The origin is the shared
      * brass-effect origin global at 0x301698c0 (the effect is tag-relative),
      * dir is NULL, and &boltInfo is the trailing SFxBoltInfo record. */
-    cgame_syscall(CG_PLAY_EFFECT_ON_TAG,
-                  coduo_int32_from_bits(*effectHandleSlot),
-                  (intptr_t)cg_brassEffectOrigin,
-                  0,
-                        (intptr_t)&boltInfo);
+    trap_FX_PlayEntityEffectID(coduo_int32_from_bits(*effectHandleSlot), cg_brassEffectOrigin, 0, &boltInfo);
 }

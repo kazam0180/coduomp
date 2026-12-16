@@ -43,8 +43,8 @@
  * Callees / globals (objdump-resolved):
  *   cgame_syscall        <- [0x30085e9c]  (the cgame VM trap dispatcher pointer)
  *   trap_R_DrawStretchPic (trap id 0x49 == CG_R_DRAWSTRETCHPIC)
- *   cgs_screenXScale     <- float [0x30447aa4]
- *   cgs_screenYScale     <- float [0x30447aa8]
+ *   cgs.screenXScale     <- float [0x30447aa4]
+ *   cgs.screenYScale     <- float [0x30447aa8]
  *   .rdata floats: 32.0f [0x3007bdd0], 34.0f [0x3007bf20], 68.0f [0x3007bf1c]
  */
 
@@ -60,9 +60,7 @@ void CG_DrawExpiringIconGrid(void)
      * id last; caller cleans them with the same ADD ESP,0x10. */
     const statmon_entry_t *list;
     int32_t count;
-    cgame_syscall(CG_GET_EXPIRING_ICON_LIST,
-                  (intptr_t)&list,
-                  (intptr_t)&count);
+    trap_GetExpiringIconList(&list, &count);
 
     /* Grid cursor in virtual 640x480 space (MOV [esp+8]=2.0f, [esp+0xc]=200.0f). */
     float x = 2.0f;
@@ -76,21 +74,21 @@ void CG_DrawExpiringIconGrid(void)
             /* 0x3001b1c9..0x3001b248: height is begun first, with the shader
              * dword read while its scale is live; width follows, then screen Y,
              * then screen X. Each FSTP m32 boundary is explicit. */
-            long double heightValue = (long double)cgs_screenYScale;
+            WIDE_FLOAT heightValue = (WIDE_FLOAT)cgs.screenYScale;
             int32_t shaderHandle = list[i].shaderHandle;
             heightValue *= 32.0L;
             float height = (float)heightValue;
 
-            long double widthValue = (long double)cgs_screenXScale;
+            WIDE_FLOAT widthValue = (WIDE_FLOAT)cgs.screenXScale;
             widthValue *= 32.0L;
             float width = (float)widthValue;
 
-            long double screenYValue = (long double)cgs_screenYScale;
-            screenYValue *= (long double)y;
+            WIDE_FLOAT screenYValue = (WIDE_FLOAT)cgs.screenYScale;
+            screenYValue *= (WIDE_FLOAT)y;
             float screenY = (float)screenYValue;
 
-            long double screenXValue = (long double)cgs_screenXScale;
-            screenXValue *= (long double)x;
+            WIDE_FLOAT screenXValue = (WIDE_FLOAT)cgs.screenXScale;
+            screenXValue *= (WIDE_FLOAT)x;
             float screenX = (float)screenXValue;
 
             trap_R_DrawStretchPic(CG_FloatBits(screenX),
@@ -111,11 +109,11 @@ void CG_DrawExpiringIconGrid(void)
          * FST-retain (0x3001b26b FST, not FSTP): the wrap test adds 32.0f to the
          * UNROUNDED x+34 still in st0, not to the stored float; xNew keeps that
          * 80-bit value for the compare. */
-        long double xNew = (long double)x + 34.0L;
+        WIDE_FLOAT xNew = (WIDE_FLOAT)x + 34.0L;
         x = (float)xNew;
         if (xNew + 32.0f > 68.0f) {
             x = 2.0f;
-            y = (float)((long double)y + 34.0f);
+            y = (float)((WIDE_FLOAT)y + 34.0f);
         }
     }
 }

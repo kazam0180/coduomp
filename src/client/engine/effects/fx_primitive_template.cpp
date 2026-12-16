@@ -4,6 +4,7 @@
 #include "fx_memory.h"
 #include "fx_scheduler.hpp"
 #include "../platform/crt_boundary.h"
+#include "compat/crt/scan_compat.h"
 #include "qcommon/q_shared_types.h"
 #include "qcommon/q_string.h"
 
@@ -192,7 +193,17 @@ qboolean CPrimitiveTemplate::ParseFloat(const char *text,
         return qfalse;
     }
 
-    const int32_t parsed = sscanf(text, "%f %f", start, end);
+    enum { FX_PARSE_FLOAT_VALUE_COUNT = 2 };
+    float values[FX_PARSE_FLOAT_VALUE_COUNT];
+    /* 0x004abca0 uses the CRT "%f %f" scanner; publish each assigned value
+     * in conversion order, as the direct destinations did. */
+    const int32_t parsed = coduo_crt_scan_floats(text, values, FX_PARSE_FLOAT_VALUE_COUNT);
+    if (parsed >= 1) {
+        *start = values[0];
+    }
+    if (parsed >= FX_PARSE_FLOAT_VALUE_COUNT) {
+        *end = values[1];
+    }
     /* The Windows code tests only for zero. EOF therefore reports success
      * without modifying either direct destination. The scalar member wrappers
      * below deliberately stage through locals before publishing the result. */
@@ -232,9 +243,18 @@ qboolean CPrimitiveTemplate::ParseVector(const char *text,
         return qfalse;
     }
 
-    const int32_t parsed = sscanf(text, "%f %f %f   %f %f %f",
-                                  &start[0], &start[1], &start[2],
-                                  &end[0], &end[1], &end[2]);
+    enum { FX_PARSE_VECTOR_LANES = 3, FX_PARSE_VECTOR_VALUE_COUNT = 6 };
+    float values[FX_PARSE_VECTOR_VALUE_COUNT];
+    /* 0x004abcf1 uses the CRT "%f %f %f   %f %f %f" scanner; publish each
+     * assigned value in conversion order, as the direct destinations did. */
+    const int32_t parsed = coduo_crt_scan_floats(text, values, FX_PARSE_VECTOR_VALUE_COUNT);
+    for (int32_t lane = 0; lane < parsed; ++lane) {
+        if (lane < FX_PARSE_VECTOR_LANES) {
+            start[lane] = values[lane];
+        } else {
+            end[lane - FX_PARSE_VECTOR_LANES] = values[lane];
+        }
+    }
     if (parsed < 3 || parsed == 4 || parsed == 5) {
         return qfalse;
     }
@@ -261,9 +281,15 @@ qboolean CPrimitiveTemplate::ParseGroupFlags(const char *text,
                                   tokens[2], tokens[3]);
     *flags = 0;
 
-    for (int32_t tokenIndex = 0;
-         tokenIndex < parsed && tokenIndex < 4;
-         ++tokenIndex) {
+    /* Windows 0x004abe60..0x004abf24: running out of scanned tokens returns
+     * success; an unknown token only clears the result while later tokens are
+     * still applied, and the result is returned after all four tokens. */
+    qboolean ok = qtrue;
+    for (int32_t tokenIndex = 0; tokenIndex < 4; ++tokenIndex) {
+        if (tokenIndex + 1 > parsed) {
+            return qtrue;
+        }
+
         const char *token = tokens[tokenIndex];
         if (coduo_crt_stricmp(token, "linear") == 0) {
             *flags |= FX_PARAMETER_LINEAR;
@@ -276,10 +302,10 @@ qboolean CPrimitiveTemplate::ParseGroupFlags(const char *text,
         } else if (coduo_crt_stricmp(token, "clamp") == 0) {
             *flags |= FX_PARAMETER_CLAMP;
         } else {
-            return qfalse;
+            ok = qfalse;
         }
     }
-    return qtrue;
+    return ok;
 }
 
 /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
@@ -571,6 +597,42 @@ qboolean CPrimitiveTemplate::ParseLengthFlags(const char *text)
     return qtrue;
 }
 
+/* NOT_FROM_ORIGINAL_SOURCE: an empty list (`key [ ]`) gives a property no
+ * value text. Only the channel-group keys below read that text; any other key
+ * in a channel group is reported as unknown without reading it. */
+static bool coduomp_fx_group_key_reads_text(const char *key)
+{
+    return coduo_crt_stricmp(key, "start") == 0 ||
+           coduo_crt_stricmp(key, "end") == 0 ||
+           coduo_crt_stricmp(key, "parms") == 0 ||
+           coduo_crt_stricmp(key, "parm") == 0 ||
+           coduo_crt_stricmp(key, "flags") == 0 ||
+           coduo_crt_stricmp(key, "flag") == 0;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: primitive keys whose handlers read the value
+ * text, compared exactly as ParsePrimitive dispatches them. Media and effect
+ * lists report an empty list themselves, `name` ignores a missing value, and
+ * unrecognized keys are only reported, so those keys accept an empty list. */
+static bool coduomp_fx_primitive_key_reads_text(const char *key)
+{
+    static const char *const textKeys[] = {
+        "count", "life", "cullrange", "delay", "bounce", "intensity", "min", "max",
+        "angle", "angles", "angleDelta", "velocity", "vel", "velocityClamp",
+        "acceleration", "accel", "gravity", "density", "variance", "origin", "origin2",
+        "radius", "height", "wind", "rotation", "flags", "flag", "spawnFlags", "spawnFlag",
+        "nonUniformScale", "materialImpact"
+    };
+    for (const char *textKey : textKeys) {
+        if (coduo_crt_stricmp(key, textKey) == 0) {
+            return true;
+        }
+    }
+    return Q_stricmp(key, "rotationDelta") == 0 ||
+           Q_stricmp(key, "rotationAccel") == 0 ||
+           Q_stricmp(key, "rotationClamp") == 0;
+}
+
 /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
 qboolean CPrimitiveTemplate::ParseRGB(CGPGroup *group)
 {
@@ -580,7 +642,7 @@ qboolean CPrimitiveTemplate::ParseRGB(CGPGroup *group)
         const char *value = pair->values != nullptr
             ? pair->values->name
             : nullptr;
-        if (value == nullptr) {
+        if (value == nullptr && coduomp_fx_group_key_reads_text(pair->name)) {
             SFxHelper_Print("^1FxTemplate: property '%s' requires a value\n",
                             pair->name);
             return qfalse;
@@ -612,7 +674,7 @@ qboolean CPrimitiveTemplate::ParseAlpha(CGPGroup *group)
         const char *value = pair->values != nullptr
             ? pair->values->name
             : nullptr;
-        if (value == nullptr) {
+        if (value == nullptr && coduomp_fx_group_key_reads_text(pair->name)) {
             SFxHelper_Print("^1FxTemplate: property '%s' requires a value\n",
                             pair->name);
             return qfalse;
@@ -644,7 +706,7 @@ qboolean CPrimitiveTemplate::ParseSize(CGPGroup *group)
         const char *value = pair->values != nullptr
             ? pair->values->name
             : nullptr;
-        if (value == nullptr) {
+        if (value == nullptr && coduomp_fx_group_key_reads_text(pair->name)) {
             SFxHelper_Print("^1FxTemplate: property '%s' requires a value\n",
                             pair->name);
             return qfalse;
@@ -676,7 +738,7 @@ qboolean CPrimitiveTemplate::ParseSize2(CGPGroup *group)
         const char *value = pair->values != nullptr
             ? pair->values->name
             : nullptr;
-        if (value == nullptr) {
+        if (value == nullptr && coduomp_fx_group_key_reads_text(pair->name)) {
             SFxHelper_Print("^1FxTemplate: property '%s' requires a value\n",
                             pair->name);
             return qfalse;
@@ -708,7 +770,7 @@ qboolean CPrimitiveTemplate::ParseLength(CGPGroup *group)
         const char *value = pair->values != nullptr
             ? pair->values->name
             : nullptr;
-        if (value == nullptr) {
+        if (value == nullptr && coduomp_fx_group_key_reads_text(pair->name)) {
             SFxHelper_Print("^1FxTemplate: property '%s' requires a value\n",
                             pair->name);
             return qfalse;
@@ -1004,7 +1066,14 @@ qboolean CPrimitiveTemplate::ParseFlags(const char *text)
         words[4], words[5], words[6]);
     qboolean valid = qtrue;
 
-    for (int32_t index = 0; index < 7 && index < wordCount; ++index) {
+    /* Windows 0x004ac770..0x004ac9eb: running out of scanned words returns
+     * success; an unknown word only clears the result while later words are
+     * still applied, and the result is returned after all seven words. */
+    for (int32_t index = 0; index < 7; ++index) {
+        if (index + 1 > wordCount) {
+            return qtrue;
+        }
+
         const char *word = words[index];
         if (coduo_crt_stricmp(word, "useModel") == 0) {
             flags |= FX_PRIMITIVE_FLAG_USE_MODEL;
@@ -1058,7 +1127,14 @@ qboolean CPrimitiveTemplate::ParseSpawnFlags(const char *text)
         words[4], words[5], words[6]);
     qboolean valid = qtrue;
 
-    for (int32_t index = 0; index < 7 && index < wordCount; ++index) {
+    /* Windows 0x004acbd0..0x004acbd7 and 0x004ace1b..0x004ace24: running out
+     * of scanned words returns success; the accumulated result is returned
+     * only after all seven words were examined. */
+    for (int32_t index = 0; index < 7; ++index) {
+        if (index + 1 > wordCount) {
+            return qtrue;
+        }
+
         const char *word = words[index];
         if (coduo_crt_stricmp(word, "org2fromTrace") == 0) {
             spawnFlags |= FX_SPAWNFLAG_ORIGIN2_FROM_TRACE;
@@ -1112,7 +1188,7 @@ qboolean CPrimitiveTemplate::ParsePrimitive(CGPGroup *group)
         const char *value = pair->values != nullptr
             ? pair->values->name
             : nullptr;
-        if (value == nullptr) {
+        if (value == nullptr && coduomp_fx_primitive_key_reads_text(key)) {
             SFxHelper_Print("^1FxTemplate: property '%s' requires a value\n",
                             key);
             return qfalse;

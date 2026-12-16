@@ -54,7 +54,7 @@ void CG_ImpactMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir,
     if (cg_marks_vmCvar.integer == 0) {
         return;
     }
-    if (cg_suppressMarksGate != 0) {
+    if (cg.suppressMarksGate != 0) {
         return;
     }
 
@@ -110,13 +110,12 @@ void CG_ImpactMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir,
      * fragment count. Args transcribed in exact push order (reversed to C order):
      * (id, numPoints=4, points, origin, axis, radius, maxPoints=1024, pointBuffer,
      * maxFragments=384, fragmentBuffer, markShader). */
-    numFragments = coduo_int32_from_bits((uint32_t)cgame_syscall(
-                                          CG_CM_MARKFRAGMENTS,
+    numFragments = coduo_int32_from_bits((uint32_t)trap_CM_MarkFragments(
                                           4,                    /* numPoints     */
                                           markPoints,           /* source quad   */
                                           origin,               /* projection origin */
                                           projectionAxis,       /* contiguous basis  */
-                                          CG_FloatBits(radius), /* radius bits   */
+                                          radius,               /* radius        */
                                           1024,                 /* maxPoints     */
                                           projectedPoints,      /* point buffer  */
                                           384,                  /* maxFragments  */
@@ -126,13 +125,13 @@ void CG_ImpactMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir,
     /* 3002e758-3002e7b3: pack (r,g,b,a)*255 rounded to bytes. The trap return in
      * EAX is captured as numFragments before the first Q_rint call. */
     colorInt[0] = (uint8_t)coduo_fp_to_i32_extended(
-        (long double)red * (long double)255.0f);
+        (WIDE_FLOAT)red * (WIDE_FLOAT)255.0f);
     colorInt[1] = (uint8_t)coduo_fp_to_i32_extended(
-        (long double)green * (long double)255.0f);
+        (WIDE_FLOAT)green * (WIDE_FLOAT)255.0f);
     colorInt[2] = (uint8_t)coduo_fp_to_i32_extended(
-        (long double)blue * (long double)255.0f);
+        (WIDE_FLOAT)blue * (WIDE_FLOAT)255.0f);
     colorInt[3] = (uint8_t)coduo_fp_to_i32_extended(
-        (long double)alpha * (long double)255.0f);
+        (WIDE_FLOAT)alpha * (WIDE_FLOAT)255.0f);
 
     /* 3002e7b7: nothing to do if the projection produced no fragments. */
     if (numFragments <= 0) {
@@ -164,12 +163,12 @@ void CG_ImpactMark(qhandle_t markShader, const vec3_t origin, const vec3_t dir,
 
         if (temporary) {
             /* 3002e80a-3002e818: draw immediately as a transient scene poly. */
-            cgame_syscall(CG_R_ADDPOLYTOSCENE, frag->shaderHandle, numPoints, verts);
+            trap_R_AddPolyToScene(frag->shaderHandle, numPoints, verts);
         } else {
             /* 3002e81d-3002e88f: persist as a mark for CG_AddMarks. */
             markPoly_t *mark = CG_AllocMark();
 
-            mark->markTime   = cg_time;         /* +0x08 */
+            mark->markTime   = cg.time;         /* +0x08 */
             mark->duration   = markLifeTime;    /* +0x170 */
             mark->markShader = frag->shaderHandle;/* +0x0c */
             mark->numVerts   = numPoints;       /* +0x28 */

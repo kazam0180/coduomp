@@ -24,13 +24,13 @@ qboolean AlwaysTrue(void)
 }
 
 // Source RVA: 0x3002aee0
-qboolean CG_ReturnFalseStubA(void)
+qboolean CG_SaveState(void)
 {
     return qfalse;
 }
 
 // Source RVA: 0x3002aef0
-qboolean CG_ReturnFalseStubB(void)
+qboolean CG_RestoreState(void)
 {
     return qfalse;
 }
@@ -44,24 +44,24 @@ void NoOp(int32_t unused)
 // Source RVA: 0x3003c1b0
 void ClearShellshockBlur(void)
 {
-    cg_shellshockScreenBlurX = 0.0f;
-    cg_shellshockScreenBlurY = 0.0f;
+    cg.shellshockScreenBlurX = 0.0f;
+    cg.shellshockScreenBlurY = 0.0f;
 }
 
 // Source RVA: 0x3005b100
-void ResetMenuCount(void)
+void Menu_Reset(void)
 {
     menuCount = 0;
 }
 
 // Source RVA: 0x3005adb0
-int32_t GetMenuCount(void)
+int32_t Menu_Count(void)
 {
     return menuCount;
 }
 
 // Source RVA: 0x3005b110
-displayContextDef_t *GetDisplayContext(void)
+displayContextDef_t *Display_GetContext(void)
 {
     return DC;
 }

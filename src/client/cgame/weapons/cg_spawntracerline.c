@@ -1,9 +1,9 @@
 // Source: uo_cgame_mp_x86.dll 0x30048260..0x30048451
 // Evidence: cgame_mp/mcode/uo_cgame_mp_x86/FUN_30048260_30048451.mcode
 //
-// CG_SpawnTracerLine — spawn a moving LINE bullet-tracer as an LE_MOVING_TRACER local
+// CG_SpawnTracer — spawn a moving LINE bullet-tracer as an LE_MOVING_TRACER local
 // entity that travels from the shot START point toward the shot END point. This is the
-// alternate-path twin of CG_SpawnMovingTracer (0x30048a00): where that function builds
+// alternate-path twin of CG_Tracer (0x30048a00): where that function builds
 // tracer polygon endpoints directly for the current frame, this one allocates a
 // self-animating localEntity_t whose TR_LINEAR trajectory carries the tracer along the
 // ray over its lifetime (CG_AddMovingTracer renders it each frame until it expires).
@@ -11,15 +11,15 @@
 // NAME ADJUDICATION: the .mcode's mechanical `# name Menus_Open` is a broad-corpus
 // SIZE-GUESS (win 0x1f1 ~ matched 0x1f0 from cgame_mp.dll) with zero behavioral basis and
 // is REJECTED — this is a cgame tracer / local-entity builder, not a UI menu opener. The
-// name CG_SpawnTracerLine is the caller-observed placeholder already carried in
+// name CG_SpawnTracer is the caller-observed placeholder already carried in
 // client_recovered.h for 0x30048260; it is corroborated here by the body: the same
 // bg_weaponInfos[weapon]->ammoType in {3,4,5} mode select and the same
-// cg_tracerLengthMode{A,B} twins as CG_AddMovingTracer / CG_SpawnMovingTracer, the same
+// cg_tracerLengthMode{A,B} twins as CG_AddMovingTracer / CG_Tracer, the same
 // LEF_TRACER_MODE_A flag, and it hangs a LE_MOVING_TRACER (leType==2) entity on the
 // cg_activeLocalEntities list via CG_AllocLocalEntity. Exact CoD symbol unproven; role
 // name kept.
 //
-// ABI (mixed register/stack, proven from this body + the sole caller CG_SpawnTracer's
+// ABI (mixed register/stack, proven from this body + the sole caller CG_BulletTrajectoryEffects's
 // non-7 branch at 0x30048e40..0x30048e4b: `MOV EAX,impactOrigin; LEA ECX,&muzzle;
 // PUSH weapon; CALL; ADD ESP,4`):
 //   register EAX -> endOrigin   (vec3, shot end point;   read as end[0..2] at +0/+4/+8)
@@ -43,13 +43,13 @@
  *   float @0x304506e8 = cg_tracerlengthlmg_vmCvar.value  (mode-A tracer length; .data)
  *   float @0x30530668 = cg_tracerlength_vmCvar.value  (mode-B tracer length; .data)
  *   float @0x304556c8 = cg_tracerSpeed        (tracer travel speed, units/s; .data)
- *   int32 @0x304831ac = cg_frametime  (current client frame duration, ms)
- *   int32 @0x304831b0 = cg_time       (current client time base, ms)
+ *   int32 @0x304831ac = cg.frametime  (current client frame duration, ms)
+ *   int32 @0x304831b0 = cg.time       (current client time base, ms)
  * The -1000.0f is a .rdata pool constant (dumped via objdump -s -j .rdata); the rest are
  * mutable .data floats/ints declared in globals.h.
  */
 
-void CG_SpawnTracerLine(const vec3_t endOrigin, const vec3_t startOrigin, int32_t weapon)
+void CG_SpawnTracer(const vec3_t endOrigin, const vec3_t startOrigin, int32_t weapon)
 {
     /* 30048263..30048279: fetch the weapon's tracer descriptor (may be NULL). */
     const weaponInfo_t *weaponInfo = bg_weaponInfos[weapon]; /* [0x30134cd8][weapon] */
@@ -94,9 +94,9 @@ void CG_SpawnTracerLine(const vec3_t endOrigin, const vec3_t startOrigin, int32_
      * then newEnd[i] = (-tracerLength)*dir[i] + end[i]). This is the tail endpoint the
      * tracer will reach at end-of-life. */
     float negLength = -tracerLength;
-    newEnd[0] = negLength * dir[0] + newEnd[0];
-    newEnd[1] = negLength * dir[1] + newEnd[1];
-    newEnd[2] = negLength * dir[2] + newEnd[2];
+    newEnd[0] = (float)((WIDE_FLOAT)negLength * dir[0] + newEnd[0]);
+    newEnd[1] = (float)((WIDE_FLOAT)negLength * dir[1] + newEnd[1]);
+    newEnd[2] = (float)((WIDE_FLOAT)negLength * dir[2] + newEnd[2]);
 
     /* 30048348..30048396: span = length(newEnd - startOrigin) — the distance the tracer
      * travels from its spawn point to the pulled-back endpoint. */
@@ -110,9 +110,9 @@ void CG_SpawnTracerLine(const vec3_t endOrigin, const vec3_t startOrigin, int32_
      * 80-bit and the store to `float span` is that one rounding -- sqrtf would round
      * the argument to float before the call, a rounding the binary does not perform. */
     float span = (float)coduomp_crt_sqrtl(
-        (long double)seg[2] * (long double)seg[2] +
-        (long double)seg[1] * (long double)seg[1] +
-        (long double)seg[0] * (long double)seg[0]); /* 0x3006bee0 */
+        (WIDE_FLOAT)seg[2] * (WIDE_FLOAT)seg[2] +
+        (WIDE_FLOAT)seg[1] * (WIDE_FLOAT)seg[1] +
+        (WIDE_FLOAT)seg[0] * (WIDE_FLOAT)seg[0]); /* 0x3006bee0 */
 
     /* 30048399..300483a2: allocate a zeroed local entity, leType = LE_MOVING_TRACER (2). */
     localEntity_t *le = CG_AllocLocalEntity(); /* 0x3002aa70 */
@@ -132,8 +132,8 @@ void CG_SpawnTracerLine(const vec3_t endOrigin, const vec3_t startOrigin, int32_
      * >= 0 for rand() >= 0, so this is a small non-negative sub-frame ms offset used to
      * spread otherwise-coincident tracer spawns across the frame. */
     int32_t startDither;
-    if (cg_frametime != 0) { /* 0x304831ac */
-        startDither = (coduo_crt_rand() % cg_frametime) / 2; /* rand 0x3005b879 */
+    if (cg.frametime != 0) { /* 0x304831ac */
+        startDither = (coduo_crt_rand() % cg.frametime) / 2; /* rand 0x3005b879 */
     } else {
         startDither = 0;
     }
@@ -143,11 +143,10 @@ void CG_SpawnTracerLine(const vec3_t endOrigin, const vec3_t startOrigin, int32_
      * truncates via _ftol2 (0x3006be3c) into a negative int, then endTime = startTime -
      * that == startTime + span*1000/speed. i.e. the ms at which the TR_LINEAR trajectory
      * (speed units/s) carries the tracer the full `span` from start to newEnd. */
-    int32_t startTime = coduo_int32_from_bits(
-        (uint32_t)cg_time - (uint32_t)startDither); /* 0x304831b0 */
+    int32_t startTime = coduo_wrap_sub_i32(cg.time, startDither); /* 0x304831b0 */
     int32_t travelMs = coduo_fp_to_i32_extended(
-        (long double)span * (long double)-1000.0f /
-        (long double)cg_tracerSpeed_vmCvar.value); /* 0x3007bff8 / 0x304556c8, trunc 0x3006be3c */
+        (WIDE_FLOAT)span * (WIDE_FLOAT)-1000.0f /
+        (WIDE_FLOAT)cg_tracerSpeed_vmCvar.value); /* 0x3007bff8 / 0x304556c8, trunc 0x3006be3c */
     le->endTime = coduo_int32_from_bits(
         (uint32_t)startTime - (uint32_t)travelMs);
 

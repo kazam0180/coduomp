@@ -107,10 +107,12 @@ static void coduomp_draw_optimized_xmodel_passes(
     if (r_showtris->integer == 0)
         return;
 
+    /* 0x0052083a (NV 0x00520f4d) loads the double 0x3fb99999a0000000, the
+     * float 0.1f widened, as the far depth bound. */
     if ((r_showtris->integer & 1) != 0)
-        qglDepthRange(0.0, 0.1);
+        qglDepthRange(0.0, 0.10000000149011612);
 
-    shaderStage_t *stage = tr.defaultShader->stages[0];
+    shaderStage_t *stage = tr.showTrisShader->stages[0];
     GL_State(stage->stateBits);
     RB_SetupMultitexture(stage, baseTexCoords,
                          (int32_t)sizeof(XSurfaceARBVert));
@@ -147,33 +149,33 @@ static void RB_TransformRigidVertex(
     vec3_t outPosition, vec3_t outNormal)
 {
     outPosition[0] = (float)(
-        (((long double)vertex->position[1] * matrix->axis[1][0] +
-          (long double)vertex->position[0] * matrix->axis[0][0]) +
-         (long double)vertex->position[2] * matrix->axis[2][0]) +
+        (((WIDE_FLOAT)vertex->position[1] * matrix->axis[1][0] +
+          (WIDE_FLOAT)vertex->position[0] * matrix->axis[0][0]) +
+         (WIDE_FLOAT)vertex->position[2] * matrix->axis[2][0]) +
         matrix->origin[0]);
     outPosition[1] = (float)(
-        (((long double)vertex->position[1] * matrix->axis[1][1] +
-          (long double)vertex->position[2] * matrix->axis[2][1]) +
-         (long double)vertex->position[0] * matrix->axis[0][1]) +
+        (((WIDE_FLOAT)vertex->position[1] * matrix->axis[1][1] +
+          (WIDE_FLOAT)vertex->position[2] * matrix->axis[2][1]) +
+         (WIDE_FLOAT)vertex->position[0] * matrix->axis[0][1]) +
         matrix->origin[1]);
     outPosition[2] = (float)(
-        (((long double)vertex->position[1] * matrix->axis[1][2] +
-          (long double)vertex->position[2] * matrix->axis[2][2]) +
-         (long double)vertex->position[0] * matrix->axis[0][2]) +
+        (((WIDE_FLOAT)vertex->position[1] * matrix->axis[1][2] +
+          (WIDE_FLOAT)vertex->position[2] * matrix->axis[2][2]) +
+         (WIDE_FLOAT)vertex->position[0] * matrix->axis[0][2]) +
         matrix->origin[2]);
 
     outNormal[0] = (float)(
-        ((long double)vertex->normal[1] * matrix->axis[1][0] +
-         (long double)vertex->normal[0] * matrix->axis[0][0]) +
-        (long double)vertex->normal[2] * matrix->axis[2][0]);
+        ((WIDE_FLOAT)vertex->normal[1] * matrix->axis[1][0] +
+         (WIDE_FLOAT)vertex->normal[0] * matrix->axis[0][0]) +
+        (WIDE_FLOAT)vertex->normal[2] * matrix->axis[2][0]);
     outNormal[1] = (float)(
-        ((long double)vertex->normal[0] * matrix->axis[0][1] +
-         (long double)vertex->normal[2] * matrix->axis[2][1]) +
-        (long double)vertex->normal[1] * matrix->axis[1][1]);
+        ((WIDE_FLOAT)vertex->normal[0] * matrix->axis[0][1] +
+         (WIDE_FLOAT)vertex->normal[2] * matrix->axis[2][1]) +
+        (WIDE_FLOAT)vertex->normal[1] * matrix->axis[1][1]);
     outNormal[2] = (float)(
-        ((long double)vertex->normal[0] * matrix->axis[0][2] +
-         (long double)vertex->normal[2] * matrix->axis[2][2]) +
-        (long double)vertex->normal[1] * matrix->axis[1][2]);
+        ((WIDE_FLOAT)vertex->normal[0] * matrix->axis[0][2] +
+         (WIDE_FLOAT)vertex->normal[2] * matrix->axis[2][2]) +
+        (WIDE_FLOAT)vertex->normal[1] * matrix->axis[1][2]);
 }
 
 #if !CODUOMP_XMODEL_NATIVE_SSE
@@ -226,26 +228,26 @@ static void coduomp_accumulate_weighted_point_x87_order(
     const XSurfaceWeightedPoint *point,
     const DObjSkelMat *matrix, vec3_t outPosition)
 {
-    const long double transformedX =
-        (((long double)point->blend.position[1] * matrix->axis[1][0] +
-          (long double)point->blend.position[2] * matrix->axis[2][0]) +
-         (long double)point->blend.position[0] * matrix->axis[0][0]) +
-        (long double)matrix->origin[0];
+    const WIDE_FLOAT transformedX =
+        (((WIDE_FLOAT)point->blend.position[1] * matrix->axis[1][0] +
+          (WIDE_FLOAT)point->blend.position[2] * matrix->axis[2][0]) +
+         (WIDE_FLOAT)point->blend.position[0] * matrix->axis[0][0]) +
+        (WIDE_FLOAT)matrix->origin[0];
     outPosition[0] = (float)(
-        transformedX * point->weight + (long double)outPosition[0]);
+        transformedX * point->weight + (WIDE_FLOAT)outPosition[0]);
     for (int32_t component = 1; component < 3; ++component) {
-        const long double transformed =
-            (((long double)point->blend.position[0] *
+        const WIDE_FLOAT transformed =
+            (((WIDE_FLOAT)point->blend.position[0] *
                   matrix->axis[0][component] +
-              (long double)point->blend.position[1] *
+              (WIDE_FLOAT)point->blend.position[1] *
                   matrix->axis[1][component]) +
-             (long double)point->blend.position[2] *
+             (WIDE_FLOAT)point->blend.position[2] *
                  matrix->axis[2][component]) +
-            (long double)matrix->origin[component];
+            (WIDE_FLOAT)matrix->origin[component];
 
         outPosition[component] = (float)(
             transformed * point->weight +
-            (long double)outPosition[component]);
+            (WIDE_FLOAT)outPosition[component]);
     }
 }
 
@@ -267,21 +269,21 @@ void RB_SetModelMatrixForRigidSurface(
      * destination float store, including the translation term. */
     for (int32_t row = 0; row < 3; ++row) {
         result[row] = (float)(
-            ((long double)modelMatrix[row] * boneMatrix->axis[0][0] +
-             (long double)modelMatrix[8 + row] * boneMatrix->axis[0][2]) +
-            (long double)modelMatrix[4 + row] * boneMatrix->axis[0][1]);
+            ((WIDE_FLOAT)modelMatrix[row] * boneMatrix->axis[0][0] +
+             (WIDE_FLOAT)modelMatrix[8 + row] * boneMatrix->axis[0][2]) +
+            (WIDE_FLOAT)modelMatrix[4 + row] * boneMatrix->axis[0][1]);
         result[4 + row] = (float)(
-            ((long double)modelMatrix[row] * boneMatrix->axis[1][0] +
-             (long double)modelMatrix[4 + row] * boneMatrix->axis[1][1]) +
-            (long double)modelMatrix[8 + row] * boneMatrix->axis[1][2]);
+            ((WIDE_FLOAT)modelMatrix[row] * boneMatrix->axis[1][0] +
+             (WIDE_FLOAT)modelMatrix[4 + row] * boneMatrix->axis[1][1]) +
+            (WIDE_FLOAT)modelMatrix[8 + row] * boneMatrix->axis[1][2]);
         result[8 + row] = (float)(
-            ((long double)modelMatrix[row] * boneMatrix->axis[2][0] +
-             (long double)modelMatrix[4 + row] * boneMatrix->axis[2][1]) +
-            (long double)modelMatrix[8 + row] * boneMatrix->axis[2][2]);
+            ((WIDE_FLOAT)modelMatrix[row] * boneMatrix->axis[2][0] +
+             (WIDE_FLOAT)modelMatrix[4 + row] * boneMatrix->axis[2][1]) +
+            (WIDE_FLOAT)modelMatrix[8 + row] * boneMatrix->axis[2][2]);
         result[12 + row] = (float)(
-            (((long double)modelMatrix[row] * boneMatrix->origin[0] +
-              (long double)modelMatrix[4 + row] * boneMatrix->origin[1]) +
-             (long double)modelMatrix[8 + row] * boneMatrix->origin[2]) +
+            (((WIDE_FLOAT)modelMatrix[row] * boneMatrix->origin[0] +
+              (WIDE_FLOAT)modelMatrix[4 + row] * boneMatrix->origin[1]) +
+             (WIDE_FLOAT)modelMatrix[8 + row] * boneMatrix->origin[2]) +
             modelMatrix[12 + row]);
     }
     result[3] = 0.0f;
@@ -484,7 +486,7 @@ void RB_SurfaceXModelRigidATI(renderer_surface_t *surfaceData)
             (uint32_t)offsetof(XSurfaceARBVert, rigidVertex.position));
 
     if (glConfig.elementArrayATIAvailable != qfalse) {
-        qglEnable(GL_ELEMENT_ARRAY_ATI);
+        qglEnableClientState(GL_ELEMENT_ARRAY_ATI);
         for (int32_t passIndex = 0;
              passIndex < tess.shader->numUnfoggedPasses;
              ++passIndex) {
@@ -508,10 +510,11 @@ void RB_SurfaceXModelRigidATI(renderer_surface_t *surfaceData)
     }
 
     if (r_showtris->integer != 0) {
+        /* 0x00520b3b and 0x00520ccb load the same widened 0.1f double. */
         if ((r_showtris->integer & 1) != 0)
-            qglDepthRange(0.0, 0.1);
+            qglDepthRange(0.0, 0.10000000149011612);
 
-        RB_BindOptimizedXModelStage(tr.defaultShader->stages[0]);
+        RB_BindOptimizedXModelStage(tr.showTrisShader->stages[0]);
         if (r_showtris->integer >= 5) {
             uint8_t color[4];
             RB_ChooseSurfaceCountColor(indexCount, color);
@@ -525,7 +528,7 @@ void RB_SurfaceXModelRigidATI(renderer_surface_t *surfaceData)
     }
 
     if (glConfig.elementArrayATIAvailable != qfalse)
-        qglDisable(GL_ELEMENT_ARRAY_ATI);
+        qglDisableClientState(GL_ELEMENT_ARRAY_ATI);
 
     qglLoadMatrixf(backEnd.orientation.modelMatrix);
     GLimp_LogComment("----------\n");

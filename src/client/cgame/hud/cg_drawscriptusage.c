@@ -24,7 +24,7 @@
  * live variable count, active thread count, and string-table byte usage.
  *
  * The draw for each line is the CG_R_TEXT_PAINT fixed-arity 2D-text emitter (the same
- * 10-argument frame documented on CG_EmitTrap54DrawScaled / CG_R_TEXT_PAINT). All
+ * 10-argument frame documented on CG_DrawStringExt / CG_R_TEXT_PAINT). All
  * three draws share the same frame except the vertical position (arg2 = Z), which
  * steps 92.8 -> 108.8 -> 124.8 (a 16.0-unit line pitch), and the string handle
  * (arg6 = the va() result). Proven by simulating the interleaved PUSH/MOV stack
@@ -34,7 +34,7 @@
  *   arg2 = 92.8f / 108.8f / 124.8f         y position (16.0 pitch per line)
  *   arg3 = 5                               style/font id
  *   arg4 = 1/3 (0.33333334f)               scale
- *   arg5 = &cg_colorWhite     color pointer (the shared 1.0f .rdata
+ *   arg5 = &colorWhite        color pointer (the shared 1.0f .rdata
  *                                          const, start of a white RGBA)
  *   arg6 = va() result                     the formatted text string
  *   arg7 = 8.0f                            width / char size
@@ -74,42 +74,42 @@ enum {
 void CG_DrawScriptUsage(void)
 {
     int32_t numVars = coduo_int32_from_bits(
-        (uint32_t)cgame_syscall(CG_GET_NUM_SCRIPT_VARS));
+        (uint32_t)trap_GetNumScriptVars());
     const char *text = va(cg_scriptNumVarsDebugFormat, numVars);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(CG_SCRIPTSTAT_X),
                   CG_FloatBits(CG_SCRIPTSTAT_Y0),
                   CG_SCRIPTSTAT_STYLE,
                   CG_FloatBits(CG_SCRIPTSTAT_SCALE),
-                  (intptr_t)&cg_colorWhite,
+                  (intptr_t)&colorWhite,
                   (intptr_t)text,
                   CG_FloatBits(CG_SCRIPTSTAT_WIDTH),
                   CG_SCRIPTSTAT_EXTRA,
                   CG_SCRIPTSTAT_MODE);
 
     int32_t numThreads = coduo_int32_from_bits(
-        (uint32_t)cgame_syscall(CG_GET_NUM_SCRIPT_THREADS));
+        (uint32_t)trap_GetNumScriptThreads());
     text = va(cg_scriptNumThreadsDebugFormat, numThreads);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(CG_SCRIPTSTAT_X),
                   CG_FloatBits(CG_SCRIPTSTAT_Y0 + CG_SCRIPTSTAT_Y_STEP),
                   CG_SCRIPTSTAT_STYLE,
                   CG_FloatBits(CG_SCRIPTSTAT_SCALE),
-                  (intptr_t)&cg_colorWhite,
+                  (intptr_t)&colorWhite,
                   (intptr_t)text,
                   CG_FloatBits(CG_SCRIPTSTAT_WIDTH),
                   CG_SCRIPTSTAT_EXTRA,
                   CG_SCRIPTSTAT_MODE);
 
     int32_t stringUsage = coduo_int32_from_bits(
-        (uint32_t)cgame_syscall(CG_GET_STRING_USAGE));
+        (uint32_t)trap_GetStringUsage());
     text = va(cg_scriptStringUsageDebugFormat, stringUsage);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(CG_SCRIPTSTAT_X),
                   CG_FloatBits(CG_SCRIPTSTAT_Y0 + 2.0f * CG_SCRIPTSTAT_Y_STEP),
                   CG_SCRIPTSTAT_STYLE,
                   CG_FloatBits(CG_SCRIPTSTAT_SCALE),
-                  (intptr_t)&cg_colorWhite,
+                  (intptr_t)&colorWhite,
                   (intptr_t)text,
                   CG_FloatBits(CG_SCRIPTSTAT_WIDTH),
                   CG_SCRIPTSTAT_EXTRA,

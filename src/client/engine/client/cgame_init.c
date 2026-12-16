@@ -148,10 +148,11 @@ void CL_SubtitlePrint(const char *reference, int32_t timeMs,
         Con_OneTimeInit();
     }
 
+    /* A negative time reaches the line store as zero (0x00401efe..0x00401f19).
+     * CL_ConsolePrint applies that clamp itself; clamping here first would
+     * turn it into the default subtitle time. */
     if (timeMs == 0) {
         timeMs = CL_SUBTITLE_DEFAULT_TIME_MSEC;
-    } else if (timeMs < 0) {
-        timeMs = 0;
     }
 
     CL_ConsolePrint(text, CON_DEST_SUBTITLE, timeMs, lineWidth);
@@ -228,8 +229,11 @@ void CL_UpdateLevelHunkUsage(void)
         Z_FreeInternal(outputBuffer);
     }
 
-    if (FS_FOpenFileByMode(
-            hunkUsagePath, &fileHandle, FS_APPEND) < 0) {
+    /* The original tests the handle, not the open result. A failed append
+     * open leaves handle 0, which FS_Write and FS_FCloseFile ignore, so the
+     * error is not raised and the usage line is dropped. */
+    (void)FS_FOpenFileByMode(hunkUsagePath, &fileHandle, FS_APPEND);
+    if (fileHandle < 0) {
         Com_Error(ERR_DROP,
                   "EXE_ERR_HUNKUSAGE_CANT_WRITE");
     }
@@ -297,7 +301,7 @@ void CL_InitCGame(void)
         coduo_cgameVm, CGVM_GET_API_VERSION,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     if (apiVersion != CGVM_API_VERSION) {
-        Com_Error(ERR_DROP,
+        Com_Error(ERR_FATAL,
                   "\x15" "cgame is version %d, expected %d",
                   (int32_t)apiVersion, CGVM_API_VERSION);
     }

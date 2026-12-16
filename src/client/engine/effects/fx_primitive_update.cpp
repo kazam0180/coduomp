@@ -3,78 +3,83 @@
 #include "fx_classes.hpp"
 
 #include "compat/coduo_native_x87.h"
+#include "compat/coduo_x87_eval.h"
+#include "compat/libm/coduo_wide_math.h"
 #include "fx_runtime.h"
+#include "fx_scheduler.hpp"
 
 #include "../math/vector_math.h"
 #include "../platform/crt_boundary.h"
 
 #include <cmath>
 
-/* NOT_FROM_ORIGINAL_SOURCE: source-level factoring of the seven equivalent
+/* NOT_FROM_ORIGINAL_SOURCE: source-level factoring of the seven
  * particle, tail, and light channel-interpolation instruction sequences. The
  * delayed and early modes average their independent channel weight with the
  * lifetime weight when lifetime interpolation is enabled; cosine mode instead
  * multiplies by the lifetime weight. Before a delayed transition begins, its
- * channel weight is 1.0 rather than the lifetime weight. */
-static float coduomp_fx_evaluate_channel_start_weight(
+ * channel weight is 1.0 rather than the lifetime weight.
+ *
+ * Times enter the x87 stack exactly through FILD and every quotient, cosine
+ * and blend stays wide unless a float store is listed below. Six channels
+ * (0x004a18c0, 0x004a1a80, 0x004a1c40, 0x004a2b90, 0x004a3e00, 0x004a3f40)
+ * store the lifetime weight, the delayed-mode current time and the final
+ * weight as float. UpdateAlpha (0x004a1e50) instead keeps the lifetime and
+ * final weights on the stack and stores only the delayed/early weight; the
+ * caller rounds or keeps the returned wide weight accordingly. */
+static WIDE_FLOAT coduomp_fx_evaluate_channel_start_weight(
     int32_t flags, float channelTime,
     int32_t lifetimeBit, int32_t randomBit,
     int32_t modeMask, int32_t delayedMode,
     int32_t cosineMode, int32_t earlyMode,
     int32_t timeStart, int32_t timeEnd,
-    bool channelTimeIsLifetimePeak)
+    bool channelTimeIsLifetimePeak, bool lifetimeWeightInRegister)
 {
-    float lifetimeWeight = 1.0f;
+    WIDE_FLOAT lifetimeWeight = 1.0f;
     const bool lifetimeEnabled = (flags & lifetimeBit) != 0;
     if (lifetimeEnabled) {
         const int32_t lifetime = timeEnd - timeStart;
         const int32_t elapsed = fxCurrentTime - timeStart;
         if (channelTimeIsLifetimePeak && channelTime > 0.0f &&
             channelTime < 0.9990000128746033f) {
-            const int32_t peakTime = static_cast<int32_t>(
-                static_cast<float>(lifetime) * channelTime);
+            const int32_t peakTime = coduo_fp_to_i32_extended((WIDE_FLOAT)lifetime * channelTime);
             if (elapsed < peakTime) {
-                lifetimeWeight =
-                    static_cast<float>(elapsed) /
-                    static_cast<float>(peakTime);
+                lifetimeWeight = (WIDE_FLOAT)elapsed / peakTime;
             } else {
-                lifetimeWeight = 1.0f -
-                    static_cast<float>(elapsed - peakTime) /
-                    static_cast<float>(lifetime - peakTime);
+                lifetimeWeight = 1.0f - (WIDE_FLOAT)(elapsed - peakTime) / (lifetime - peakTime);
             }
         } else {
-            lifetimeWeight = 1.0f -
-                static_cast<float>(elapsed) /
-                static_cast<float>(lifetime);
+            lifetimeWeight = 1.0f - (WIDE_FLOAT)elapsed / lifetime;
         }
+        if (!lifetimeWeightInRegister)
+            lifetimeWeight = coduo_round_f32(lifetimeWeight);
     }
 
-    float startWeight = lifetimeWeight;
+    WIDE_FLOAT startWeight = lifetimeWeight;
     const int32_t mode = flags & modeMask;
     if (mode == delayedMode) {
         startWeight = 1.0f;
         /* The repeated x87 compare branches on C0 or C3, so the transition
          * expression is entered only when current time is strictly greater
          * than the channel time (0x004a19a4..0x004a19af and peers). */
-        if (static_cast<float>(fxCurrentTime) > channelTime) {
-            startWeight = 1.0f -
-                (static_cast<float>(fxCurrentTime) - channelTime) /
-                (static_cast<float>(timeEnd) - channelTime);
+        if ((WIDE_FLOAT)fxCurrentTime > channelTime) {
+            const WIDE_FLOAT currentTime = lifetimeWeightInRegister ? (WIDE_FLOAT)fxCurrentTime : coduo_round_f32(fxCurrentTime);
+            startWeight = 1.0f - (currentTime - channelTime) / ((WIDE_FLOAT)timeEnd - channelTime);
+            if (lifetimeWeightInRegister)
+                startWeight = coduo_round_f32(startWeight);
         }
         if (lifetimeEnabled) {
             startWeight = (startWeight + lifetimeWeight) * 0.5f;
         }
     } else if (mode == cosineMode) {
-        startWeight = std::cos(
-            static_cast<float>(fxCurrentTime - timeStart) * channelTime) *
-            lifetimeWeight;
+        startWeight = coduomp_math_cosl((WIDE_FLOAT)(fxCurrentTime - timeStart) * channelTime) * lifetimeWeight;
     } else if (mode == earlyMode) {
         /* 0x004a19ff..0x004a1a21 and the corresponding channel copies retain
          * the quotient only for a strict current-time-less-than comparison. */
-        if (static_cast<float>(fxCurrentTime) < channelTime) {
-            startWeight =
-                (channelTime - static_cast<float>(fxCurrentTime)) /
-                (channelTime - static_cast<float>(timeStart));
+        if ((WIDE_FLOAT)fxCurrentTime < channelTime) {
+            startWeight = (channelTime - (WIDE_FLOAT)fxCurrentTime) / (channelTime - (WIDE_FLOAT)timeStart);
+            if (lifetimeWeightInRegister)
+                startWeight = coduo_round_f32(startWeight);
         } else {
             startWeight = 0.0f;
         }
@@ -83,9 +88,12 @@ static float coduomp_fx_evaluate_channel_start_weight(
         }
     }
 
+    if (lifetimeWeightInRegister)
+        return startWeight;
+
+    startWeight = coduo_round_f32(startWeight);
     if ((flags & randomBit) != 0) {
-        startWeight *=
-            static_cast<float>(coduo_crt_rand()) * 3.0517578125e-05f;
+        startWeight = coduo_round_f32((WIDE_FLOAT)coduo_crt_rand() * 3.0517578125e-05f * startWeight);
     }
     return startWeight;
 }
@@ -227,24 +235,35 @@ qboolean CTail::Update()
 void CTail::CalcNewEndpoint()
 {
     vec3_t direction;
-    vec3_t endpoint;
     for (int component = 0; component < 3; ++component) {
         direction[component] = end[component] - origin[component];
     }
     (void)VectorNormalize(direction);
+    /* Retail keeps the endpoint on the x87 stack. The unbolted path rounds it
+     * at the float store; the bolted path feeds the unrounded endpoint into an
+     * inlined z, y, x axis transform (0x004a2d4e..0x004a2dc2,
+     * 0x004a2dcc..0x004a2e00). */
+    WIDE_FLOAT endpoint[3];
     for (int component = 0; component < 3; ++component) {
         endpoint[component] =
-            origin[component] + direction[component] * currentLength;
+            static_cast<WIDE_FLOAT>(direction[component]) * currentLength +
+            origin[component];
     }
 
     if (boltFrame.frame != nullptr) {
         orientation_t *boltOrientation =
             CFxBoltFrame_GetOrientation(boltFrame.frame);
-        OrientationPosToWorldPos(boltOrientation, endpoint,
-                                 renderEntity.oldorigin);
+        for (int component = 0; component < 3; ++component) {
+            renderEntity.oldorigin[component] = static_cast<float>(
+                ((endpoint[2] * boltOrientation->axis[2][component] +
+                  endpoint[1] * boltOrientation->axis[1][component]) +
+                 endpoint[0] * boltOrientation->axis[0][component]) +
+                boltOrientation->origin[component]);
+        }
     } else {
         for (int component = 0; component < 3; ++component) {
-            renderEntity.oldorigin[component] = endpoint[component];
+            renderEntity.oldorigin[component] =
+                static_cast<float>(endpoint[component]);
         }
     }
 }
@@ -267,10 +286,9 @@ void CTail::UpdateLength()
         FX_TAIL_LENGTH_LERP, FX_TAIL_LENGTH_RANDOM,
         FX_TAIL_LENGTH_MODE_MASK, FX_TAIL_LENGTH_MODE_DELAYED,
         FX_TAIL_LENGTH_MODE_COSINE, FX_TAIL_LENGTH_MODE_EARLY,
-        timeStart, timeEnd, false);
+        timeStart, timeEnd, false, false);
 
-    float endWeight = 1.0f - startWeight;
-    currentLength = lengthEnd * endWeight + lengthStart * startWeight;
+    currentLength = (float)(((WIDE_FLOAT)1.0f - startWeight) * lengthEnd + (WIDE_FLOAT)startWeight * lengthStart);
 }
 
 /* Source: CoDUOMP.exe 0x004a2fa0..0x004a309b.
@@ -284,6 +302,9 @@ qboolean CCylinder::Update()
     UpdateSize();
     UpdateSize2();
     UpdateLength();
+    /* Retail keeps each axis-length product on the x87 stack and rounds the
+     * endpoint only at its float store (0x004a2ffd..0x004a3032,
+     * 0x004a3043..0x004a3091). */
     UpdateRGB();
     UpdateAlpha();
 
@@ -297,16 +318,20 @@ qboolean CCylinder::Update()
                                  renderEntity.origin);
         vec3_t endpoint;
         for (int component = 0; component < 3; ++component) {
-            endpoint[component] = origin[component] +
-                renderEntity.axis[0][component] * currentLength;
+            endpoint[component] = static_cast<float>(
+                static_cast<WIDE_FLOAT>(renderEntity.axis[0][component]) *
+                    currentLength +
+                origin[component]);
         }
         OrientationPosToWorldPos(boltOrientation, endpoint,
                                  renderEntity.oldorigin);
     } else {
         for (int component = 0; component < 3; ++component) {
             renderEntity.origin[component] = origin[component];
-            renderEntity.oldorigin[component] = origin[component] +
-                renderEntity.axis[0][component] * currentLength;
+            renderEntity.oldorigin[component] = static_cast<float>(
+                static_cast<WIDE_FLOAT>(renderEntity.axis[0][component]) *
+                    currentLength +
+                origin[component]);
         }
     }
     return qtrue;
@@ -322,14 +347,17 @@ void CParticle::UpdateVelocity()
         FX_EFFECT_FLAG_VELOCITY_GOAL_X |
         FX_EFFECT_FLAG_VELOCITY_GOAL_Y |
         FX_EFFECT_FLAG_VELOCITY_GOAL_Z;
-    const double elapsedScale =
-        static_cast<double>(fxFrameTime) * velocityTimeScale;
+    /* Retail keeps the scaled frame time, each acceleration product and sum,
+     * and the settle-test sum on the x87 stack (0x004a1700..0x004a1798,
+     * 0x004a1859..0x004a187b). */
+    const WIDE_FLOAT elapsedScale =
+        static_cast<WIDE_FLOAT>(fxFrameTime) * velocityTimeScale;
 
     if ((flags & velocityGoalMask) == 0U) {
         for (int component = 0; component < 3; ++component) {
             particleVelocity[component] = static_cast<float>(
-                static_cast<double>(particleVelocity[component]) +
-                elapsedScale * acceleration[component]);
+                elapsedScale * acceleration[component] +
+                static_cast<WIDE_FLOAT>(particleVelocity[component]));
         }
         return;
     }
@@ -337,8 +365,8 @@ void CParticle::UpdateVelocity()
     vec3_t nextVelocity;
     for (int component = 0; component < 3; ++component) {
         nextVelocity[component] = static_cast<float>(
-            static_cast<double>(particleVelocity[component]) +
-            elapsedScale * acceleration[component]);
+            elapsedScale * acceleration[component] +
+            static_cast<WIDE_FLOAT>(particleVelocity[component]));
     }
 
     for (int component = 0; component < 3; ++component) {
@@ -346,22 +374,22 @@ void CParticle::UpdateVelocity()
         if ((flags & componentFlag) == 0U) {
             continue;
         }
-        const double previousDelta =
-            static_cast<double>(velocityGoal[component]) -
+        const WIDE_FLOAT previousDelta =
+            static_cast<WIDE_FLOAT>(velocityGoal[component]) -
             particleVelocity[component];
-        const double currentDelta =
-            static_cast<double>(velocityGoal[component]) -
+        const WIDE_FLOAT currentDelta =
+            static_cast<WIDE_FLOAT>(velocityGoal[component]) -
             nextVelocity[component];
-        if (previousDelta * currentDelta < 0.0) {
+        if (currentDelta * previousDelta < 0.0L) {
             nextVelocity[component] = velocityGoal[component];
             acceleration[component] = 0.0f;
         }
     }
 
-    const double deltaSquared =
-        static_cast<double>(acceleration[2]) * acceleration[2] +
-        static_cast<double>(acceleration[1]) * acceleration[1] +
-        static_cast<double>(acceleration[0]) * acceleration[0];
+    const WIDE_FLOAT deltaSquared =
+        static_cast<WIDE_FLOAT>(acceleration[2]) * acceleration[2] +
+        static_cast<WIDE_FLOAT>(acceleration[1]) * acceleration[1] +
+        static_cast<WIDE_FLOAT>(acceleration[0]) * acceleration[0];
     if (deltaSquared < settledDeltaSquared) {
         flags &= ~velocityGoalMask;
     }
@@ -388,9 +416,8 @@ void CParticle::UpdateSize()
         FX_PARTICLE_SIZE_LERP, FX_PARTICLE_SIZE_RANDOM,
         FX_PARTICLE_SIZE_MODE_MASK, FX_PARTICLE_SIZE_MODE_DELAYED,
         FX_PARTICLE_SIZE_MODE_COSINE, FX_PARTICLE_SIZE_MODE_EARLY,
-        timeStart, timeEnd, true);
-    renderEntity.radius =
-        sizeEnd * (1.0f - startWeight) + sizeStart * startWeight;
+        timeStart, timeEnd, true, false);
+    renderEntity.radius = (float)(((WIDE_FLOAT)1.0f - startWeight) * sizeEnd + (WIDE_FLOAT)startWeight * sizeStart);
 }
 
 /* Source: CoDUOMP.exe 0x004a1a80..0x004a1c3e.
@@ -411,9 +438,8 @@ void CParticle::UpdateSize2()
         FX_PARTICLE_SIZE2_LERP, FX_PARTICLE_SIZE2_RANDOM,
         FX_PARTICLE_SIZE2_MODE_MASK, FX_PARTICLE_SIZE2_MODE_DELAYED,
         FX_PARTICLE_SIZE2_MODE_COSINE, FX_PARTICLE_SIZE2_MODE_EARLY,
-        timeStart, timeEnd, true);
-    renderEntity.radius2 =
-        size2End * (1.0f - startWeight) + size2Start * startWeight;
+        timeStart, timeEnd, true, false);
+    renderEntity.radius2 = (float)(((WIDE_FLOAT)1.0f - startWeight) * size2End + (WIDE_FLOAT)startWeight * size2Start);
 }
 
 /* Source: CoDUOMP.exe 0x004a1c40..0x004a1e49.
@@ -434,13 +460,15 @@ void CParticle::UpdateRGB()
         FX_PARTICLE_COLOR_LERP, FX_PARTICLE_COLOR_RANDOM,
         FX_PARTICLE_COLOR_MODE_MASK, FX_PARTICLE_COLOR_MODE_DELAYED,
         FX_PARTICLE_COLOR_MODE_COSINE, FX_PARTICLE_COLOR_MODE_EARLY,
-        timeStart, timeEnd, true);
-    const float endWeight = 1.0f - startWeight;
+        timeStart, timeEnd, true, false);
+    /* Retail 0x004a1dd3..0x004a1e3b: red uses the live 1 - weight, green and
+     * blue its stored float copy; blue's start product is stored first. */
+    const WIDE_FLOAT endWeight = (WIDE_FLOAT)1.0f - startWeight;
+    const WIDE_FLOAT storedEndWeight = coduo_round_f32(endWeight);
     vec3_t color;
-    for (int component = 0; component < 3; ++component) {
-        color[component] = colorStart[component] * startWeight +
-                           colorEnd[component] * endWeight;
-    }
+    color[0] = (float)(endWeight * colorEnd[0] + (WIDE_FLOAT)startWeight * colorStart[0]);
+    color[1] = (float)(storedEndWeight * colorEnd[1] + (WIDE_FLOAT)startWeight * colorStart[1]);
+    color[2] = (float)(storedEndWeight * colorEnd[2] + coduo_round_f32((WIDE_FLOAT)startWeight * colorStart[2]));
     ClampVec(color, renderEntity.shaderRGBA);
 }
 
@@ -457,14 +485,15 @@ void CParticle::UpdateAlpha()
         FX_PARTICLE_ALPHA_MODE_EARLY = 0xc
     };
 
-    const float startWeight = coduomp_fx_evaluate_channel_start_weight(
+    /* Retail keeps this weight on the x87 stack into the blend
+     * (0x004a1fc7..0x004a1fe2). */
+    const WIDE_FLOAT startWeight = coduomp_fx_evaluate_channel_start_weight(
         lerpFlags, alphaTime,
         FX_PARTICLE_ALPHA_LERP, 0,
         FX_PARTICLE_ALPHA_MODE_MASK, FX_PARTICLE_ALPHA_MODE_DELAYED,
         FX_PARTICLE_ALPHA_MODE_COSINE, FX_PARTICLE_ALPHA_MODE_EARLY,
-        timeStart, timeEnd, true);
-    float alpha = alphaStart * startWeight +
-                  alphaEnd * (1.0f - startWeight);
+        timeStart, timeEnd, true, true);
+    float alpha = (float)((1.0f - startWeight) * alphaEnd + startWeight * alphaStart);
     if (alpha < 0.0f) {
         alpha = 0.0f;
     } else if (alpha > 1.0f) {
@@ -478,14 +507,14 @@ void CParticle::UpdateAlpha()
     if ((flags & FX_EFFECT_FLAG_USE_ALPHA_CHANNEL) != 0U) {
         renderEntity.shaderRGBA[3] =
             static_cast<uint8_t>(coduo_fp_to_i32_extended(
-                static_cast<long double>(alpha) * 255.0L));
+                static_cast<WIDE_FLOAT>(alpha) * 255.0L));
     } else {
         for (int component = 0; component < 3; ++component) {
             renderEntity.shaderRGBA[component] = static_cast<uint8_t>(
                 coduo_fp_to_i32_extended(
-                    static_cast<long double>(
+                    static_cast<WIDE_FLOAT>(
                         renderEntity.shaderRGBA[component]) *
-                    static_cast<long double>(alpha)));
+                    static_cast<WIDE_FLOAT>(alpha)));
         }
         renderEntity.shaderRGBA[3] = 255;
     }
@@ -501,22 +530,27 @@ void CParticle::UpdateRotation()
     constexpr float velocityDampingScale = 0.0006500000017695129f;
     constexpr float accelerationEpsilon = 9.999999974752427e-07f;
 
+    /* Retail multiplies frame time by the rotation rate before the 0.01
+     * scale, keeps every product and sum on the x87 stack, and compares the
+     * goal against the unrounded new rate after its float store
+     * (0x004a20c0..0x004a211a, 0x004a2174..0x004a21ab). */
     renderEntity.rotation = static_cast<float>(
-        static_cast<double>(renderEntity.rotation) +
-        static_cast<double>(fxFrameTime) * rotationTimeScale *
-        static_cast<double>(rotationVelocity));
+        static_cast<WIDE_FLOAT>(fxFrameTime) * rotationVelocity *
+            rotationTimeScale +
+        static_cast<WIDE_FLOAT>(renderEntity.rotation));
 
     if ((flags & FX_EFFECT_FLAG_ROTATION_GOAL) != 0U) {
         const float previousVelocity = rotationVelocity;
-        rotationVelocity = static_cast<float>(
-            static_cast<double>(previousVelocity) +
-            static_cast<double>(fxFrameTime) * accelerationTimeScale *
-            static_cast<double>(rotationAcceleration));
-        const double previousDelta =
-            static_cast<double>(rotationGoal) - previousVelocity;
-        const double currentDelta =
-            static_cast<double>(rotationGoal) - rotationVelocity;
-        if (previousDelta * currentDelta < 0.0) {
+        const WIDE_FLOAT nextVelocity =
+            static_cast<WIDE_FLOAT>(fxFrameTime) * accelerationTimeScale *
+                rotationAcceleration +
+            static_cast<WIDE_FLOAT>(previousVelocity);
+        rotationVelocity = static_cast<float>(nextVelocity);
+        const WIDE_FLOAT currentDelta =
+            static_cast<WIDE_FLOAT>(rotationGoal) - nextVelocity;
+        const WIDE_FLOAT previousDelta =
+            static_cast<WIDE_FLOAT>(rotationGoal) - previousVelocity;
+        if (currentDelta * previousDelta < 0.0L) {
             rotationVelocity = rotationGoal;
             rotationAcceleration = 0.0f;
             flags &= ~static_cast<uint32_t>(FX_EFFECT_FLAG_ROTATION_GOAL);
@@ -527,14 +561,14 @@ void CParticle::UpdateRotation()
     if (rotationAcceleration > accelerationEpsilon ||
         rotationAcceleration < -accelerationEpsilon) {
         rotationVelocity = static_cast<float>(
-            static_cast<double>(rotationVelocity) +
-            static_cast<double>(fxFrameTime) * accelerationTimeScale *
-            static_cast<double>(rotationAcceleration));
+            static_cast<WIDE_FLOAT>(fxFrameTime) * accelerationTimeScale *
+                rotationAcceleration +
+            static_cast<WIDE_FLOAT>(rotationVelocity));
     } else {
         rotationVelocity = static_cast<float>(
-            (1.0 - static_cast<double>(fxFrameTime) *
-                       velocityDampingScale) *
-            static_cast<double>(rotationVelocity));
+            (1.0L - static_cast<WIDE_FLOAT>(fxFrameTime) *
+                        velocityDampingScale) *
+            static_cast<WIDE_FLOAT>(rotationVelocity));
     }
 }
 
@@ -543,20 +577,19 @@ void CParticle::UpdateRotation()
  * carries this in EAX as an internal optimizer convention. */
 void CEmitter::UpdateAngles()
 {
-    /* 0x005b9bf8 = 0x3c23d70a: one hundredth per millisecond. */
-    const float angularTimeScale =
-        static_cast<float>(fxFrameTime) * 0.009999999776482582f;
+    /* 0x005b9bf8 = 0x3c23d70a: one hundredth per millisecond.  Retail
+     * rounds the frame time to float, keeps the scaled time, its product and
+     * the sum on the x87 stack until each angle store, and forms axis[1] as
+     * 0 - right (0x004a3a83..0x004a3afa, 0x004a3b05..0x004a3b2a). */
+    const float frameTime = static_cast<float>(fxFrameTime);
     for (int component = 0; component < 3; ++component) {
-        angles[component] +=
-            angularVelocity[component] * angularTimeScale;
+        angles[component] = static_cast<float>(
+            static_cast<WIDE_FLOAT>(frameTime) * 0.009999999776482582f *
+                angularVelocity[component] +
+            angles[component]);
     }
 
-    vec3_t right;
-    AngleVectors(angles, renderEntity.axis[0], right,
-                 renderEntity.axis[2]);
-    for (int component = 0; component < 3; ++component) {
-        renderEntity.axis[1][component] = -right[component];
-    }
+    AnglesToAxis(angles, renderEntity.axis);
 }
 
 /* Source: CoDUOMP.exe 0x004a31b0..0x004a3a75.
@@ -627,14 +660,18 @@ qboolean CEmitter::Update()
             renderEntity.nonNormalizedAxes = renderEntity.radius;
 
             if (lastEmitTime < fxCurrentTime) {
+                /* Retail stores each bolt-origin difference as float before
+                 * the elapsed-seconds product (0x004a331e..0x004a3382). */
+                vec3_t boltDelta;
+                for (int component = 0; component < 3; ++component) {
+                    boltDelta[component] = boltOrientation->origin[component] - emitterBoltOrigin[component];
+                }
                 const float elapsed =
                     static_cast<float>(fxCurrentTime - lastEmitTime) *
                     millisecondsToSeconds;
                 for (int component = 0; component < 3; ++component) {
                     /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
-                    boltMotion[component] =
-                        (boltOrientation->origin[component] -
-                         emitterBoltOrigin[component]) * elapsed;
+                    boltMotion[component] = boltDelta[component] * elapsed;
                 }
             }
         } else {
@@ -650,6 +687,12 @@ qboolean CEmitter::Update()
             renderEntity.nonNormalizedAxes = renderEntity.radius;
 
             if (lastEmitTime < fxCurrentTime) {
+                /* Retail stores each origin difference as float before the
+                 * elapsed-seconds product (0x004a3441..0x004a347c). */
+                vec3_t boltDelta;
+                for (int component = 0; component < 3; ++component) {
+                    boltDelta[component] = origin[component] - emitterBoltOrigin[component];
+                }
                 const float elapsed =
                     static_cast<float>(fxCurrentTime - lastEmitTime) *
                     millisecondsToSeconds;
@@ -657,9 +700,7 @@ qboolean CEmitter::Update()
                     /* The same preserved seconds-squared stock path is used
                      * without a bolt orientation; see the report linked in
                      * the oriented branch above. */
-                    boltMotion[component] =
-                        (origin[component] - emitterBoltOrigin[component]) *
-                        elapsed;
+                    boltMotion[component] = boltDelta[component] * elapsed;
                 }
             }
         }
@@ -680,18 +721,22 @@ qboolean CEmitter::Update()
         const float halfSampleSecondsSquared =
             sampleSeconds * sampleSeconds * half;
 
+        /* Retail keeps each sample-origin product and sum on the x87 stack
+         * until the float store, and adds the bolt motion to the stored
+         * sample (0x004a3548..0x004a35d6). */
         vec3_t previousEmitOrigin;
         vec3_t sampleOrigin;
         for (int component = 0; component < 3; ++component) {
             previousEmitOrigin[component] =
                 emitterOrigin[component] + emitterBoltOrigin[component];
-            sampleOrigin[component] =
-                halfSampleSecondsSquared * acceleration[component] +
-                sampleSeconds * emitterVelocity[component] +
-                emitterOrigin[component];
+            sampleOrigin[component] = static_cast<float>(
+                static_cast<WIDE_FLOAT>(sampleSeconds) * emitterVelocity[component] +
+                static_cast<WIDE_FLOAT>(halfSampleSecondsSquared) * acceleration[component] +
+                emitterOrigin[component]);
             if (boltFrame.frame != nullptr) {
-                sampleOrigin[component] +=
-                    sampleSeconds * boltMotion[component];
+                sampleOrigin[component] = static_cast<float>(
+                    static_cast<WIDE_FLOAT>(sampleSeconds) * boltMotion[component] +
+                    sampleOrigin[component]);
             }
         }
 
@@ -700,10 +745,11 @@ qboolean CEmitter::Update()
             displacement[component] =
                 previousEmitOrigin[component] - sampleOrigin[component];
         }
-        const float displacementSquared =
-            displacement[2] * displacement[2] +
-            displacement[1] * displacement[1] +
-            displacement[0] * displacement[0];
+        /* 0x004a3607..0x004a362c compares the unstored squared length. */
+        const WIDE_FLOAT displacementSquared =
+            static_cast<WIDE_FLOAT>(displacement[2]) * displacement[2] +
+            static_cast<WIDE_FLOAT>(displacement[1]) * displacement[1] +
+            static_cast<WIDE_FLOAT>(displacement[0]) * displacement[0];
         if (displacementSquared < densitySquared) {
             candidateTime += sampleMilliseconds;
             continue;
@@ -712,30 +758,35 @@ qboolean CEmitter::Update()
         if (boltFrame.frame != nullptr) {
             orientation_t *currentBoltOrientation =
                 CFxBoltFrame_GetOrientation(boltFrame.frame);
+            /* Retail inlines a z, y, x axis transform here and rounds once
+             * at each float store (0x004a3680..0x004a36f2). */
             vec3_t worldSampleOrigin;
-            OrientationPosToWorldPos(currentBoltOrientation, sampleOrigin,
-                                     worldSampleOrigin);
-            CFxScheduler_PlayEntityEffectID(
-                &fxScheduler, emitterEffectId, worldSampleOrigin,
-                renderEntity.axis, &boltFrame.frame->boltInfo);
+            for (int component = 0; component < 3; ++component) {
+                worldSampleOrigin[component] = static_cast<float>(
+                    ((static_cast<WIDE_FLOAT>(sampleOrigin[2]) * currentBoltOrientation->axis[2][component] +
+                      static_cast<WIDE_FLOAT>(sampleOrigin[1]) * currentBoltOrientation->axis[1][component]) +
+                     static_cast<WIDE_FLOAT>(sampleOrigin[0]) * currentBoltOrientation->axis[0][component]) +
+                    currentBoltOrientation->origin[component]);
+            }
+            fxScheduler.PlayEffect(emitterEffectId, worldSampleOrigin, renderEntity.axis, &boltFrame.frame->boltInfo);
         } else {
-            CFxScheduler_PlayEntityEffectID(
-                &fxScheduler, emitterEffectId, sampleOrigin,
-                renderEntity.axis, nullptr);
+            fxScheduler.PlayEffect(emitterEffectId, sampleOrigin, renderEntity.axis, nullptr);
         }
 
-        const float accelerationSquared =
-            acceleration[2] * acceleration[2] +
-            acceleration[1] * acceleration[1] +
-            acceleration[0] * acceleration[0];
-        const float velocityDotAcceleration =
-            emitterVelocity[2] * acceleration[2] +
-            emitterVelocity[1] * acceleration[1] +
-            emitterVelocity[0] * acceleration[0];
-        const float velocitySquared =
-            emitterVelocity[0] * emitterVelocity[0] +
-            emitterVelocity[1] * emitterVelocity[1] +
-            emitterVelocity[2] * emitterVelocity[2];
+        /* Retail sums the acceleration squares in 0, 1, 2 order, and keeps
+         * each sum wide until its float store (0x004a3717..0x004a37c3). */
+        const float accelerationSquared = static_cast<float>(
+            static_cast<WIDE_FLOAT>(acceleration[0]) * acceleration[0] +
+            static_cast<WIDE_FLOAT>(acceleration[1]) * acceleration[1] +
+            static_cast<WIDE_FLOAT>(acceleration[2]) * acceleration[2]);
+        const float velocityDotAcceleration = static_cast<float>(
+            static_cast<WIDE_FLOAT>(emitterVelocity[2]) * acceleration[2] +
+            static_cast<WIDE_FLOAT>(emitterVelocity[1]) * acceleration[1] +
+            static_cast<WIDE_FLOAT>(emitterVelocity[0]) * acceleration[0]);
+        const float velocitySquared = static_cast<float>(
+            static_cast<WIDE_FLOAT>(emitterVelocity[0]) * emitterVelocity[0] +
+            static_cast<WIDE_FLOAT>(emitterVelocity[1]) * emitterVelocity[1] +
+            static_cast<WIDE_FLOAT>(emitterVelocity[2]) * emitterVelocity[2]);
 
         const float sampleSecondsSquared =
             sampleSeconds * sampleSeconds;
@@ -743,27 +794,26 @@ qboolean CEmitter::Update()
             sampleSecondsSquared * sampleSeconds;
         const float sampleSecondsFourth =
             sampleSecondsCubed * sampleSeconds;
-        const float distanceDerivative =
-            sampleSecondsCubed * accelerationSquared +
-            sampleSecondsSquared * velocityDotAcceleration *
-                newtonCrossTerm +
-            sampleSeconds * velocitySquared * 2.0f;
+        /* The Newton derivative, error and quotient stay on the x87 stack
+         * until their float stores; the rounding adds the 2^-30 qword to the
+         * unstored float and converts with FISTP (0x004a37eb..0x004a3878). */
+        const float distanceDerivative = static_cast<float>(
+            static_cast<WIDE_FLOAT>(sampleSecondsCubed) * accelerationSquared +
+            static_cast<WIDE_FLOAT>(sampleSecondsSquared) * velocityDotAcceleration * newtonCrossTerm +
+            static_cast<WIDE_FLOAT>(sampleSeconds) * velocitySquared * 2.0f);
 
         int32_t committedDelta = sampleDelta;
         float committedSeconds = sampleSeconds;
         if (distanceDerivative != 0.0f) {
-            const float distanceError =
-                sampleSecondsFourth * accelerationSquared *
-                    newtonAccelerationTerm +
-                sampleSecondsCubed * velocityDotAcceleration +
-                sampleSecondsSquared * velocitySquared -
-                densitySquared;
-            const float correctionMilliseconds =
-                distanceError / distanceDerivative *
-                millisecondsPerSecond;
-            const int32_t correction = static_cast<int32_t>(
-                std::nearbyint(static_cast<double>(
-                    correctionMilliseconds) + fistpBias));
+            const float distanceError = static_cast<float>(
+                static_cast<WIDE_FLOAT>(sampleSecondsFourth) * accelerationSquared * newtonAccelerationTerm +
+                static_cast<WIDE_FLOAT>(sampleSecondsCubed) * velocityDotAcceleration +
+                static_cast<WIDE_FLOAT>(sampleSecondsSquared) * velocitySquared -
+                densitySquared);
+            const float correctionMilliseconds = static_cast<float>(
+                static_cast<WIDE_FLOAT>(distanceError) / distanceDerivative * millisecondsPerSecond);
+            const int32_t correction = coduo_x87_fistp_i32(
+                static_cast<WIDE_FLOAT>(correctionMilliseconds) + fistpBias);
             committedDelta = sampleDelta - correction;
 
             const int32_t sampledTime =
@@ -776,33 +826,38 @@ qboolean CEmitter::Update()
                 millisecondsToSeconds;
             const float committedHalfSecondsSquared =
                 committedSeconds * committedSeconds * half;
+            /* 0x004a38d2..0x004a392e: the same wide sample-origin sum. */
             for (int component = 0; component < 3; ++component) {
-                sampleOrigin[component] =
-                    committedHalfSecondsSquared *
-                        acceleration[component] +
-                    committedSeconds * emitterVelocity[component] +
-                    emitterOrigin[component];
+                sampleOrigin[component] = static_cast<float>(
+                    static_cast<WIDE_FLOAT>(committedSeconds) * emitterVelocity[component] +
+                    static_cast<WIDE_FLOAT>(committedHalfSecondsSquared) * acceleration[component] +
+                    emitterOrigin[component]);
             }
         }
 
+        /* 0x004a3932..0x004a3a08 keeps each product wide through its sum. */
         for (int component = 0; component < 3; ++component) {
             emitterOrigin[component] = sampleOrigin[component];
-            emitterVelocity[component] +=
-                committedSeconds * acceleration[component];
-            emitterBoltOrigin[component] +=
-                committedSeconds * boltMotion[component];
+            emitterVelocity[component] = static_cast<float>(
+                static_cast<WIDE_FLOAT>(committedSeconds) * acceleration[component] +
+                emitterVelocity[component]);
+            emitterBoltOrigin[component] = static_cast<float>(
+                static_cast<WIDE_FLOAT>(committedSeconds) * boltMotion[component] +
+                emitterBoltOrigin[component]);
         }
         lastEmitTime += committedDelta;
         candidateTime = lastEmitTime;
         sampleDelta = 0;
 
-        constexpr double randomUnit = 1.0 / 32768.0;
-        const double randomSigned =
-            static_cast<double>(coduo_crt_rand()) *
-                randomUnit * 2.0 - 1.0;
+        /* The signed random, variance product and density sum stay on the
+         * x87 stack until the float store (0x004a3a0e..0x004a3a41). */
+        constexpr WIDE_FLOAT randomUnit = 1.0L / 32768.0L;
+        const WIDE_FLOAT randomSigned =
+            static_cast<WIDE_FLOAT>(coduo_crt_rand()) *
+                randomUnit * 2.0L - 1.0L;
         currentDensity = static_cast<float>(
-            randomSigned * static_cast<double>(variance) +
-            static_cast<double>(density));
+            randomSigned * static_cast<WIDE_FLOAT>(variance) +
+            static_cast<WIDE_FLOAT>(density));
         densitySquared = currentDensity * currentDensity;
     } while (candidateTime < fxCurrentTime);
 
@@ -819,13 +874,13 @@ void CDecal::RotatePoints()
     constexpr float degreesPerHalfTurn = 180.0f;
     const float frameTime = static_cast<float>(fxFrameTime);
     const float firstAngle = static_cast<float>(
-        static_cast<long double>(frameTime) * angularVelocity[1] * timeScale *
+        static_cast<WIDE_FLOAT>(frameTime) * angularVelocity[1] * timeScale *
         pi / degreesPerHalfTurn);
     float firstSin;
     float firstCos;
     coduo_x87_sincosf(firstAngle, &firstSin, &firstCos);
     const float secondAngle = static_cast<float>(
-        static_cast<long double>(frameTime) * angularVelocity[0] * timeScale *
+        static_cast<WIDE_FLOAT>(frameTime) * angularVelocity[0] * timeScale *
         pi / degreesPerHalfTurn);
     float secondSin;
     float secondCos;
@@ -847,19 +902,19 @@ void CDecal::RotatePoints()
         const float z = points[pointIndex][2];
         vec3_t rotated;
         rotated[0] = static_cast<float>(
-            static_cast<long double>(xy) * y +
-            static_cast<long double>(xz) * z +
-            static_cast<long double>(firstCos) * x);
+            static_cast<WIDE_FLOAT>(xy) * y +
+            static_cast<WIDE_FLOAT>(xz) * z +
+            static_cast<WIDE_FLOAT>(firstCos) * x);
         rotated[1] = static_cast<float>(
-            static_cast<long double>(yy) * y +
-            static_cast<long double>(yz) * z -
-            static_cast<long double>(firstSin) * x);
+            static_cast<WIDE_FLOAT>(yy) * y +
+            static_cast<WIDE_FLOAT>(yz) * z -
+            static_cast<WIDE_FLOAT>(firstSin) * x);
         /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
         /* The Z row has no X contribution; adding X shears the polygon on
          * every update, including when both angular velocities are zero. */
         rotated[2] = static_cast<float>(
-            -static_cast<long double>(secondSin) * y +
-            static_cast<long double>(secondCos) * z);
+            -static_cast<WIDE_FLOAT>(secondSin) * y +
+            static_cast<WIDE_FLOAT>(secondCos) * z);
         for (int component = 0; component < 3; ++component) {
             points[pointIndex][component] = rotated[component];
         }
@@ -898,13 +953,13 @@ qboolean CDecal::Update()
 
     /* 0x005b9f30 = 0x3bd4fdf3. */
     constexpr float angularDampingScale = 0.0064999996684491634f;
-    const long double damping =
-        1.0L - static_cast<long double>(fxFrameTime) *
-                   static_cast<long double>(angularDampingScale);
+    const WIDE_FLOAT damping =
+        1.0L - static_cast<WIDE_FLOAT>(fxFrameTime) *
+                   static_cast<WIDE_FLOAT>(angularDampingScale);
     for (int component = 0; component < 3; ++component) {
         angularVelocity[component] = static_cast<float>(
             damping *
-            static_cast<long double>(angularVelocity[component]));
+            static_cast<WIDE_FLOAT>(angularVelocity[component]));
     }
     return qtrue;
 }
@@ -919,36 +974,35 @@ qboolean CQuad::Update()
         return qfalse;
     }
 
-    const double startWeight =
-        static_cast<double>(timeEnd - fxCurrentTime) /
-        static_cast<double>(timeEnd - timeStart);
-    const double endWeight = 1.0 - startWeight;
+    /* Retail 0x004a4514..0x004a4545 keeps the FILD/FIDIV weight and its
+     * complement on the x87 stack for the whole loop. */
+    const WIDE_FLOAT startWeight = (WIDE_FLOAT)(timeEnd - fxCurrentTime) / (WIDE_FLOAT)(timeEnd - timeStart);
+    const WIDE_FLOAT endWeight = 1.0f - startWeight;
 
     for (int vertexIndex = 0; vertexIndex < 4; ++vertexIndex) {
         fx_quad_vertex_t &vertex = vertices[vertexIndex];
 
-        vertex.alpha = static_cast<float>(
-            endWeight * vertex.alphaEnd +
-            startWeight * vertex.alphaStart);
-        if (vertex.alpha < 0.0f) {
+        /* 0x004a4553/0x004a45a1 store each clamped channel, then compare
+         * the unrounded sum rather than the stored float. */
+        const WIDE_FLOAT alpha = endWeight * vertex.alphaEnd + startWeight * vertex.alphaStart;
+        vertex.alpha = static_cast<float>(alpha);
+        if (alpha < 0.0f) {
             vertex.alpha = 0.0f;
         }
 
         for (int component = 0; component < 3; ++component) {
             vertex.color[component] = static_cast<float>(
-                startWeight * vertex.colorStart[component] +
-                endWeight * vertex.colorEnd[component]);
+                startWeight * vertex.colorStart[component] + endWeight * vertex.colorEnd[component]);
         }
 
-        vertex.textureCoordinates[0] = static_cast<float>(
-            startWeight * vertex.textureCoordinatesStart[0] +
-            endWeight * vertex.textureCoordinatesEnd[0]);
-        if (vertex.textureCoordinates[0] > 1.0f) {
+        const WIDE_FLOAT textureCoordinate =
+            startWeight * vertex.textureCoordinatesStart[0] + endWeight * vertex.textureCoordinatesEnd[0];
+        vertex.textureCoordinates[0] = static_cast<float>(textureCoordinate);
+        if (textureCoordinate > 1.0f) {
             vertex.textureCoordinates[0] = 1.0f;
         }
         vertex.textureCoordinates[1] = static_cast<float>(
-            startWeight * vertex.textureCoordinatesStart[1] +
-            endWeight * vertex.textureCoordinatesEnd[1]);
+            startWeight * vertex.textureCoordinatesStart[1] + endWeight * vertex.textureCoordinatesEnd[1]);
     }
     return qtrue;
 }
@@ -1008,10 +1062,8 @@ void CLight::UpdateSize()
         FX_LIGHT_SIZE_LERP, FX_LIGHT_SIZE_RANDOM,
         FX_LIGHT_SIZE_MODE_MASK, FX_LIGHT_SIZE_MODE_DELAYED,
         FX_LIGHT_SIZE_MODE_COSINE, FX_LIGHT_SIZE_MODE_EARLY,
-        timeStart, timeEnd, false);
-    const float endWeight = 1.0f - startWeight;
-    renderEntity.radius =
-        sizeEnd * endWeight + sizeStart * startWeight;
+        timeStart, timeEnd, false, false);
+    renderEntity.radius = (float)(((WIDE_FLOAT)1.0f - startWeight) * sizeEnd + (WIDE_FLOAT)startWeight * sizeStart);
 }
 
 /* Source: CoDUOMP.exe 0x004a3f40..0x004a40af.
@@ -1033,11 +1085,11 @@ void CLight::UpdateRGB()
         FX_LIGHT_COLOR_LERP, FX_LIGHT_COLOR_RANDOM,
         FX_LIGHT_COLOR_MODE_MASK, FX_LIGHT_COLOR_MODE_DELAYED,
         FX_LIGHT_COLOR_MODE_COSINE, FX_LIGHT_COLOR_MODE_EARLY,
-        timeStart, timeEnd, false);
-    const float endWeight = 1.0f - startWeight;
-    for (int component = 0; component < 3; ++component) {
-        renderEntity.lightingOrigin[component] =
-            colorStart[component] * startWeight +
-            colorEnd[component] * endWeight;
-    }
+        timeStart, timeEnd, false, false);
+    /* Retail 0x004a4054..0x004a40a9 has the particle-color width pattern. */
+    const WIDE_FLOAT endWeight = (WIDE_FLOAT)1.0f - startWeight;
+    const WIDE_FLOAT storedEndWeight = coduo_round_f32(endWeight);
+    renderEntity.lightingOrigin[0] = (float)(endWeight * colorEnd[0] + (WIDE_FLOAT)startWeight * colorStart[0]);
+    renderEntity.lightingOrigin[1] = (float)(storedEndWeight * colorEnd[1] + (WIDE_FLOAT)startWeight * colorStart[1]);
+    renderEntity.lightingOrigin[2] = (float)(storedEndWeight * colorEnd[2] + coduo_round_f32((WIDE_FLOAT)startWeight * colorStart[2]));
 }

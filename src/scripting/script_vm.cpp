@@ -108,6 +108,8 @@ enum script_interpreter_opcode_e {
 };
 
 enum {
+    SCRIPT_INTERPRETER_WATCHDOG_PRINT_CHANNEL = 0,
+    SCRIPT_INTERPRETER_WATCHDOG_SOURCE_OFFSET = 0,
     SCRIPT_INTERPRETER_MAX_CALL_DEPTH = 32,
     SCRIPT_INTERPRETER_TIME_MASK = 0x00ffffff,
     SCRIPT_INTERPRETER_MAX_WAIT_SECONDS = 16777,
@@ -293,6 +295,18 @@ ScriptInterpreter_RequireObject(VariableValue *value,
     }
 
     return object;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: shared binary-operator type-mismatch exit. The
+ * DLL routes every mismatching binary-operator arm to the dispatch default
+ * block (0x0048bc9c..0x0048bcce), which reports the operand pair only when no
+ * error message is already pending. */
+static void ScriptInterpreter_RaiseBinaryTypeError(VariableValue *left, VariableValue *right)
+{
+    if (script_errorMessage == NULL) {
+        UnmatchingTypesError(left, right);
+    }
+    ScriptRuntime_RaiseError();
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: installs a nested script-call frame. */
@@ -1292,14 +1306,14 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                     } else if (script_loopWatchdogWarningFlag != 0) {
                         Com_Printf(
                             "script runtime warning: potential infinite loop in script.\n");
-                        RuntimeError(0, 0, NULL, NULL);
+                        Scr_PrintPrevCodePos(SCRIPT_INTERPRETER_WATCHDOG_PRINT_CHANNEL, codePos, SCRIPT_INTERPRETER_WATCHDOG_SOURCE_OFFSET);
                         script_loopWatchdogTick =
                             rdtsc();
                         codePos += offset;
                     } else if (script_runtimeDeveloperFlag == 0) {
                         Com_Printf(
                             "script runtime error: potential infinite loop in script - killing thread.\n");
-                        RuntimeError(0, 0, NULL, NULL);
+                        Scr_PrintPrevCodePos(SCRIPT_INTERPRETER_WATCHDOG_PRINT_CHANNEL, codePos, SCRIPT_INTERPRETER_WATCHDOG_SOURCE_OFFSET);
                         script_loopWatchdogTick =
                             rdtsc();
                         while (true) {
@@ -1333,13 +1347,13 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                 } else if (script_loopWatchdogWarningFlag != 0) {
                     Com_Printf(
                         "script runtime warning: potential infinite loop in script.\n");
-                    RuntimeError(0, 0, NULL, NULL);
+                    Scr_PrintPrevCodePos(SCRIPT_INTERPRETER_WATCHDOG_PRINT_CHANNEL, codePos, SCRIPT_INTERPRETER_WATCHDOG_SOURCE_OFFSET);
                     script_loopWatchdogTick = rdtsc();
                     codePos += ScriptInterpreter_ReadI32(codePos);
                 } else if (script_runtimeDeveloperFlag == 0) {
                     Com_Printf(
                         "script runtime error: potential infinite loop in script - killing thread.\n");
-                    RuntimeError(0, 0, NULL, NULL);
+                    Scr_PrintPrevCodePos(SCRIPT_INTERPRETER_WATCHDOG_PRINT_CHANNEL, codePos, SCRIPT_INTERPRETER_WATCHDOG_SOURCE_OFFSET);
                     script_loopWatchdogTick = rdtsc();
                     while (true) {
                         KillThread(thread);
@@ -1388,8 +1402,7 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                     ScriptRuntime_RaiseError();
                 }
                 if (left->type != SCRIPT_VAR_INT) {
-                    UnmatchingTypesError(left, rightValue);
-                    ScriptRuntime_RaiseError();
+                    ScriptInterpreter_RaiseBinaryTypeError(left, rightValue);
                 }
                 uint32_t leftValue = (uint32_t)left->payload;
                 uint32_t right = (uint32_t)rightValue->payload;
@@ -1505,8 +1518,7 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                                                                  : qfalse;
                     break;
                 default:
-                    UnmatchingTypesError(stackTop, stackTop + 1);
-                    ScriptRuntime_RaiseError();
+                    ScriptInterpreter_RaiseBinaryTypeError(stackTop, stackTop + 1);
                     break;
                 }
                 break;
@@ -1548,8 +1560,7 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                         result = rhs <= lhs ? qtrue : qfalse;
                     }
                 } else {
-                    UnmatchingTypesError(left, rightValue);
-                    ScriptRuntime_RaiseError();
+                    ScriptInterpreter_RaiseBinaryTypeError(left, rightValue);
                 }
                 left->type = SCRIPT_VAR_INT;
                 left->payload = result;
@@ -1635,8 +1646,7 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                         result = lhs / rhs;
                         break;
                     case SCRIPT_OP_MODULO:
-                        UnmatchingTypesError(left, rightValue);
-                        ScriptRuntime_RaiseError();
+                        ScriptInterpreter_RaiseBinaryTypeError(left, rightValue);
                         break;
                     default:
                         break;
@@ -1672,8 +1682,7 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                     SL_RemoveRefToString(leftString);
                     SL_RemoveRefToString(rightString);
                 } else {
-                    UnmatchingTypesError(left, rightValue);
-                    ScriptRuntime_RaiseError();
+                    ScriptInterpreter_RaiseBinaryTypeError(left, rightValue);
                 }
                 break;
             }
@@ -1759,8 +1768,10 @@ VM_Execute(VariableValue *stackTop, uint8_t *codePos,
                 uint16_t object =
                     ScriptInterpreter_RequireObject(stackTop, 1);
                 if ((stackTop - 1)->type != SCRIPT_VAR_STRING) {
+                    /* Retail 0x0048c4e1 uses this text; "endof" is the
+                     * shipped game's own spelling. */
                     Scr_Error(
-                        "first parameter of notify must evaluate to a string");
+                        "first parameter of endof must evaluate to a string");
                 }
 
                 uint16_t notifyName =

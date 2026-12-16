@@ -12,13 +12,13 @@
 // CG_HeadIcon pass (icon, 5), etc. `param` is the material sort/type flag.
 //
 // Before that register, when NO snapshot is installed yet and no screen redraw is
-// already running (cg_snap == NULL && cg_updateScreenActive == 0), it runs one full
+// already running (cg.snap == NULL && cg_updateScreenActive == 0), it runs one full
 // connect/LOADING-screen frame so the loading bar advances while assets stream in.
 // That loading block is byte-identical to the loading half of CG_DrawActive
 // (0x3001c120) and to its sibling register-wrappers:
 //   * CG_RegisterModel (0x3003d940) — identical body, final trap 0x2d instead of 0x30.
 //   * the 0x3002ba50 connect cluster — inlines the same block.
-// When a snapshot IS present (cg_snap != NULL), or a redraw is already active, it
+// When a snapshot IS present (cg.snap != NULL), or a redraw is already active, it
 // jumps straight to the material register (0x3003dd80) and skips all screen work.
 //
 // Loading block (mirrors CG_DrawActive's, proven by the same cvars/strings/traps):
@@ -63,7 +63,7 @@ qhandle_t CG_RegisterMaterial(const char *name, int param)
 {
     /* Run the loading-screen pump only when no snapshot is installed yet and no
      * redraw is already in progress; otherwise skip straight to the register. */
-    if (cg_snap == NULL && cg_updateScreenActive == 0) {   /* 0x3003db8c..0x3003dba0 */
+    if (cg.snap == NULL && cg_updateScreenActive == 0) {   /* 0x3003db8c..0x3003dba0 */
         char hunkUsageStr[64];                             /* [ESP+0x08] CvarVariableStringBuffer dst */
         const char *mapName;
         qhandle_t levelShotShader;
@@ -89,11 +89,11 @@ qhandle_t CG_RegisterMaterial(const char *name, int param)
         }
 
         /* Resolve the map name from config string 0 (CS_SERVERINFO):
-         *   info = &cg_gameState.stringData[cg_gameState.stringOffsets[0]]
+         *   info = &cgs.gameState.stringData[cgs.gameState.stringOffsets[0]]
          *   mapName = Info_ValueForKey(info, "mapname")   (ECX=info, EBX=key). */
         {
             const char *serverInfo =
-                &cg_gameState.stringData[cg_gameState.stringOffsets[0]]; /* 0x3003dc0a..0x3003dc12 */
+                &cgs.gameState.stringData[cgs.gameState.stringOffsets[0]]; /* 0x3003dc0a..0x3003dc12 */
             mapName = Info_ValueForKey(serverInfo, "mapname");         /* 0x3003dc1d CALL Info_ValueForKey */
 
             levelShotShader = 0;
@@ -122,10 +122,10 @@ qhandle_t CG_RegisterMaterial(const char *name, int param)
          *   w = screenXScale * 640, h = screenYScale * 480,   s/t = (0,0)-(1,1).
          * The stretch-pic args carry the float bit patterns as 32-bit words. */
         {
-            float x = cgs_screenXScale * 0.0f;             /* 0x3003dcbd FMUL 0.0 (0x3007bcec) */
-            float y = cgs_screenYScale * 0.0f;             /* 0x3003dcad FMUL 0.0 (0x3007bcec) */
-            float w = cgs_screenXScale * 640.0f;           /* 0x3003dc9d FMUL 640.0 (0x3007bf34) */
-            float h = cgs_screenYScale * 480.0f;           /* 0x3003dc78 FMUL 480.0 (0x3007c148) */
+            float x = cgs.screenXScale * 0.0f;             /* 0x3003dcbd FMUL 0.0 (0x3007bcec) */
+            float y = cgs.screenYScale * 0.0f;             /* 0x3003dcad FMUL 0.0 (0x3007bcec) */
+            float w = cgs.screenXScale * 640.0f;           /* 0x3003dc9d FMUL 640.0 (0x3007bf34) */
+            float h = cgs.screenYScale * 480.0f;           /* 0x3003dc78 FMUL 480.0 (0x3007c148) */
             uint32_t xb, yb, wb, hb, one, zero;
             float f1 = 1.0f, f0 = 0.0f;
             memcpy(&xb, &x, 4);
@@ -156,10 +156,10 @@ qhandle_t CG_RegisterMaterial(const char *name, int param)
             loadFraction = 0.8f;
 
             if (expectedHunkUsage > 0) {                   /* 0x3003dcf2 TEST + 0x3003dd1a JLE */
-                int32_t currentHunkUsage = (int32_t)cgame_syscall(CG_HUNK_USED); /* 0x3003dd1c trap(0x3f) */
-                long double loadFractionWide =
-                    (long double)currentHunkUsage /
-                    (long double)expectedHunkUsage;
+                int32_t currentHunkUsage = (int32_t)trap_Hunk_Used(); /* 0x3003dd1c trap(0x3f) */
+                WIDE_FLOAT loadFractionWide =
+                    (WIDE_FLOAT)currentHunkUsage /
+                    (WIDE_FLOAT)expectedHunkUsage;
                 loadFraction = (float)loadFractionWide;    /* 0x3003dd33 FST */
                 if (loadFractionWide > 1.0L) {             /* 0x3003dd36 FCOMP 1.0 */
                     loadFraction = 1.0f;                   /* 0x3003dd43 store 0x3f800000 */

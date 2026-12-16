@@ -79,8 +79,8 @@ void QGL_Shutdown(void)
 /* Source: CoDUOMP.exe 0x004d8810..0x004db12e.
  * QGL_Init resolves exactly 336 OpenGL 1.1 and 16 core WGL names. Each result
  * is stored in both the underlying driver slot and its public dispatch slot.
- * Before those loads, it nulls the 143 non-core GL pairs; the 13 non-core WGL
- * pairs are left untouched. The literal strstr("dllname", ".dll") is an
+ * Before those loads, it nulls the 143 non-core GL pairs; after them, it nulls
+ * the 13 non-core WGL pairs. The literal strstr("dllname", ".dll") is an
  * original source quirk visible in the executable and intentionally retained. */
 qboolean QGL_Init(const char *dllName)
 {

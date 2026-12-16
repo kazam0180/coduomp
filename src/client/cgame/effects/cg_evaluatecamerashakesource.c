@@ -12,7 +12,7 @@
 // no callee stack cleanup, caller-passed args are register-only.
 //
 // Naming: the .mcode size-guess "PM_BeginWeaponBreakingdown" is REJECTED. This
-// reads cg_time and the view origin (cg_refdef.vieworg) and computes a distance-
+// reads cg.time and the view origin (cg.refdef.vieworg) and computes a distance-
 // and time-attenuated shake magnitude; it is cgame camera-shake logic, not a
 // pmove weapon routine. The name is role-derived from the shake trio call graph
 // (see cg_shakeSource_t in client_recovered.h); exact original symbol unproved.
@@ -32,11 +32,10 @@ _Static_assert(offsetof(cg_shakeSource_t, timeFalloff) == 0x20, "shake timeFallo
 
 qboolean CG_EvaluateCameraShakeSource(cg_shakeSource_t *source)
 {
-    // 0x3001b393-0x3001b39d: elapsed = cg_time - source->startMsec (signed int32).
-    // MOV EAX,[cg_time]; SUB EAX,[ESI]; MOV [ESP],EAX; JS -> return 0.
+    // 0x3001b393-0x3001b39d: elapsed = cg.time - source->startMsec (signed int32).
+    // MOV EAX,[cg.time]; SUB EAX,[ESI]; MOV [ESP],EAX; JS -> return 0.
     // A negative elapsed (shake in the future) yields qfalse.
-    int32_t elapsedMsec = coduo_int32_from_bits(
-        (uint32_t)cg_time - (uint32_t)source->startMsec);
+    int32_t elapsedMsec = coduo_wrap_sub_i32(cg.time, source->startMsec);
     if (elapsedMsec < 0) {
         return qfalse; // 0x3001b40e: XOR EAX,EAX; RET
     }
@@ -52,19 +51,19 @@ qboolean CG_EvaluateCameraShakeSource(cg_shakeSource_t *source)
     // rounded elapsedFloat copy is reserved for the later time-falloff division.
     /* JZ tests only C0==0. Unordered (NaN duration) has C0==1 and remains
      * active, so spell the rejecting edge as ordered >= rather than !(<). */
-    if ((long double)elapsedMsec >= (long double)source->duration) {
+    if ((WIDE_FLOAT)elapsedMsec >= (WIDE_FLOAT)source->duration) {
         return qfalse; // 0x3001b40e
     }
 
-    // 0x3001b3b0-0x3001b3b8: VectorDistance(cg_refdef.vieworg, source->origin).
-    // LEA ECX,[ESI+0x10] (source->origin, the b argument); MOV EAX,cg_refdef.vieworg
+    // 0x3001b3b0-0x3001b3b8: VectorDistance(cg.refdef.vieworg, source->origin).
+    // LEA ECX,[ESI+0x10] (source->origin, the b argument); MOV EAX,cg.refdef.vieworg
     // (the a argument); CALL 0x300495b0. Result on x87 stack.
-    float dist = VectorDistance(cg_refdef.vieworg, source->origin);
+    float dist = VectorDistance(cg.refdef.vieworg, source->origin);
 
     // 0x3001b3bd-0x3001b3c6: distFalloff = 1.0f - (dist / source->radius).
     // FDIV [ESI+0xc]; FSUBR [0x3007bce0] (constant 1.0f, mem - st0); FSTP [ESP].
     float distFalloff = (float)(
-        1.0L - (long double)dist / (long double)source->radius);
+        1.0L - (WIDE_FLOAT)dist / (WIDE_FLOAT)source->radius);
 
     // 0x3001b3c9-0x3001b3d6: timeFalloff = (1.0f - elapsedFloat / duration) * amplitude.
     // FLD [ESP+4] (elapsedFloat); FDIV [ESI+8] (duration); FSUBR [0x3007bce0] (1.0f);
@@ -72,10 +71,10 @@ qboolean CG_EvaluateCameraShakeSource(cg_shakeSource_t *source)
     // The value NEVER leaves the x87 stack before its consumers: the FMUL ST1 /
     // FDIV ST0,ST1 at 0x3001b3ec/0x3001b3fd and the FSTP to source->timeFalloff
     // all take the unrounded st0, so the local must stay 80-bit (long double).
-    long double timeFalloff =
-        (1.0L - (long double)elapsedFloat /
-                    (long double)source->duration) *
-        (long double)source->amplitude;
+    WIDE_FLOAT timeFalloff =
+        (1.0L - (WIDE_FLOAT)elapsedFloat /
+                    (WIDE_FLOAT)source->duration) *
+        (WIDE_FLOAT)source->amplitude;
 
     // 0x3001b3d9-0x3001b3ea: compare distFalloff against 0.0f.
     // FLD [ESP] (distFalloff); FCOMP [0x3007bcec] (0.0f); FLD [ESP] (reload distFalloff);

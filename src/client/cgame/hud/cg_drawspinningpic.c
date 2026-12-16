@@ -18,9 +18,9 @@
 //      using cg_hudCompassSize_vmCvar.value (0x3048c4a8, the HUD slide/scale factor) and fixed
 //      anchor constants (-25, 25, 345, 160). The x/y anchors keep the element pinned
 //      while w/h scale directly.
-//   2. Advance and read the rotating element's spin angle (cg_hudSpinAngle,
+//   2. Advance and read the rotating element's spin angle (cg.hudSpinAngle,
 //      0x3048b5cc) via CG_UpdateHudSpinAngle (0x3001d3a0), which derives it from
-//      cg_time. The four scaled coordinates (h, w, y, x) are its cdecl float args;
+//      cg.time. The four scaled coordinates (h, w, y, x) are its cdecl float args;
 //      its return value is discarded.
 //   3. trap_R_SetColor(color) -> CG_DrawRotatedPic(x, y, w, h, spinAngle, hShader) ->
 //      trap_R_SetColor(NULL) (tail-call resetting the 2D draw color to opaque white).
@@ -48,19 +48,19 @@ void CG_DrawSpinningPic(const rectDef_t *rect, qhandle_t hShader,
                         const float *color)
 {
     // 0x3002f913..0x3002f927  FLD [EAX]; FSUB -25; FMUL scale; FSUB 25; FSTP [ESP+0xc]
-    float x = (float)((((long double)rect->x -
-                        (long double)HUD_SPIN_X_PRE) *
-                       (long double)cg_hudCompassSize_vmCvar.value) -
-                      (long double)HUD_SPIN_X_POST);
+    float x = (float)((((WIDE_FLOAT)rect->x -
+                        (WIDE_FLOAT)HUD_SPIN_X_PRE) *
+                       (WIDE_FLOAT)cg_hudCompassSize_vmCvar.value) -
+                      (WIDE_FLOAT)HUD_SPIN_X_POST);
 
     // 0x3002f92b..0x3002f954  ((rect.y-345)*scale + 345) - (scale-1)*160
-    long double yAnchor = (((long double)rect->y -
-                            (long double)HUD_SPIN_Y_ANCHOR) *
-                           (long double)cg_hudCompassSize_vmCvar.value) +
-                          (long double)HUD_SPIN_Y_ANCHOR;
-    long double ySlide = ((long double)cg_hudCompassSize_vmCvar.value -
-                          (long double)HUD_SCALE_ONE) *
-                         (long double)HUD_SPIN_Y_SLIDE;
+    WIDE_FLOAT yAnchor = (((WIDE_FLOAT)rect->y -
+                            (WIDE_FLOAT)HUD_SPIN_Y_ANCHOR) *
+                           (WIDE_FLOAT)cg_hudCompassSize_vmCvar.value) +
+                          (WIDE_FLOAT)HUD_SPIN_Y_ANCHOR;
+    WIDE_FLOAT ySlide = ((WIDE_FLOAT)cg_hudCompassSize_vmCvar.value -
+                          (WIDE_FLOAT)HUD_SCALE_ONE) *
+                         (WIDE_FLOAT)HUD_SPIN_Y_SLIDE;
     float y = (float)(yAnchor - ySlide);
 
     // 0x3002f958..0x3002f961  FLD scale; FMUL [EAX+8]; FSTP [ESP+4]
@@ -70,7 +70,7 @@ void CG_DrawSpinningPic(const rectDef_t *rect, qhandle_t hShader,
     float h = cg_hudCompassSize_vmCvar.value * rect->h;
 
     // 0x3002f971  CALL 0x3001d3a0 — advance the spinning HUD element's angle from
-    // cg_time toward its target. The four scaled floats (h, w, y, x) sit in the
+    // cg.time toward its target. The four scaled floats (h, w, y, x) sit in the
     // outgoing stack slots because the compiler reused this frame, but the callee
     // reads NONE of them (proven from its own .mcode): CG_UpdateHudSpinAngle takes
     // no arguments and its return value is ignored.
@@ -81,9 +81,9 @@ void CG_DrawSpinningPic(const rectDef_t *rect, qhandle_t hShader,
     trap_R_SetColor(color);
 
     // 0x3002f983..0x3002fa3  read back the freshly-updated spin angle and draw:
-    //   CG_DrawRotatedPic(x, y, w, h, cg_hudSpinAngle, hShader).
-    // Push order (right-to-left): hShader, cg_hudSpinAngle, h, w, y, x.
-    CG_DrawRotatedPic(x, y, w, h, cg_hudSpinAngle, hShader);
+    //   CG_DrawRotatedPic(x, y, w, h, cg.hudSpinAngle, hShader).
+    // Push order (right-to-left): hShader, cg.hudSpinAngle, h, w, y, x.
+    CG_DrawRotatedPic(x, y, w, h, cg.hudSpinAngle, hShader);
 
     // 0x3002f9ab..0x3002f9bb  MOV [ESP+8],0; MOV [ESP+4],0x48; JMP [cgame_syscall]:
     //   tail-call trap(72, NULL) -> reset the draw color to opaque white.

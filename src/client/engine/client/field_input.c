@@ -55,10 +55,12 @@ void Field_Draw(console_input_field_t *field, int32_t x, int32_t y)
     visibleText[copyExtent - 1] = '\0';
 
     if (field->fixedSize != qfalse) {
-        const float horizontalScale =
-            fieldVirtualWidth / (float)cls.rendererConfig.vidWidth;
-        const float verticalScale =
-            fieldVirtualHeight / (float)cls.rendererConfig.vidHeight;
+        /* Both virtual-screen scales stay on the x87 stack; only the scaled
+         * draw values are stored (0x0040d769..0x0040d7b0). */
+        const WIDE_FLOAT horizontalScale =
+            (WIDE_FLOAT)fieldVirtualWidth / cls.rendererConfig.vidWidth;
+        const WIDE_FLOAT verticalScale =
+            (WIDE_FLOAT)fieldVirtualHeight / cls.rendererConfig.vidHeight;
 
         drawX *= horizontalScale;
         drawY *= verticalScale;
@@ -124,11 +126,11 @@ void Field_KeyDownEvent(console_input_field_t *field, int32_t key)
             ++field->cursor;
 
         if (keyStates[K_CTRL].down != qfalse) {
-            while (field->cursor < length && coduo_crt_isspace(
+            while (field->cursor < length && coduo_crt_isalnum(
                        (int32_t)(signed char)field->buffer[field->cursor])) {
                 ++field->cursor;
             }
-            while (field->cursor < length && !coduo_crt_isspace(
+            while (field->cursor < length && !coduo_crt_isalnum(
                        (int32_t)(signed char)field->buffer[field->cursor])) {
                 ++field->cursor;
             }
@@ -138,11 +140,7 @@ void Field_KeyDownEvent(console_input_field_t *field, int32_t key)
             --field->cursor;
 
         if (keyStates[K_CTRL].down != qfalse) {
-            while (field->cursor > 0 && coduo_crt_isspace(
-                       (int32_t)(signed char)field->buffer[field->cursor - 1])) {
-                --field->cursor;
-            }
-            while (field->cursor > 0 && !coduo_crt_isspace(
+            while (field->cursor > 0 && coduo_crt_isalnum(
                        (int32_t)(signed char)field->buffer[field->cursor - 1])) {
                 --field->cursor;
             }
@@ -177,10 +175,12 @@ void Field_AdjustScroll(console_input_field_t *field)
     int32_t fontHandle = 0;
 
     if (field->fixedSize != qfalse) {
-        const float horizontalScale =
-            fieldVirtualWidth / (float)cls.rendererConfig.vidWidth;
+        /* Both virtual-screen scales stay on the x87 stack; only the scaled
+         * values are stored (0x0040d858..0x0040d88b). */
+        const WIDE_FLOAT horizontalScale =
+            (WIDE_FLOAT)fieldVirtualWidth / cls.rendererConfig.vidWidth;
 
-        scale *= fieldVirtualHeight / (float)cls.rendererConfig.vidHeight;
+        scale *= (WIDE_FLOAT)fieldVirtualHeight / cls.rendererConfig.vidHeight;
         fixedAdvance *= horizontalScale;
         availableWidth *= horizontalScale;
         fontHandle = 5;

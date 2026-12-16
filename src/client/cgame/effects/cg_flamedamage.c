@@ -4,17 +4,17 @@
 // CG_FlameDamage (0x300265c0) — client flame-damage proximity + line-of-sight
 // test for one flame source against the LOCAL player. Given a flame source world position
 // `flamePos`, its owner client number, a base radius, and the owning flame chunk, decide
-// whether the local player (described by the current snapshot cg_snap) is close enough to,
+// whether the local player (described by the current snapshot cg.snap) is close enough to,
 // and in line of sight of, the flame; if so, latch the once-per-frame flame-damage flag and
 // send a throttled flame-damage command to the server for the local player's client number.
 //
 // NAMING: the .mcode pre-hint `# name Item_ListBox_OverLB` is REJECTED. It is a pure
 // size-match ("win size 0x317, matched size 0x318") and is contradicted by the body: there
 // is no listbox/itemDef_t/rectDef_t access, no cursor rect hit-test, and no ui_shared code
-// at all. This function does 3D world math over cg_snap (predicted player origin at +0x20,
+// at all. This function does 3D world math over cg.snap (predicted player origin at +0x20,
 // player bounds psFlameTraceA/B at +0x568/+0x574, clientNum at +0xe0), calls VectorDistance
 // (0x300495b0), the CRT sqrt helper sqrt_f (0x3006bee0), the projection trace
-// CG_Trace (0x30035310) and the flame-damage command sender CG_SendFlameDamageCommand
+// CG_Trace (0x30035310) and the flame-damage command sender CG_FlameUpdateClientDamageClient
 // (0x300291c0), and drives cg_flameTime / cg_flameInfo[].activeUntil /
 // cg_flameDamageBestPos / cg_flameDamageTakenThisFrame. The Mac CG_FlameDamage
 // shares the distance and trace callees and performs the corresponding local-client
@@ -23,7 +23,7 @@
 // ABI (proven from the sole call site 0x3002698c):
 //   EDI (register)   = flamePos      -> LEA EDI,[caller+0xd8] : pointer to a vec3 world pos
 //   [ESP+0x64] arg0  = ownerClientNum-> caller pushes [caller+0x38]; kept in EBP; compared to
-//                      cg_snap->ps.psClientNum and forwarded to CG_SendFlameDamageCommand as painId
+//                      cg.snap->ps.psClientNum and forwarded to CG_FlameUpdateClientDamageClient as painId
 //   [ESP+0x68] arg1  = radiusBase    -> caller pushes [caller+0xe4] (a float, FLD [ESP+0x68])
 //   [ESP+0x6c] arg2  = chunk         -> caller pushes its own EBP (a flameChunk_t *); only
 //                      chunk->lifeFraction (+0xe8, a float) is read here (FLD [EAX+0xe8])
@@ -73,7 +73,7 @@ void CG_FlameDamage(const vec3_t flamePos, int32_t ownerClientNum,
         return;
     }
 
-    snap = cg_snap;                                   /* 0x30026613 MOV ESI,[0x30459160] */
+    snap = cg.snap;                                   /* 0x30026613 MOV ESI,[0x30459160] */
 
     /* 0x3002660e..0x30026654: damage radius = radiusBase * 0.4, halved when the flame
      * owner IS the local player (self-flame), then floored at 14.0f. The JNZ at 0x3002662b
@@ -99,7 +99,7 @@ void CG_FlameDamage(const vec3_t flamePos, int32_t ownerClientNum,
     /* 0x3002665a loads activeUntil before 0x30026661 snapshots cg_flameTime;
      * EBX then carries that one flame-clock dword through the best-source path. */
     int32_t activeUntil = cg_flameInfo[snap->ps.psClientNum].activeUntil;
-    int32_t flameClock = coduo_int32_from_bits(cg_flameTime);
+    int32_t flameClock = cg_flameTime;
     if (activeUntil >= flameClock) {
         return;                                        /* 0x30026669 JGE ret */
     }
@@ -159,9 +159,9 @@ void CG_FlameDamage(const vec3_t flamePos, int32_t ownerClientNum,
      * round to float. sqrtl on the 80-bit chain, one float rounding at the result
      * store (0x300267f7). */
     dist = (float)coduomp_crt_sqrtl(
-        (long double)diff[2] * diff[2] +
-        (long double)diff[1] * diff[1] +
-        (long double)diff[0] * diff[0]); /* CALL 0x3006bee0 */
+        (WIDE_FLOAT)diff[2] * diff[2] +
+        (WIDE_FLOAT)diff[1] * diff[1] +
+        (WIDE_FLOAT)diff[0] * diff[0]); /* CALL 0x3006bee0 */
     /* TEST AH,5 / JP rejects greater, equal, and unordered. */
     if (!(dist < radius)) {                            /* 0x300267ff FCOMP [ESP+0xc]; JP ret */
         return;                                        /* 0x30026808 */
@@ -179,7 +179,7 @@ void CG_FlameDamage(const vec3_t flamePos, int32_t ownerClientNum,
         /* dz is never stored: both branch compares recompute flamePos.z-origin.z
          * into a register and FCOMPP it raw (0x3002681f/0x30026850), so it must
          * stay at register precision. */
-        long double dz = flamePos[2] - snap->ps.psOrigin[2];
+        WIDE_FLOAT dz = (WIDE_FLOAT)flamePos[2] - snap->ps.psOrigin[2];
 
         traceStart[0] = snap->ps.psOrigin[0]; /* 0x3002680e MOV [ESP+0x14],[ESI+0x20] */
         traceStart[1] = snap->ps.psOrigin[1]; /* 0x30026818 MOV [ESP+0x18],[ESI+0x24] */
@@ -188,16 +188,16 @@ void CG_FlameDamage(const vec3_t flamePos, int32_t ownerClientNum,
         /* 0x3002681f..0x30026838: FCOMPP compares (maxs.z - 1) vs dz; TEST AH,5; JP goes to
          * the mins branch. JP taken when (maxs.z-1) >= dz, so this maxs branch runs only when
          * dz > (maxs.z - 1.0f) (strict; equality falls to the mins branch). */
-        if (dz > snap->ps.playerMaxs[2] - 1.0f) {        /* 0x30026830 FSUB [0x3007bce0] */
-            traceStart[2] = snap->ps.playerMaxs[2]
-                          + snap->ps.psOrigin[2] - 1.0f; /* 0x3002683f..0x3002684e */
+        if (dz > (WIDE_FLOAT)snap->ps.playerMaxs[2] - 1.0f) {        /* 0x30026830 FSUB [0x3007bce0] */
+            traceStart[2] = (float)((WIDE_FLOAT)snap->ps.playerMaxs[2]
+                          + snap->ps.psOrigin[2] - 1.0f); /* 0x3002683f..0x3002684e */
         } else {
             /* 0x30026850..0x3002686a: FCOMPP compares (mins.z + 1) vs dz; TEST AH,0x41; JNZ
              * skips the store. JNZ taken when (mins.z+1) <= dz (equal or less), so the store
              * runs only when dz < (mins.z + 1.0f); otherwise traceStart.z stays flamePos.z. */
-            if (dz < snap->ps.playerMins[2] + 1.0f) {    /* 0x3002685d FADD [0x3007bce0] */
-                traceStart[2] = snap->ps.playerMins[2]
-                              + snap->ps.psOrigin[2] + 1.0f; /* 0x3002686c..0x3002687b */
+            if (dz < (WIDE_FLOAT)snap->ps.playerMins[2] + 1.0f) {    /* 0x3002685d FADD [0x3007bce0] */
+                traceStart[2] = (float)((WIDE_FLOAT)snap->ps.playerMins[2]
+                              + snap->ps.psOrigin[2] + 1.0f); /* 0x3002686c..0x3002687b */
             }
         }
 
@@ -212,8 +212,8 @@ void CG_FlameDamage(const vec3_t flamePos, int32_t ownerClientNum,
 
             /* 0x30026899..0x300268b7: accept when the projection reached the flame
              * (out.fraction == 1.0f, compared as raw bits 0x3f800000) OR when it struck
-             * the local player's own entity (out.entityNum == cg_snap->ps.psClientNum). */
-            snap = cg_snap;                              /* 0x300268a5 reload MOV EAX,[0x30459160] */
+             * the local player's own entity (out.entityNum == cg.snap->ps.psClientNum). */
+            snap = cg.snap;                              /* 0x300268a5 reload MOV EAX,[0x30459160] */
             if (CG_FloatBits(out.fraction) != 0x3f800000) { /* 0x300268a0 raw dword CMP; JZ */
                 /* With the wrapper's four live arguments removed, [ESP+0x60] is
                  * out+0x28: the standard trace_t.entityNum word. */
@@ -223,9 +223,9 @@ void CG_FlameDamage(const vec3_t flamePos, int32_t ownerClientNum,
             }
 
             /* 0x300268b9..0x300268c6: the local player is taking flame damage. Notify the
-             * server for this client (throttled inside CG_SendFlameDamageCommand) and latch
+             * server for this client (throttled inside CG_FlameUpdateClientDamageClient) and latch
              * the once-per-frame flag so no further command is sent this frame. */
-            CG_SendFlameDamageCommand(snap->ps.psClientNum, ownerClientNum); /* 0x300268c1 */
+            CG_FlameUpdateClientDamageClient(snap->ps.psClientNum, ownerClientNum); /* 0x300268c1 */
             cg_flameDamageTakenThisFrame = 1;            /* 0x300268c6 */
         }
     }

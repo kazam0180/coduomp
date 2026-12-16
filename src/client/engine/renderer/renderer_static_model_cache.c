@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "compat/coduo_fp_conversion.h"
 
 #include "../math/vector_math.h"
 #include "gl_api.h"
@@ -306,11 +307,14 @@ static renderer_cached_static_model_surface_t *SMC_Allocate(
 /* NOT_FROM_ORIGINAL_SOURCE: source-level expression of the repeated x87
  * scale, nearest-integer conversion, and [0,255] clamp emitted four times by
  * R_EvaluateLightingAtPoint. The tiny double bias is the exact constant at
- * 0x005b9d00 added before each FISTP. */
+ * 0x005b9d00 added before each FISTP. 0x00513086..0x0051312b stores the
+ * scaled component as float, then every FISTP m32 rounds to nearest; a NaN or
+ * out-of-range sum yields INT32_MIN, which the signed lower clamp makes 0. */
 static uint8_t SMC_LightingByte(float component)
 {
     const double roundingBias = 0.000000000931322574615478515625;
-    long value = lrint((double)(component * 255.0f) + roundingBias);
+    const float scaled = component * 255.0f;
+    int32_t value = coduo_fp_round_to_i32_f64((double)scaled + roundingBias);
 
     if (value < 0)
         value = 0;
@@ -340,26 +344,27 @@ static void R_EvaluateLightingAtPoint(trRefEntity_t *entity,
         return;
     }
 
+    /* Each ambient lane adds the unstored sun product (0x00512e22..0x00512e86). */
     accumulated[0] = tr.world->entityAmbientBase[0] +
-        entity->diffuseSunContribution * tr.world->entityAmbientScale[0];
+        (WIDE_FLOAT)entity->diffuseSunContribution * tr.world->entityAmbientScale[0];
     accumulated[1] = tr.world->entityAmbientBase[1] +
-        entity->diffuseSunContribution * tr.world->entityAmbientScale[1];
+        (WIDE_FLOAT)entity->diffuseSunContribution * tr.world->entityAmbientScale[1];
     accumulated[2] = tr.world->entityAmbientBase[2] +
-        entity->diffuseSunContribution * tr.world->entityAmbientScale[2];
+        (WIDE_FLOAT)entity->diffuseSunContribution * tr.world->entityAmbientScale[2];
     accumulated[3] = tr.world->entityAmbientBase[3] +
-        entity->diffuseSunContribution * tr.world->entityAmbientScale[3];
+        (WIDE_FLOAT)entity->diffuseSunContribution * tr.world->entityAmbientScale[3];
 
     for (lightIndex = 0; lightIndex < entity->lightCount; ++lightIndex) {
         const renderer_light_t *light = entity->lights[lightIndex].light;
         float attenuation = entity->lights[lightIndex].scale;
-        long double attenuationRaw = (long double)attenuation;
+        WIDE_FLOAT attenuationRaw = (WIDE_FLOAT)attenuation;
         float diffuseFactor;
 
         if (light->position[3] == 0.0f) {
-            const long double diffuseFactorRaw =
-                ((long double)normal[2] * light->position[2] +
-                 (long double)normal[0] * light->position[0]) +
-                (long double)normal[1] * light->position[1];
+            const WIDE_FLOAT diffuseFactorRaw =
+                ((WIDE_FLOAT)normal[2] * light->position[2] +
+                 (WIDE_FLOAT)normal[0] * light->position[0]) +
+                (WIDE_FLOAT)normal[1] * light->position[1];
 
             diffuseFactor = (float)diffuseFactorRaw;
             if (diffuseFactorRaw < 0.0L)
@@ -370,21 +375,21 @@ static void R_EvaluateLightingAtPoint(trRefEntity_t *entity,
                 light->position[1] - point[1],
                 light->position[2] - point[2]
             };
-            const long double distanceRaw = VectorNormalize(direction);
+            const WIDE_FLOAT distanceRaw = VectorNormalize(direction);
 
-            const long double diffuseFactorRaw =
-                ((long double)normal[2] * direction[2] +
-                 (long double)normal[1] * direction[1]) +
-                (long double)normal[0] * direction[0];
+            const WIDE_FLOAT diffuseFactorRaw =
+                ((WIDE_FLOAT)normal[2] * direction[2] +
+                 (WIDE_FLOAT)normal[1] * direction[1]) +
+                (WIDE_FLOAT)normal[0] * direction[0];
 
             diffuseFactor = (float)diffuseFactorRaw;
             if (diffuseFactorRaw < 0.0L)
                 diffuseFactor = 0.0f;
 
             attenuationRaw /=
-                (long double)light->constantAttenuation +
+                (WIDE_FLOAT)light->constantAttenuation +
                 distanceRaw *
-                    ((long double)light->linearAttenuation +
+                    ((WIDE_FLOAT)light->linearAttenuation +
                      distanceRaw * light->quadraticAttenuation);
             attenuation = (float)attenuationRaw;
 
@@ -392,27 +397,33 @@ static void R_EvaluateLightingAtPoint(trRefEntity_t *entity,
                 const double roundingBias =
                     0.000000000931322574615478515625;
                 const float spotFactor = (float)(
-                    ((long double)direction[2] * light->spotDirection[2] +
-                     (long double)direction[1] * light->spotDirection[1]) +
-                    (long double)direction[0] * light->spotDirection[0]);
+                    ((WIDE_FLOAT)direction[2] * light->spotDirection[2] +
+                     (WIDE_FLOAT)direction[1] * light->spotDirection[1]) +
+                    (WIDE_FLOAT)direction[0] * light->spotDirection[0]);
+                /* The sum stays on the x87 stack into the product; only the
+                 * product is stored (0x00512f93..0x00512fa2). */
                 const float tableCoordinate =
-                    (light->spotCutoff + 90.0f) *
+                    ((WIDE_FLOAT)light->spotCutoff + 90.0f) *
                     2.8444445133209228515625f;
+                /* 0x00512fa6..0x00512fc4: binary64 bias add, FISTP m32 under
+                 * round-to-nearest, then the 1023 table mask. */
                 const int32_t tableIndex =
-                    (int32_t)lrint((double)tableCoordinate + roundingBias) &
+                    coduo_fp_round_to_i32_f64((double)tableCoordinate + roundingBias) &
                     1023;
 
-                if (tr.sinTable[tableIndex] < spotFactor) {
+                /* Only an ordered spotFactor <= table entry zeroes the
+                 * light; an unordered compare runs the exponent loop. */
+                if (!(spotFactor <= tr.sinTable[tableIndex])) {
                     int32_t exponent;
 
                     /* The point-light denominator is rounded to the stack
                      * float before this path; the repeated spot products then
                      * remain live in x87 until the color accumulation. */
-                    attenuationRaw = (long double)attenuation;
+                    attenuationRaw = (WIDE_FLOAT)attenuation;
                     for (exponent = 0;
                          (float)exponent < light->spotExponent;
                          ++exponent) {
-                        attenuationRaw *= (long double)spotFactor;
+                        attenuationRaw *= (WIDE_FLOAT)spotFactor;
                     }
                 } else {
                     attenuationRaw = 0.0L;
@@ -422,24 +433,24 @@ static void R_EvaluateLightingAtPoint(trRefEntity_t *entity,
 
         accumulated[0] = (float)(
             attenuationRaw *
-                ((long double)diffuseFactor * light->diffuse[0] +
-                 (long double)light->ambient[0]) +
-            (long double)accumulated[0]);
+                ((WIDE_FLOAT)diffuseFactor * light->diffuse[0] +
+                 (WIDE_FLOAT)light->ambient[0]) +
+            (WIDE_FLOAT)accumulated[0]);
         accumulated[1] = (float)(
             attenuationRaw *
-                ((long double)diffuseFactor * light->diffuse[1] +
-                 (long double)light->ambient[1]) +
-            (long double)accumulated[1]);
+                ((WIDE_FLOAT)diffuseFactor * light->diffuse[1] +
+                 (WIDE_FLOAT)light->ambient[1]) +
+            (WIDE_FLOAT)accumulated[1]);
         accumulated[2] = (float)(
             attenuationRaw *
-                ((long double)diffuseFactor * light->diffuse[2] +
-                 (long double)light->ambient[2]) +
-            (long double)accumulated[2]);
+                ((WIDE_FLOAT)diffuseFactor * light->diffuse[2] +
+                 (WIDE_FLOAT)light->ambient[2]) +
+            (WIDE_FLOAT)accumulated[2]);
         accumulated[3] = (float)(
             attenuationRaw *
-                ((long double)diffuseFactor * light->diffuse[3] +
-                 (long double)light->ambient[3]) +
-            (long double)accumulated[3]);
+                ((WIDE_FLOAT)diffuseFactor * light->diffuse[3] +
+                 (WIDE_FLOAT)light->ambient[3]) +
+            (WIDE_FLOAT)accumulated[3]);
     }
 
     color[0] = SMC_LightingByte(accumulated[0]);
@@ -503,20 +514,20 @@ renderer_cached_static_model_surface_t *R_CacheStaticModelSurface(
         /* Retain the transform intermediates until each coordinate store;
          * X accumulates Y+Z+X, while Y and Z accumulate Z+Y+X. */
         vertices[vertexIndex].position[0] = (float)(
-            ((long double)owner->entity.axis[1][0] * (*sourcePosition)[1] +
-             (long double)owner->entity.axis[2][0] * (*sourcePosition)[2]) +
-            (long double)owner->entity.axis[0][0] * (*sourcePosition)[0] +
-            (long double)owner->entity.origin[0]);
+            ((WIDE_FLOAT)owner->entity.axis[1][0] * (*sourcePosition)[1] +
+             (WIDE_FLOAT)owner->entity.axis[2][0] * (*sourcePosition)[2]) +
+            (WIDE_FLOAT)owner->entity.axis[0][0] * (*sourcePosition)[0] +
+            (WIDE_FLOAT)owner->entity.origin[0]);
         vertices[vertexIndex].position[1] = (float)(
-            ((long double)owner->entity.axis[2][1] * (*sourcePosition)[2] +
-             (long double)owner->entity.axis[1][1] * (*sourcePosition)[1]) +
-            (long double)owner->entity.axis[0][1] * (*sourcePosition)[0] +
-            (long double)owner->entity.origin[1]);
+            ((WIDE_FLOAT)owner->entity.axis[2][1] * (*sourcePosition)[2] +
+             (WIDE_FLOAT)owner->entity.axis[1][1] * (*sourcePosition)[1]) +
+            (WIDE_FLOAT)owner->entity.axis[0][1] * (*sourcePosition)[0] +
+            (WIDE_FLOAT)owner->entity.origin[1]);
         vertices[vertexIndex].position[2] = (float)(
-            ((long double)owner->entity.axis[2][2] * (*sourcePosition)[2] +
-             (long double)owner->entity.axis[1][2] * (*sourcePosition)[1]) +
-            (long double)owner->entity.axis[0][2] * (*sourcePosition)[0] +
-            (long double)owner->entity.origin[2]);
+            ((WIDE_FLOAT)owner->entity.axis[2][2] * (*sourcePosition)[2] +
+             (WIDE_FLOAT)owner->entity.axis[1][2] * (*sourcePosition)[1]) +
+            (WIDE_FLOAT)owner->entity.axis[0][2] * (*sourcePosition)[0] +
+            (WIDE_FLOAT)owner->entity.origin[2]);
     }
 
     stage = source->cachedShader->stages[0];
@@ -529,15 +540,15 @@ renderer_cached_static_model_surface_t *R_CacheStaticModelSurface(
             /* Preserve each inverse-axis dot product's accumulation order
              * and round only when materializing the normal for normalization. */
             vec3_t normal = {
-                (float)(((long double)inverseAxis[0][1] * (*sourceNormal)[1] +
-                         (long double)inverseAxis[0][2] * (*sourceNormal)[2]) +
-                        (long double)inverseAxis[0][0] * (*sourceNormal)[0]),
-                (float)(((long double)inverseAxis[1][1] * (*sourceNormal)[1] +
-                         (long double)inverseAxis[1][0] * (*sourceNormal)[0]) +
-                        (long double)inverseAxis[1][2] * (*sourceNormal)[2]),
-                (float)(((long double)inverseAxis[2][2] * (*sourceNormal)[2] +
-                         (long double)inverseAxis[2][0] * (*sourceNormal)[0]) +
-                        (long double)inverseAxis[2][1] * (*sourceNormal)[1])
+                (float)(((WIDE_FLOAT)inverseAxis[0][1] * (*sourceNormal)[1] +
+                         (WIDE_FLOAT)inverseAxis[0][2] * (*sourceNormal)[2]) +
+                        (WIDE_FLOAT)inverseAxis[0][0] * (*sourceNormal)[0]),
+                (float)(((WIDE_FLOAT)inverseAxis[1][1] * (*sourceNormal)[1] +
+                         (WIDE_FLOAT)inverseAxis[1][0] * (*sourceNormal)[0]) +
+                        (WIDE_FLOAT)inverseAxis[1][2] * (*sourceNormal)[2]),
+                (float)(((WIDE_FLOAT)inverseAxis[2][2] * (*sourceNormal)[2] +
+                         (WIDE_FLOAT)inverseAxis[2][0] * (*sourceNormal)[0]) +
+                        (WIDE_FLOAT)inverseAxis[2][1] * (*sourceNormal)[1])
             };
 
             (void)VectorNormalize(normal);
@@ -785,17 +796,19 @@ void R_StaticModelCacheStats_f(void)
     const float cachePercentPerVertex =
         100.0f / (float)R_STATIC_MODEL_CACHE_VERTEX_CAPACITY;
 
+    /* 0x00513b80..0x00513bc0: FILD/FMUL/FIDIV results are stored directly
+     * as the double varargs. */
     ri.Printf(R_PRINT_ALL,
               "%.2f%% of cache is currently allocated.\n",
-              (double)(rendererStaticModelCache.allocatedVertexCapacity *
+              (double)((WIDE_FLOAT)rendererStaticModelCache.allocatedVertexCapacity *
                        cachePercentPerVertex));
 
     if (rendererStaticModelCache.allocatedVertexCapacity != 0) {
         ri.Printf(
             R_PRINT_ALL,
             "%.2f%% allocated cache vertices are used.\n",
-            (double)(rendererStaticModelCache.usedVertexCount * 100.0f /
-                     rendererStaticModelCache.allocatedVertexCapacity));
+            (double)((WIDE_FLOAT)rendererStaticModelCache.usedVertexCount * 100.0f /
+                     (WIDE_FLOAT)rendererStaticModelCache.allocatedVertexCapacity));
     }
 }
 

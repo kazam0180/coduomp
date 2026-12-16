@@ -322,23 +322,27 @@ void RB_AddFlare(const renderer_flare_source_t *source,
     }
 
     if (source->depthOffset != 0.0f) {
+        /* 0x004eee54..0x004eee88 and 0x004eee91..0x004eeebf: each product,
+         * and the -12 displacement itself, stays on the x87 stack until the
+         * component store. */
         vec3_t offsetDirection = {
-            source->origin[0] -
-                source->depthOffset *
-                    backEnd.viewParms.orientation.origin[0],
-            source->origin[1] -
-                source->depthOffset *
-                    backEnd.viewParms.orientation.origin[1],
-            source->origin[2] -
-                source->depthOffset *
-                    backEnd.viewParms.orientation.origin[2]
+            (float)((WIDE_FLOAT)source->origin[0] -
+                    (WIDE_FLOAT)source->depthOffset *
+                        backEnd.viewParms.orientation.origin[0]),
+            (float)((WIDE_FLOAT)source->origin[1] -
+                    (WIDE_FLOAT)source->depthOffset *
+                        backEnd.viewParms.orientation.origin[1]),
+            (float)((WIDE_FLOAT)source->origin[2] -
+                    (WIDE_FLOAT)source->depthOffset *
+                        backEnd.viewParms.orientation.origin[2])
         };
         VectorNormalizeFast(offsetDirection);
 
-        const float displacement = source->depthOffset * -12.0f;
-        sourcePosition[0] += displacement * offsetDirection[0];
-        sourcePosition[1] += displacement * offsetDirection[1];
-        sourcePosition[2] += displacement * offsetDirection[2];
+        const WIDE_FLOAT displacement =
+            (WIDE_FLOAT)source->depthOffset * -12.0L;
+        sourcePosition[0] = (float)(displacement * offsetDirection[0] + sourcePosition[0]);
+        sourcePosition[1] = (float)(displacement * offsetDirection[1] + sourcePosition[1]);
+        sourcePosition[2] = (float)(displacement * offsetDirection[2] + sourcePosition[2]);
     }
 
     R_TransformHomogenousModelToClip(
@@ -359,16 +363,18 @@ void RB_AddFlare(const renderer_flare_source_t *source,
 
     if (flare == NULL) {
         /* 0x004eef4b..0x004eef62 stores the integer conversion to radius but
-         * uses the retained x87 value for the first horizontal clip test. */
-        const long double radiusRaw = (long double)source->screenRadius;
+         * uses the retained x87 value for the first horizontal clip test.
+         * The other edges compare unstored sums and differences against the
+         * integer viewport size (0x004eef67..0x004eefa9). */
+        const WIDE_FLOAT radiusRaw = (WIDE_FLOAT)source->screenRadius;
         const float radius = (float)radiusRaw;
 
-        if ((long double)window[0] + radiusRaw < 0.0L ||
-            window[0] - radius >=
-                (float)backEnd.viewParms.viewportWidth ||
-            window[1] + radius < 0.0f ||
-            window[1] - radius >=
-                (float)backEnd.viewParms.viewportHeight) {
+        if ((WIDE_FLOAT)window[0] + radiusRaw < 0.0L ||
+            (WIDE_FLOAT)window[0] - radius >=
+                (WIDE_FLOAT)backEnd.viewParms.viewportWidth ||
+            (WIDE_FLOAT)radius + window[1] < 0.0L ||
+            (WIDE_FLOAT)window[1] - radius >=
+                (WIDE_FLOAT)backEnd.viewParms.viewportHeight) {
             return;
         }
 
@@ -413,23 +419,26 @@ void RB_AddFlare(const renderer_flare_source_t *source,
         };
         VectorNormalizeFast(viewDirection);
 
-        const float facing =
-            viewDirection[0] * direction[0] +
-            viewDirection[1] * direction[1] +
-            viewDirection[2] * direction[2];
-        flare->color[0] *= facing;
-        flare->color[1] *= facing;
-        flare->color[2] *= facing;
+        /* 0x004ef079..0x004ef0a4 sums Z, Y, then X and scales all three
+         * colour lanes by the unstored dot product. */
+        const WIDE_FLOAT facing =
+            ((WIDE_FLOAT)viewDirection[2] * direction[2] +
+             (WIDE_FLOAT)viewDirection[1] * direction[1]) +
+            (WIDE_FLOAT)viewDirection[0] * direction[0];
+        flare->color[0] = (float)(facing * flare->color[0]);
+        flare->color[1] = (float)(facing * flare->color[1]);
+        flare->color[2] = (float)(facing * flare->color[2]);
     }
 
     flare->windowX =
-        coduo_fp_to_i32_extended((long double)window[0]) +
+        coduo_fp_to_i32_extended((WIDE_FLOAT)window[0]) +
         backEnd.viewParms.viewportX;
     flare->windowY =
-        coduo_fp_to_i32_extended((long double)window[1]) +
+        coduo_fp_to_i32_extended((WIDE_FLOAT)window[1]) +
         backEnd.viewParms.viewportY;
     if (source->depthOffset != 0.0f)
-        flare->eyeZ = (clip[2] / clip[3] + 1.0f) * 0.5f;
+        /* 0x004ef0dd..0x004ef0f3: quotient and bias stay on the x87 stack. */
+        flare->eyeZ = (float)(((WIDE_FLOAT)clip[2] / clip[3] + 1.0L) * 0.5L);
     else
         flare->eyeZ = 1.0f;
 }
@@ -748,14 +757,14 @@ static void RB_RenderFlare(renderer_flare_t *flare)
     /* Exact 0x005b9cf4 float; semantically 1.0f / 640.0f. */
     const float viewportScale = 0.0015625000232830644f;
     const float halfSize = (float)(
-        (long double)flare->size * (long double)viewportScale *
-        (long double)backEnd.viewParms.viewportWidth);
-    const long double redRaw =
-        (long double)tr.identityLight * (long double)flare->color[0];
+        (WIDE_FLOAT)flare->size * (WIDE_FLOAT)viewportScale *
+        (WIDE_FLOAT)backEnd.viewParms.viewportWidth);
+    const WIDE_FLOAT redRaw =
+        (WIDE_FLOAT)tr.identityLight * (WIDE_FLOAT)flare->color[0];
     const float green = (float)(
-        (long double)tr.identityLight * (long double)flare->color[1]);
+        (WIDE_FLOAT)tr.identityLight * (WIDE_FLOAT)flare->color[1]);
     const float blue = (float)(
-        (long double)tr.identityLight * (long double)flare->color[2]);
+        (WIDE_FLOAT)tr.identityLight * (WIDE_FLOAT)flare->color[2]);
     uint8_t colorBytes[4];
     uint32_t packedColor;
 
@@ -764,11 +773,11 @@ static void RB_RenderFlare(renderer_flare_t *flare)
     colorBytes[0] = coduo_fp_to_u8_extended(
         redRaw * 255.0L);
     colorBytes[1] = coduo_fp_to_u8_extended(
-        (long double)green * 255.0L);
+        (WIDE_FLOAT)green * 255.0L);
     colorBytes[2] = coduo_fp_to_u8_extended(
-        (long double)blue * 255.0L);
+        (WIDE_FLOAT)blue * 255.0L);
     colorBytes[3] = coduo_fp_to_u8_extended(
-        (long double)flare->drawIntensity * 255.0L);
+        (WIDE_FLOAT)flare->drawIntensity * 255.0L);
     memcpy(&packedColor, colorBytes, sizeof(packedColor));
 
     backEnd.currentEntity = &tr.worldEntity;
@@ -884,6 +893,7 @@ void RB_RenderFlares(void)
         qglDisable(GL_CLIP_PLANE0);
 
     qglPushMatrix();
+    qglLoadIdentity();
     qglMatrixMode(GL_PROJECTION);
     qglPushMatrix();
     qglLoadIdentity();
@@ -901,6 +911,7 @@ void RB_RenderFlares(void)
         GL_State(GLS_DEPTHTEST_DISABLE |
                  GLS_SRCBLEND_ONE |
                  GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
+        GL_TexEnv(GL_MODULATE);
         RB_glColor4f(glareFraction, glareFraction, glareFraction,
                      blindFraction);
         RB_glBegin(GL_QUADS);

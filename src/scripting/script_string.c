@@ -3,10 +3,9 @@
 #include "script_runtime_host.h"
 #include "script_string.h"
 
-#include "compat/coduo_ctype_compat.h"
+#include "compat/crt/msvc_compat.h"
 #include "qcommon/com_sprintf.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -356,8 +355,10 @@ uint16_t SL_FindLowercaseString(const char *text)
 
     for (int32_t index = coduomp_script_string_int32_from_bits(size - 1u);
          index >= 0; --index) {
+        /* 0x00482540..0x0048254a: sign-extended byte to CRT tolower
+         * (0x0056d1fd), C-locale ASCII folding. */
         lowercase[index] =
-            (char)tolower(coduo_ctype_signed_byte_arg(text[index]));
+            (char)coduo_crt_tolower((int32_t)(int8_t)(uint8_t)text[index]);
     }
     return SL_FindStringOfLen(lowercase, size);
 }
@@ -471,8 +472,10 @@ uint16_t SL_GetLowercaseStringOfLen(const char *text, uint8_t user,
     for (int32_t index =
              coduomp_script_string_int32_from_bits(targetSize - 1u);
          index >= 0; --index) {
+        /* 0x00482940..0x0048294a: sign-extended byte to CRT tolower
+         * (0x0056d1fd), C-locale ASCII folding. */
         lowercase[index] =
-            (char)tolower(coduo_ctype_signed_byte_arg(text[index]));
+            (char)coduo_crt_tolower((int32_t)(int8_t)(uint8_t)text[index]);
     }
     return SL_GetStringOfLen(lowercase, user, targetSize, type);
 }
@@ -694,8 +697,9 @@ void CreateCanonicalFilename(char *dest, const char *source,
         } while (ch == '/');
 
         while (ch > 31) {
-            /* 0x00482e22 sign-extends BL before the retail CRT call. */
-            *dest++ = (char)tolower(coduo_ctype_signed_byte_arg(ch));
+            /* 0x00482e22 sign-extends BL before the retail CRT call
+             * (tolower 0x0056d1fd, C-locale ASCII folding). */
+            *dest++ = (char)coduo_crt_tolower((int32_t)(int8_t)ch);
             --maxLength;
             if (maxLength == 0) {
                 /* NOT_FROM_ORIGINAL_SOURCE: report the full input name and initial capacity in this diagnostic. */
@@ -760,7 +764,9 @@ uint16_t SL_GetStringForFloat(float value)
 {
     char text[SCRIPT_STRING_FORMAT_BUFFER_SIZE];
 
-    sprintf(text, "%g", (double)value);
+    /* 0x00482c39 calls the CRT sprintf with "%g": three-digit exponents and
+     * 1.#INF/1.#IND/1.#QNAN spellings come from that runtime's converter. */
+    coduo_crt_format_g(text, sizeof(text), (double)value);
     return SL_GetString_(text, 0, SCRIPT_STRING_RUNTIME_TYPE);
 }
 

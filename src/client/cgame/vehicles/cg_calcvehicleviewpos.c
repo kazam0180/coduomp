@@ -2,7 +2,7 @@
 // Evidence: cgame_mp/mcode/uo_cgame_mp_x86/FUN_30040810_30041541.mcode
 //
 // CG_CalcVehicleViewPos — compute the local player's vehicle-view camera origin
-// (cg_refdef.vieworg) and view angles by resolving the vehicle's DObj bone tags and
+// (cg.refdef.vieworg) and view angles by resolving the vehicle's DObj bone tags and
 // world-tracing the camera. The ghidra size-guess name "PM_SlideMove" is REJECTED
 // (this has no velocity/gravity slide-clip loop; it is a camera-placement routine
 // driven by cgame trap 0xa5 / DObj bone matrices / CG_Trace).
@@ -14,7 +14,7 @@
 // at 0x3007bcec) are kept because they are what the machine executes.
 //
 // The view-angle output at 0x30487ac8..0x30487ad0 is the contiguous
-// cg_refdefViewAngles vec3. The pointer passed to AnglesToAxisNegRight at 0x30040f1c
+// cg.refdefViewAngles vec3. The pointer passed to AnglesToAxisNegRight at 0x30040f1c
 // proves the three components are one source-level object.
 //
 // The formerly unresolved 0x30040eef..0x300411c6 arm is now proven with the
@@ -55,11 +55,11 @@ void CG_CalcVehicleViewPos(void)
 
     /* Entry gate: draw the vehicle view only when the local player's entity-state
      * flags carry EF_IN_VEHICLE (0x100000). */
-    if ((cg_predictedPlayerState.entityStateFlags & EF_IN_VEHICLE) == 0) {
+    if ((cg.predictedPlayerState.entityStateFlags & EF_IN_VEHICLE) == 0) {
         return;
     }
 
-    int32_t entnum = cg_predictedPlayerState.viewLockedEntityNum;
+    int32_t entnum = cg.predictedPlayerState.viewLockedEntityNum;
     if (entnum == ENTITYNUM_NONE) {
         return;
     }
@@ -74,7 +74,7 @@ void CG_CalcVehicleViewPos(void)
     centity_t *cent = &cg_entities[entnum];
 
     /* dobj = (int32_t)cgame_syscall(CG_DOBJ_GET_HANDLE, cent->currentState.number). */
-    void *dobj = (void *)(intptr_t)cgame_syscall(CG_DOBJ_GET_HANDLE, cent->currentState.number);
+    void *dobj = trap_GetDObj(cent->currentState.number);
     if (dobj == NULL) {
         return;
     }
@@ -96,26 +96,26 @@ void CG_CalcVehicleViewPos(void)
      * so the chasecam copy runs only when adsFraction is exactly 0.0.       *
      * -------------------------------------------------------------------- */
     if (viewMode == VEHICLE_VIEW_MODE_CHASE_ADS &&
-        cg_predictedPlayerState.adsFraction == 0.0f) {
+        cg.predictedPlayerState.adsFraction == 0.0f) {
         if (CG_DObjGetWorldTagMatrix(dobj, "tag_chasecam",
                                             cent, &secondaryMat)) {
-            cg_refdef.vieworg[0] = secondaryMat.origin[0];
-            cg_refdef.vieworg[1] = secondaryMat.origin[1];
-            cg_refdef.vieworg[2] = secondaryMat.origin[2];
+            cg.refdef.vieworg[0] = secondaryMat.origin[0];
+            cg.refdef.vieworg[1] = secondaryMat.origin[1];
+            cg.refdef.vieworg[2] = secondaryMat.origin[2];
         }
         goto trace_tail;
     }
 
     /* --------------------------------------------------------------- *
-     * Dispatch (2): cg_predictedPlayerState.vehiclePosition == 2 (gunner)   *
+     * Dispatch (2): cg.predictedPlayerState.vehiclePosition == 2 (gunner)   *
      * blend arm 0x30040941..0x30040d2c — transcribed faithfully.      *
      * --------------------------------------------------------------- */
-    if (cg_predictedPlayerState.vehiclePosition == VEHICLE_VIEW_MODE_GUNNER) {
+    if (cg.predictedPlayerState.vehiclePosition == VEHICLE_VIEW_MODE_GUNNER) {
         /* Copy the whole predicted player state (0x1141 dwords from
-         * cg_predictedPlayerState) into a local scratch that the sway core mutates; the
+         * cg.predictedPlayerState) into a local scratch that the sway core mutates; the
          * "thompson_MP" weapon index overwrites one slot (copy+0xe4). */
         playerState_t psCopy;
-        memcpy(&psCopy, &cg_predictedPlayerState, sizeof psCopy);
+        memcpy(&psCopy, &cg.predictedPlayerState, sizeof psCopy);
 
         int32_t weaponIndex = BG_GetWeaponIndexForName("thompson_MP");
         /* MOV [ESP+0x1f4],ECX at 0x30040983 with three args pushed (ESP=frame-0xc)
@@ -124,81 +124,81 @@ void CG_CalcVehicleViewPos(void)
 
         /* BG_CalculateWeaponPosition_Sway: ESI=&psCopy, EDI=out_angles,
          * EAX=out_position; the remaining three logical parameters are pushed as
-         * (previous_view_angles, 2.0f, cg_frametime). */
+         * (previous_view_angles, 2.0f, cg.frametime). */
         BG_CalculateWeaponPosition_Sway(&psCopy,
                                         cg_vehicleViewSwayPreviousViewAngles,
                                         cg_vehicleViewSwayOffset,
                                         cg_vehicleViewSwayViewAngles, 2.0f,
-                                        cg_frametime);
+                                        cg.frametime);
 
-        /* oscInt = cg_time % 100 folded to <=50; oscFactor = oscInt * 0.02f (0x3007c2b8). */
-        int32_t oscInt = coduo_int32_from_bits(cg_time) % 100;
+        /* oscInt = cg.time % 100 folded to <=50; oscFactor = oscInt * 0.02f (0x3007c2b8). */
+        int32_t oscInt = cg.time % 100;
         if (oscInt > 50) {
             oscInt = 100 - oscInt;
         }
-        float oscFactor = (float)((long double)oscInt *
-                                  (long double)0.019999999552965164f);
+        float oscFactor = (float)((WIDE_FLOAT)oscInt *
+                                  (WIDE_FLOAT)0.019999999552965164f);
         /* Bare FILD @0x300409b0 feeds FMUL 0x3007c2b8 directly; the only
          * binary32 rounding is the FSTP into the oscFactor stack slot. */
 
         const char *originTag =
-            CG_GetVehicleViewPosOriginTag(cg_predictedPlayerState.vehiclePosition);
+            CG_GetVehicleViewPosOriginTag(cg.predictedPlayerState.vehiclePosition);
         if (!CG_DObjGetWorldTagMatrix(dobj, originTag, cent, &primaryMat)) {
             return;
         }
 
-        /* cg_refdef.vieworg = primaryMat.trans. */
-        cg_refdef.vieworg[0] = primaryMat.origin[0];
-        cg_refdef.vieworg[1] = primaryMat.origin[1];
-        cg_refdef.vieworg[2] = primaryMat.origin[2];
+        /* cg.refdef.vieworg = primaryMat.trans. */
+        cg.refdef.vieworg[0] = primaryMat.origin[0];
+        cg.refdef.vieworg[1] = primaryMat.origin[1];
+        cg.refdef.vieworg[2] = primaryMat.origin[2];
 
         /* offs[] = rotated view offset. Two producing branches, then a common blend. */
-        long double offsX;
-        long double offsY;
+        WIDE_FLOAT offsX;
+        WIDE_FLOAT offsY;
         float offsZ;
         if (!CG_DObjGetWorldTagMatrix(dobj, "tag_secondary_view",
                                              cent, &secondaryMat)) {
             /* Branch A (no tag_secondary_view): offs[i] =
              *   up[i]*6.5 + (right[i]*0.0 + fwd[i]*(-20.0)).
              *   0x3007c2b4=-20.0, 0x3007c2b0=6.5, 0x3007bcec=0.0. */
-            long double txm20 = (long double)primaryMat.axis[0][0] * -20.0L;
-            long double tym20 = (long double)primaryMat.axis[0][1] * -20.0L;
-            float tzm20 = (float)((long double)primaryMat.axis[0][2] * -20.0L);
-            float cx = (float)((long double)primaryMat.axis[1][0] * 0.0L + txm20);
-            float cy = (float)((long double)primaryMat.axis[1][1] * 0.0L + tym20);
-            float cz = (float)((long double)primaryMat.axis[1][2] * 0.0L +
-                               (long double)tzm20);
-            offsX = (long double)primaryMat.axis[2][0] * 6.5L +
-                    (long double)cx;
-            offsY = (long double)primaryMat.axis[2][1] * 6.5L +
-                    (long double)cy;
-            offsZ = (float)((long double)primaryMat.axis[2][2] * 6.5L +
-                            (long double)cz);
+            WIDE_FLOAT txm20 = (WIDE_FLOAT)primaryMat.axis[0][0] * -20.0L;
+            WIDE_FLOAT tym20 = (WIDE_FLOAT)primaryMat.axis[0][1] * -20.0L;
+            float tzm20 = (float)((WIDE_FLOAT)primaryMat.axis[0][2] * -20.0L);
+            float cx = (float)((WIDE_FLOAT)primaryMat.axis[1][0] * 0.0L + txm20);
+            float cy = (float)((WIDE_FLOAT)primaryMat.axis[1][1] * 0.0L + tym20);
+            float cz = (float)((WIDE_FLOAT)primaryMat.axis[1][2] * 0.0L +
+                               (WIDE_FLOAT)tzm20);
+            offsX = (WIDE_FLOAT)primaryMat.axis[2][0] * 6.5L +
+                    (WIDE_FLOAT)cx;
+            offsY = (WIDE_FLOAT)primaryMat.axis[2][1] * 6.5L +
+                    (WIDE_FLOAT)cy;
+            offsZ = (float)((WIDE_FLOAT)primaryMat.axis[2][2] * 6.5L +
+                            (WIDE_FLOAT)cz);
         } else {
             /* Branch B (tag_secondary_view present): offs[i] = secondary.trans[i] -
              * primary.trans[i]. */
-            offsX = (long double)secondaryMat.origin[0] -
-                    (long double)primaryMat.origin[0];
-            offsY = (long double)secondaryMat.origin[1] -
-                    (long double)primaryMat.origin[1];
-            offsZ = (float)((long double)secondaryMat.origin[2] -
-                            (long double)primaryMat.origin[2]);
+            offsX = (WIDE_FLOAT)secondaryMat.origin[0] -
+                    (WIDE_FLOAT)primaryMat.origin[0];
+            offsY = (WIDE_FLOAT)secondaryMat.origin[1] -
+                    (WIDE_FLOAT)primaryMat.origin[1];
+            offsZ = (float)((WIDE_FLOAT)secondaryMat.origin[2] -
+                            (WIDE_FLOAT)primaryMat.origin[2]);
         }
 
-        /* Optional lean/recoil: when cg_snap->ps.entityStateFlags bit 0x200 is set
+        /* Optional lean/recoil: when cg.snap->ps.entityStateFlags bit 0x200 is set
          * AND cent->currentState.hudTagMask == 0, add fwd[i]*(oscFactor*-0.5) to each offs[i].
          * 0x3007bf50 = -0.5. */
-        if ((cg_snap->ps.entityStateFlags & CG_VEHICLE_VIEW_SWAY_FLAG) != 0 &&
+        if ((cg.snap->ps.entityStateFlags & CG_VEHICLE_VIEW_SWAY_FLAG) != 0 &&
             cent->currentState.hudTagMask == 0) {
-            long double half = (long double)oscFactor * -0.5L;
-            offsX += (long double)primaryMat.axis[0][0] * half;
-            offsY += (long double)primaryMat.axis[0][1] * half;
-            offsZ = (float)((long double)offsZ +
-                            (long double)primaryMat.axis[0][2] * half);
+            WIDE_FLOAT half = (WIDE_FLOAT)oscFactor * -0.5L;
+            offsX += (WIDE_FLOAT)primaryMat.axis[0][0] * half;
+            offsY += (WIDE_FLOAT)primaryMat.axis[0][1] * half;
+            offsZ = (float)((WIDE_FLOAT)offsZ +
+                            (WIDE_FLOAT)primaryMat.axis[0][2] * half);
         }
 
         /* Rotate offs by the smoothed weapon-sway rotation scalars and add to
-         * cg_refdef.vieworg. matCopy holds the primary fwd/right/up rows (fed to
+         * cg.refdef.vieworg. matCopy holds the primary fwd/right/up rows (fed to
          * AxisToAngles). spa scalars: 0x300dc9dc/e0, and -0x300dc9e4 (FCHS). */
         float matCopy[3][3];
         for (int r = 0; r < 3; ++r) {
@@ -212,49 +212,51 @@ void CG_CalcVehicleViewPos(void)
         float nspa2 = -cg_vehicleViewSwayOffset[2];
 
         /* Pass 1: fwd*spa0 + offs (FADD into the offs stack slots). */
-        float rx = (float)((long double)primaryMat.axis[0][0] *
-                           (long double)spa0 + offsX);
-        float ry = (float)((long double)primaryMat.axis[0][1] *
-                           (long double)spa0 + offsY);
-        long double rz = (long double)primaryMat.axis[0][2] *
-                         (long double)spa0 + (long double)offsZ;
+        float rx = (float)((WIDE_FLOAT)primaryMat.axis[0][0] *
+                           (WIDE_FLOAT)spa0 + offsX);
+        /* 0x30040b55..0x30040b8f: the Y lane is not stored; it stays on the
+         * x87 stack into the pass-2 FADD at 0x30040bd1. */
+        WIDE_FLOAT ry = (WIDE_FLOAT)primaryMat.axis[0][1] *
+                         (WIDE_FLOAT)spa0 + offsY;
+        WIDE_FLOAT rz = (WIDE_FLOAT)primaryMat.axis[0][2] *
+                         (WIDE_FLOAT)spa0 + (WIDE_FLOAT)offsZ;
         /* Pass 2: + right*spa1. */
-        float sx = (float)((long double)primaryMat.axis[1][0] *
-                           (long double)spa1 + (long double)rx);
-        float sy = (float)((long double)primaryMat.axis[1][1] *
-                           (long double)spa1 + (long double)ry);
-        long double sz = (long double)primaryMat.axis[1][2] *
-                         (long double)spa1 + rz;
+        float sx = (float)((WIDE_FLOAT)primaryMat.axis[1][0] *
+                           (WIDE_FLOAT)spa1 + (WIDE_FLOAT)rx);
+        float sy = (float)((WIDE_FLOAT)primaryMat.axis[1][1] *
+                           (WIDE_FLOAT)spa1 + ry);
+        WIDE_FLOAT sz = (WIDE_FLOAT)primaryMat.axis[1][2] *
+                         (WIDE_FLOAT)spa1 + rz;
         /* Pass 3: + up*(-spa2). */
-        float dispX = (float)((long double)primaryMat.axis[2][0] *
-                              (long double)nspa2 + (long double)sx);
-        float dispY = (float)((long double)primaryMat.axis[2][1] *
-                              (long double)nspa2 + (long double)sy);
-        long double dispZ = (long double)primaryMat.axis[2][2] *
-                            (long double)nspa2 + sz;
+        float dispX = (float)((WIDE_FLOAT)primaryMat.axis[2][0] *
+                              (WIDE_FLOAT)nspa2 + (WIDE_FLOAT)sx);
+        float dispY = (float)((WIDE_FLOAT)primaryMat.axis[2][1] *
+                              (WIDE_FLOAT)nspa2 + (WIDE_FLOAT)sy);
+        WIDE_FLOAT dispZ = (WIDE_FLOAT)primaryMat.axis[2][2] *
+                            (WIDE_FLOAT)nspa2 + sz;
 
-        cg_refdef.vieworg[0] = (float)((long double)dispX +
-                                      (long double)cg_refdef.vieworg[0]);
-        cg_refdef.vieworg[1] = (float)((long double)dispY +
-                                      (long double)cg_refdef.vieworg[1]);
-        cg_refdef.vieworg[2] = (float)(dispZ +
-                                      (long double)cg_refdef.vieworg[2]);
+        cg.refdef.vieworg[0] = (float)((WIDE_FLOAT)dispX +
+                                      (WIDE_FLOAT)cg.refdef.vieworg[0]);
+        cg.refdef.vieworg[1] = (float)((WIDE_FLOAT)dispY +
+                                      (WIDE_FLOAT)cg.refdef.vieworg[1]);
+        cg.refdef.vieworg[2] = (float)(dispZ +
+                                      (WIDE_FLOAT)cg.refdef.vieworg[2]);
 
         /* View angles from the primary basis. */
         vec3_t viewAngles;
         AxisToAngles((const vec_t (*)[3])matCopy, viewAngles);
 
-        /* cg_refdefViewAngles[0] = viewAngles.pitch;
-         * cg_refdefViewAngles[2] = viewAngles.roll. */
-        cg_refdefViewAngles[0] = viewAngles[0];
-        cg_refdefViewAngles[2] = viewAngles[2];
+        /* cg.refdefViewAngles[0] = viewAngles.pitch;
+         * cg.refdefViewAngles[2] = viewAngles.roll. */
+        cg.refdefViewAngles[0] = viewAngles[0];
+        cg.refdefViewAngles[2] = viewAngles[2];
         /* MOV [ESP+0x34],0 at 0x30040c64 (ESP=frame-4 after the PUSH) zeroes
          * frame+0x30 == viewAngles[2] itself, right after the roll copy above. */
         viewAngles[2] = 0.0f;
 
-        /* angleDelta = AngleNormalize180(cg_predictedPlayerState.viewAngles.pitch - viewAngles.pitch).
-         * 0x304832ac is FLD'd as a float (cg_predictedPlayerState.viewAngles[0]). */
-        float angleDelta = cg_predictedPlayerState.viewAngles[0] - viewAngles[0];
+        /* angleDelta = AngleNormalize180(cg.predictedPlayerState.viewAngles.pitch - viewAngles.pitch).
+         * 0x304832ac is FLD'd as a float (cg.predictedPlayerState.viewAngles[0]). */
+        float angleDelta = cg.predictedPlayerState.viewAngles[0] - viewAngles[0];
         angleDelta = AngleNormalize180(angleDelta);
 
         /* When |angleDelta| > 0.4 (0x3007c2a8 double), fold the shared BAMS
@@ -266,35 +268,34 @@ void CG_CalcVehicleViewPos(void)
             float fabsDelta = fabsf(angleDelta);
             if (fabsDelta > (double)0.4f) { /* 0x3007c2a8 == 0x3fd99999a0000000 == (double)0.4f, NOT double 0.4 */
                 const float bams = 0.0054931640625f; /* 0x3007bd5c = 0x3bb40000 (360/65536) */
-                viewAngles[0] = (float)((long double)viewAngles[0] -
-                    (long double)coduo_int32_from_bits(cg_predictedPlayerState.deltaAngles[0]) *
-                    (long double)bams); /* bare FILD @0x30040c83 -> FMUL bams */
-                viewAngles[1] = (float)((long double)viewAngles[1] -
-                    (long double)coduo_int32_from_bits(cg_predictedPlayerState.deltaAngles[1]) *
-                    (long double)bams); /* bare FILD @0x30040ca1 */
+                viewAngles[0] = (float)((WIDE_FLOAT)viewAngles[0] -
+                    (WIDE_FLOAT)coduo_int32_from_bits(cg.predictedPlayerState.deltaAngles[0]) *
+                    (WIDE_FLOAT)bams); /* bare FILD @0x30040c83 -> FMUL bams */
+                viewAngles[1] = (float)((WIDE_FLOAT)viewAngles[1] -
+                    (WIDE_FLOAT)coduo_int32_from_bits(cg.predictedPlayerState.deltaAngles[1]) *
+                    (WIDE_FLOAT)bams); /* bare FILD @0x30040ca1 */
                 viewAngles[2] = (float)(-
-                    ((long double)coduo_int32_from_bits(cg_predictedPlayerState.deltaAngles[2]) *
-                     (long double)bams)); /* bare FILD @0x30040cb5; FCHS @0x30040cc1 */
-                cgame_syscall(CG_VEH_VIEW_ANGLE_DELTA,
-                              (intptr_t)viewAngles);
+                    ((WIDE_FLOAT)coduo_int32_from_bits(cg.predictedPlayerState.deltaAngles[2]) *
+                     (WIDE_FLOAT)bams)); /* bare FILD @0x30040cb5; FCHS @0x30040cc1 */
+                trap_VehViewAngleDelta(viewAngles);
             }
         }
 
         /* Second lean-driven view-angle blend, gated on the same snap bit / hudTagMask. */
-        if ((cg_snap->ps.entityStateFlags & CG_VEHICLE_VIEW_SWAY_FLAG) != 0 &&
+        if ((cg.snap->ps.entityStateFlags & CG_VEHICLE_VIEW_SWAY_FLAG) != 0 &&
             cent->currentState.hudTagMask == 0) {
             /* 0x30040ce8: FLD [ESP+0x34] (ESP=frame) == frame+0x34 == the oscFactor
-             * slot (FSTP'd at 0x300409c4 with ESP=frame-4); cg_refdefViewAngles[0] -=
+             * slot (FSTP'd at 0x300409c4 with ESP=frame-4); cg.refdefViewAngles[0] -=
              * oscFactor*0.5 (0x3007bce8 == 0.5). */
-            cg_refdefViewAngles[0] = cg_refdefViewAngles[0] - oscFactor * 0.5f;
-            /* cg_refdefViewAngles[1] += Q_SwayRand(2.334f,3.198f,cg_time)
+            cg.refdefViewAngles[0] = cg.refdefViewAngles[0] - oscFactor * 0.5f;
+            /* cg.refdefViewAngles[1] += Q_SwayRand(2.334f,3.198f,cg.time)
              * * 0.25f (0x3007be58 = 0x3e800000; 0.140625f is the PRECEDING dword
              * 0x3007be54). Arg order arg1=2.334 (0x40156417), arg2=3.198 (0x404ca9d3),
-             * arg3=cg_time. */
+             * arg3=cg.time. */
             float osc = Q_SwayRand(2.3342339992523193f,
                                    3.1978652477264404f,
-                                   (float)coduo_int32_from_bits(cg_time));
-            cg_refdefViewAngles[1] = osc * 0.25f + cg_refdefViewAngles[1];
+                                   (float)cg.time);
+            cg.refdefViewAngles[1] = osc * 0.25f + cg.refdefViewAngles[1];
         }
 
         goto trace_tail;
@@ -313,11 +314,11 @@ void CG_CalcVehicleViewPos(void)
          *   (0x30040d8b FUCOMPP/TEST AH,0x44: JP 0x30040da7 -> EAX=0 on ads!=0/NaN,
          *    fallthrough MOV EAX,1 on ads==0.) */
         qboolean gotoSeatSelector = qfalse;
-        if (cg_predictedPlayerState.vehicleType == VEHICLE_TYPE_4_WHEEL &&
-            cg_predictedPlayerState.vehiclePosition == VEHICLE_VIEW_MODE_PASSENGER) {
+        if (cg.predictedPlayerState.vehicleType == VEHICLE_TYPE_4_WHEEL &&
+            cg.predictedPlayerState.vehiclePosition == VEHICLE_VIEW_MODE_PASSENGER) {
             gotoSeatSelector = qtrue;
         } else {
-            int32_t adsFlag = (cg_predictedPlayerState.adsFraction == 0.0f) ? 1 : 0;
+            int32_t adsFlag = (cg.predictedPlayerState.adsFraction == 0.0f) ? 1 : 0;
             int32_t seatFlag = (viewMode != VEHICLE_VIEW_MODE_SEAT) ? 1 : 0;
             if (adsFlag != seatFlag) {
                 gotoSeatSelector = qtrue;
@@ -326,11 +327,11 @@ void CG_CalcVehicleViewPos(void)
 
         if (!gotoSeatSelector) {
             /* Seatless (turret/chasecam) arm 0x30040db9..0x300411c6. */
-            cg_refdefViewAngles[2] = 0.0f; /* MOV [0x30487ad0],0 */
+            cg.refdefViewAngles[2] = 0.0f; /* MOV [0x30487ad0],0 */
             /* 0x30040dbe: MOV EAX,ECX — the selector is ps.vehiclePosition
              * (still live in ECX from 0x30040932), not viewMode. */
             const char *originTag =
-                CG_GetVehicleViewPosOriginTag(cg_predictedPlayerState.vehiclePosition);
+                CG_GetVehicleViewPosOriginTag(cg.predictedPlayerState.vehiclePosition);
             if (!CG_DObjGetWorldTagMatrix(dobj, originTag, cent, &primaryMat)) {
                 return;
             }
@@ -353,15 +354,18 @@ void CG_CalcVehicleViewPos(void)
             } else {
                 /* delta[i] = up[i]*32.0 + (right[i]*0.0 + fwd[i]*(-200.0)).
                  * 0x3007c2a4=-200.0, 0x3007bcec=0.0, 0x3007bdd0=32.0. */
-                float txm = primaryMat.axis[0][0] * -200.0f;
-                float tym = primaryMat.axis[0][1] * -200.0f;
-                float tzm = primaryMat.axis[0][2] * -200.0f;
-                float cx = primaryMat.axis[1][0] * 0.0f + txm;
-                float cy = primaryMat.axis[1][1] * 0.0f + tym;
-                float cz = primaryMat.axis[1][2] * 0.0f + tzm;
-                deltaVec[0] = primaryMat.axis[2][0] * 32.0f + cx;
-                deltaVec[1] = primaryMat.axis[2][1] * 32.0f + cy;
-                deltaVec[2] = primaryMat.axis[2][2] * 32.0f + cz;
+                /* 0x30040e69..0x30040eed: only the Z forward product and the
+                 * X partial sum are stored; the X/Y forward products and the
+                 * Y/Z partial sums stay on the x87 stack until the final FSTPs. */
+                WIDE_FLOAT txm = (WIDE_FLOAT)primaryMat.axis[0][0] * -200.0L;
+                WIDE_FLOAT tym = (WIDE_FLOAT)primaryMat.axis[0][1] * -200.0L;
+                float tzm = (float)((WIDE_FLOAT)primaryMat.axis[0][2] * -200.0L);
+                float cx = (float)((WIDE_FLOAT)primaryMat.axis[1][0] * 0.0L + txm);
+                WIDE_FLOAT cy = (WIDE_FLOAT)primaryMat.axis[1][1] * 0.0L + tym;
+                WIDE_FLOAT cz = (WIDE_FLOAT)primaryMat.axis[1][2] * 0.0L + (WIDE_FLOAT)tzm;
+                deltaVec[0] = (float)((WIDE_FLOAT)primaryMat.axis[2][0] * 32.0L + (WIDE_FLOAT)cx);
+                deltaVec[1] = (float)((WIDE_FLOAT)primaryMat.axis[2][1] * 32.0L + cy);
+                deltaVec[2] = (float)((WIDE_FLOAT)primaryMat.axis[2][2] * 32.0L + cz);
             }
 
             /* 0x30040eef..0x30040f71: express deltaVec in the primary tag basis.
@@ -369,98 +373,108 @@ void CG_CalcVehicleViewPos(void)
              * retaining extended precision until the final FSTP. */
             vec3_t tagSpaceDelta;
             tagSpaceDelta[0] = (float)(
-                (long double)deltaVec[2] * (long double)primaryMat.axis[0][2] +
-                (long double)deltaVec[1] * (long double)primaryMat.axis[0][1] +
-                (long double)deltaVec[0] * (long double)primaryMat.axis[0][0]);
+                (WIDE_FLOAT)deltaVec[2] * (WIDE_FLOAT)primaryMat.axis[0][2] +
+                (WIDE_FLOAT)deltaVec[1] * (WIDE_FLOAT)primaryMat.axis[0][1] +
+                (WIDE_FLOAT)deltaVec[0] * (WIDE_FLOAT)primaryMat.axis[0][0]);
             tagSpaceDelta[1] = (float)(
-                (long double)deltaVec[2] * (long double)primaryMat.axis[1][2] +
-                (long double)deltaVec[1] * (long double)primaryMat.axis[1][1] +
-                (long double)deltaVec[0] * (long double)primaryMat.axis[1][0]);
+                (WIDE_FLOAT)deltaVec[2] * (WIDE_FLOAT)primaryMat.axis[1][2] +
+                (WIDE_FLOAT)deltaVec[1] * (WIDE_FLOAT)primaryMat.axis[1][1] +
+                (WIDE_FLOAT)deltaVec[0] * (WIDE_FLOAT)primaryMat.axis[1][0]);
             tagSpaceDelta[2] = (float)(
-                (long double)deltaVec[2] * (long double)primaryMat.axis[2][2] +
-                (long double)deltaVec[1] * (long double)primaryMat.axis[2][1] +
-                (long double)deltaVec[0] * (long double)primaryMat.axis[2][0]);
+                (WIDE_FLOAT)deltaVec[2] * (WIDE_FLOAT)primaryMat.axis[2][2] +
+                (WIDE_FLOAT)deltaVec[1] * (WIDE_FLOAT)primaryMat.axis[2][1] +
+                (WIDE_FLOAT)deltaVec[0] * (WIDE_FLOAT)primaryMat.axis[2][0]);
 
             /* 0x30040f0b/11/25 installs the primary tag translation before the
              * orientation conversion and displacement rebuild. */
-            cg_refdef.vieworg[0] = primaryMat.origin[0];
-            cg_refdef.vieworg[1] = primaryMat.origin[1];
-            cg_refdef.vieworg[2] = primaryMat.origin[2];
+            cg.refdef.vieworg[0] = primaryMat.origin[0];
+            cg.refdef.vieworg[1] = primaryMat.origin[1];
+            cg.refdef.vieworg[2] = primaryMat.origin[2];
 
             /* 0x30040f75: EAX=&viewAxis, EDX=&cg.refdefViewAngles. The callee's
              * machine code proves axis[0]=forward, axis[1]=-right, axis[2]=up. */
             axis_t viewAxis;
-            AnglesToAxisNegRight(viewAxis, cg_refdefViewAngles);
+            AnglesToAxisNegRight(viewAxis, cg.refdefViewAngles);
 
             /* 0x30040f7a..0x30041004: rebuild the displacement in the current
              * view basis. */
             vec3_t displacement;
             float displacementXBase = (float)(
-                (long double)viewAxis[1][0] * (long double)tagSpaceDelta[1] +
-                (long double)viewAxis[0][0] * (long double)tagSpaceDelta[0]);
-            float displacementYBase = (float)(
-                (long double)viewAxis[1][1] * (long double)tagSpaceDelta[1] +
-                (long double)viewAxis[0][1] * (long double)tagSpaceDelta[0]);
+                (WIDE_FLOAT)viewAxis[1][0] * (WIDE_FLOAT)tagSpaceDelta[1] +
+                (WIDE_FLOAT)viewAxis[0][0] * (WIDE_FLOAT)tagSpaceDelta[0]);
+            /* 0x30040fb3..0x30040fc2: the Y partial sum is not stored. */
+            WIDE_FLOAT displacementYBase =
+                (WIDE_FLOAT)viewAxis[1][1] * (WIDE_FLOAT)tagSpaceDelta[1] +
+                (WIDE_FLOAT)viewAxis[0][1] * (WIDE_FLOAT)tagSpaceDelta[0];
             float displacementZBase = (float)(
-                (long double)viewAxis[0][2] * (long double)tagSpaceDelta[0]);
+                (WIDE_FLOAT)viewAxis[0][2] * (WIDE_FLOAT)tagSpaceDelta[0]);
             displacement[0] = (float)(
-                (long double)viewAxis[2][0] * (long double)tagSpaceDelta[2] +
-                (long double)displacementXBase);
+                (WIDE_FLOAT)viewAxis[2][0] * (WIDE_FLOAT)tagSpaceDelta[2] +
+                (WIDE_FLOAT)displacementXBase);
             displacement[1] = (float)(
-                (long double)viewAxis[2][1] * (long double)tagSpaceDelta[2] +
-                (long double)displacementYBase);
+                (WIDE_FLOAT)viewAxis[2][1] * (WIDE_FLOAT)tagSpaceDelta[2] +
+                displacementYBase);
+            /* 0x30040fc4..0x30041004: the right term joins the stored Z base
+             * first; the up term is added to that live sum. */
             displacement[2] = (float)(
-                (long double)viewAxis[2][2] * (long double)tagSpaceDelta[2] +
-                (long double)viewAxis[1][2] * (long double)tagSpaceDelta[1] +
-                (long double)displacementZBase);
+                (WIDE_FLOAT)viewAxis[2][2] * (WIDE_FLOAT)tagSpaceDelta[2] +
+                ((WIDE_FLOAT)viewAxis[1][2] * (WIDE_FLOAT)tagSpaceDelta[1] +
+                 (WIDE_FLOAT)displacementZBase));
 
             if (stFilter == VEHICLE_VIEW_MODE_GUNNER) {
                 displacement[2] = displacement[2] * 0.75f;
             }
 
-            long double candidate[3];
-            candidate[0] = (long double)displacement[0] +
-                           (long double)cg_refdef.vieworg[0];
-            candidate[1] = (long double)displacement[1] +
-                           (long double)cg_refdef.vieworg[1];
-            candidate[2] = (long double)displacement[2] +
-                           (long double)cg_refdef.vieworg[2];
+            WIDE_FLOAT candidate[3];
+            candidate[0] = (WIDE_FLOAT)displacement[0] +
+                           (WIDE_FLOAT)cg.refdef.vieworg[0];
+            candidate[1] = (WIDE_FLOAT)displacement[1] +
+                           (WIDE_FLOAT)cg.refdef.vieworg[1];
+            candidate[2] = (WIDE_FLOAT)displacement[2] +
+                           (WIDE_FLOAT)cg.refdef.vieworg[2];
 
             /* 0x30041046..0x30041088: the mode-1 ADS camera is lowered along
              * viewAxis[2] by 135.0f (0x43070000 at 0x3007c2a0). Gate is the
              * FUCOMPP/TEST AH,0x44/JNP-skip-on-equal idiom: lowered whenever
              * adsFraction != 0.0 (NaN included), not only when positive. */
             if (stFilter == VEHICLE_VIEW_MODE_SEAT &&
-                cg_predictedPlayerState.adsFraction != 0.0f) {
-                candidate[0] -= (long double)viewAxis[2][0] * 135.0L;
-                candidate[1] -= (long double)viewAxis[2][1] * 135.0L;
-                candidate[2] -= (long double)viewAxis[2][2] * 135.0L;
+                cg.predictedPlayerState.adsFraction != 0.0f) {
+                candidate[0] -= (WIDE_FLOAT)viewAxis[2][0] * 135.0L;
+                candidate[1] -= (WIDE_FLOAT)viewAxis[2][1] * 135.0L;
+                candidate[2] -= (WIDE_FLOAT)viewAxis[2][2] * 135.0L;
             }
 
             cg_vehicleViewSwayOrigin[0] = (float)candidate[0];
             cg_vehicleViewSwayOrigin[1] = (float)candidate[1];
             cg_vehicleViewSwayOrigin[2] = (float)candidate[2];
-            cg_vehicleViewSwayPrevTime = coduo_int32_from_bits(cg_time);
+            cg_vehicleViewSwayPrevTime = cg.time;
 
             /* 0x300410b1..0x3004119e: clamp the candidate displacement length
              * against the source tag-delta length. VectorNormalize is called only
              * outside the inclusive [0.5*sourceLength, 2*sourceLength] interval,
              * exactly matching the FCOMP branches. */
             displacement[0] = (float)(candidate[0] -
-                                      (long double)primaryMat.origin[0]);
+                                      (WIDE_FLOAT)primaryMat.origin[0]);
             displacement[1] = (float)(candidate[1] -
-                                      (long double)primaryMat.origin[1]);
-            displacement[2] = (float)(candidate[2] -
-                                      (long double)primaryMat.origin[2]);
+                                      (WIDE_FLOAT)primaryMat.origin[1]);
+            /* Lane 2 starts from the binary32 candidate: 0x3004103d/0x30041088
+             * store it with FST DWORD [esp+0x10c] and 0x300410c3 reloads that
+             * slot, while lanes 0 and 1 subtract the x87 register values. */
+            const WIDE_FLOAT displacement2Raw =
+                (WIDE_FLOAT)(float)candidate[2] -
+                (WIDE_FLOAT)primaryMat.origin[2];
+            displacement[2] = (float)displacement2Raw;
 
-            long double displacementLength = coduomp_crt_sqrtl(
-                (long double)displacement[2] * (long double)displacement[2] +
-                (long double)displacement[1] * (long double)displacement[1] +
-                (long double)displacement[0] * (long double)displacement[0]);
-            long double sourceLength = coduomp_crt_sqrtl(
-                (long double)deltaVec[2] * (long double)deltaVec[2] +
-                (long double)deltaVec[1] * (long double)deltaVec[1] +
-                (long double)deltaVec[0] * (long double)deltaVec[0]);
+            /* 0x300410ce FST keeps the Z difference live; 0x300410d2 multiplies
+             * it by its stored binary32 copy. */
+            WIDE_FLOAT displacementLength = coduomp_crt_sqrtl(
+                displacement2Raw * (WIDE_FLOAT)displacement[2] +
+                (WIDE_FLOAT)displacement[1] * (WIDE_FLOAT)displacement[1] +
+                (WIDE_FLOAT)displacement[0] * (WIDE_FLOAT)displacement[0]);
+            WIDE_FLOAT sourceLength = coduomp_crt_sqrtl(
+                (WIDE_FLOAT)deltaVec[2] * (WIDE_FLOAT)deltaVec[2] +
+                (WIDE_FLOAT)deltaVec[1] * (WIDE_FLOAT)deltaVec[1] +
+                (WIDE_FLOAT)deltaVec[0] * (WIDE_FLOAT)deltaVec[0]);
             float clampedLength = (float)(sourceLength + sourceLength);
 
             if (displacementLength > clampedLength) {
@@ -476,19 +490,21 @@ void CG_CalcVehicleViewPos(void)
             }
 
             cg_vehicleViewSwayOrigin[0] = (float)(
-                (long double)primaryMat.origin[0] +
-                (long double)clampedLength * (long double)displacement[0]);
+                (WIDE_FLOAT)primaryMat.origin[0] +
+                (WIDE_FLOAT)clampedLength * (WIDE_FLOAT)displacement[0]);
             cg_vehicleViewSwayOrigin[1] = (float)(
-                (long double)primaryMat.origin[1] +
-                (long double)clampedLength * (long double)displacement[1]);
+                (WIDE_FLOAT)primaryMat.origin[1] +
+                (WIDE_FLOAT)clampedLength * (WIDE_FLOAT)displacement[1]);
+            /* 0x30041178/0x3004117c: the Z product is rounded to a float slot
+             * before 0x3004119a adds the origin. */
             cg_vehicleViewSwayOrigin[2] = (float)(
-                (long double)primaryMat.origin[2] +
-                (long double)clampedLength * (long double)displacement[2]);
+                (WIDE_FLOAT)primaryMat.origin[2] +
+                (WIDE_FLOAT)(float)((WIDE_FLOAT)clampedLength * (WIDE_FLOAT)displacement[2]));
 
 copy_sway_origin:
-            cg_refdef.vieworg[0] = cg_vehicleViewSwayOrigin[0];
-            cg_refdef.vieworg[1] = cg_vehicleViewSwayOrigin[1];
-            cg_refdef.vieworg[2] = cg_vehicleViewSwayOrigin[2];
+            cg.refdef.vieworg[0] = cg_vehicleViewSwayOrigin[0];
+            cg.refdef.vieworg[1] = cg_vehicleViewSwayOrigin[1];
+            cg.refdef.vieworg[2] = cg_vehicleViewSwayOrigin[2];
             goto trace_tail;
         }
 
@@ -500,7 +516,7 @@ copy_sway_origin:
              * 12.0 (0x3007bdc4 = 0x41400000; 432.0f is the PRECEDING dword
              * 0x3007bdc0) / 32.0 (0x3007bdd0) blend. 0x3007bcec=0.0. */
             const char *riderTag =
-                CG_GetRiderTagName(cg_predictedPlayerState.vehiclePosition);
+                CG_GetRiderTagName(cg.predictedPlayerState.vehiclePosition);
             if (!CG_DObjGetWorldTagMatrix(dobj, riderTag, cent, &secondaryMat)) {
                 /* 0x300411f0 JZ 0x300412bf: a failed rider-tag lookup FALLS INTO
                  * the tag_aimdownbarrel/tag_barrel arm, it does not trace. */
@@ -513,16 +529,17 @@ copy_sway_origin:
                  *   z0 = secondary.trans.z - secondary.fwd.z*12  -> FSTP 0x30487a98
                  *   bx = right.x*0 + ax; by = right.y*0 + ay
                  *   .z = right.z*0 + z0 ; then + up*32 into each. */
-                float az = secondaryMat.origin[2] - secondaryMat.axis[0][2] * 12.0f;
-                cg_refdef.vieworg[2] = az; /* FSTP 0x30487a98 (z first) */
-                float ax = secondaryMat.origin[0] - secondaryMat.axis[0][0] * 12.0f;
-                float ay = secondaryMat.origin[1] - secondaryMat.axis[0][1] * 12.0f;
-                float bx = secondaryMat.axis[1][0] * 0.0f + ax;
-                float by = secondaryMat.axis[1][1] * 0.0f + ay;
-                float bz = secondaryMat.axis[1][2] * 0.0f + cg_refdef.vieworg[2];
-                cg_refdef.vieworg[0] = secondaryMat.axis[2][0] * 32.0f + bx; /* up.x*32 + bx */
-                cg_refdef.vieworg[1] = secondaryMat.axis[2][1] * 32.0f + by;
-                cg_refdef.vieworg[2] = secondaryMat.axis[2][2] * 32.0f + bz;
+                /* Only z0 and bx are stored; ax, ay, by and bz stay on the
+                 * x87 stack, and each forward product feeds its FSUBR unrounded. */
+                WIDE_FLOAT ax = (WIDE_FLOAT)secondaryMat.origin[0] - (WIDE_FLOAT)secondaryMat.axis[0][0] * 12.0L;
+                WIDE_FLOAT ay = (WIDE_FLOAT)secondaryMat.origin[1] - (WIDE_FLOAT)secondaryMat.axis[0][1] * 12.0L;
+                cg.refdef.vieworg[2] = (float)((WIDE_FLOAT)secondaryMat.origin[2] - (WIDE_FLOAT)secondaryMat.axis[0][2] * 12.0L); /* FSTP 0x30487a98 (z first) */
+                float bx = (float)((WIDE_FLOAT)secondaryMat.axis[1][0] * 0.0L + ax);
+                WIDE_FLOAT by = (WIDE_FLOAT)secondaryMat.axis[1][1] * 0.0L + ay;
+                WIDE_FLOAT bz = (WIDE_FLOAT)secondaryMat.axis[1][2] * 0.0L + (WIDE_FLOAT)cg.refdef.vieworg[2];
+                cg.refdef.vieworg[0] = (float)((WIDE_FLOAT)secondaryMat.axis[2][0] * 32.0L + (WIDE_FLOAT)bx); /* up.x*32 + bx */
+                cg.refdef.vieworg[1] = (float)((WIDE_FLOAT)secondaryMat.axis[2][1] * 32.0L + by);
+                cg.refdef.vieworg[2] = (float)((WIDE_FLOAT)secondaryMat.axis[2][2] * 32.0L + bz);
             }
             goto trace_tail;
         }
@@ -531,9 +548,9 @@ aimdownbarrel_arm:
         /* viewMode != 1 (0x300412bf): tag_aimdownbarrel copy, else tag_barrel blend. */
         if (CG_DObjGetWorldTagMatrix(dobj, "tag_aimdownbarrel",
                                             cent, &secondaryMat)) {
-            cg_refdef.vieworg[0] = secondaryMat.origin[0];
-            cg_refdef.vieworg[1] = secondaryMat.origin[1];
-            cg_refdef.vieworg[2] = secondaryMat.origin[2];
+            cg.refdef.vieworg[0] = secondaryMat.origin[0];
+            cg.refdef.vieworg[1] = secondaryMat.origin[1];
+            cg.refdef.vieworg[2] = secondaryMat.origin[2];
             goto trace_tail;
         }
 
@@ -548,26 +565,26 @@ aimdownbarrel_arm:
          *   out[i] = secondary.up[i]*10.0 + d[i]                 (0x3007bda4=10.0)
          * Store order: z stored to 0x30487a98 first (FSTP), then x, then the up terms. */
         {
-            float cx = secondaryMat.axis[0][0] * 30.0f + secondaryMat.origin[0];
-            float cy = secondaryMat.axis[0][1] * 30.0f + secondaryMat.origin[1];
-            float cz = secondaryMat.axis[0][2] * 30.0f + secondaryMat.origin[2];
-            cg_refdef.vieworg[2] = cz; /* FSTP 0x30487a98 */
+            /* Only cz and dx are stored; cx, cy, dy and dz stay on the x87
+             * stack, and every product feeds its FADD/FSUBR unrounded. */
+            WIDE_FLOAT cx = (WIDE_FLOAT)secondaryMat.axis[0][0] * 30.0L + (WIDE_FLOAT)secondaryMat.origin[0];
+            WIDE_FLOAT cy = (WIDE_FLOAT)secondaryMat.axis[0][1] * 30.0L + (WIDE_FLOAT)secondaryMat.origin[1];
+            cg.refdef.vieworg[2] = (float)((WIDE_FLOAT)secondaryMat.axis[0][2] * 30.0L + (WIDE_FLOAT)secondaryMat.origin[2]); /* FSTP 0x30487a98 */
 
-            float dx = cx - secondaryMat.axis[1][0] * 3.0f; /* FSUBR ST,ST(2): c - right*3 */
-            float dy = cy - secondaryMat.axis[1][1] * 3.0f;
-            cg_refdef.vieworg[0] = dx; /* FSTP 0x30487a90 */
-            float dz = cg_refdef.vieworg[2] - secondaryMat.axis[1][2] * 3.0f; /* FSUBR 0x30487a98 */
+            cg.refdef.vieworg[0] = (float)(cx - (WIDE_FLOAT)secondaryMat.axis[1][0] * 3.0L); /* FSUBR ST,ST(2): c - right*3; FSTP 0x30487a90 */
+            WIDE_FLOAT dy = cy - (WIDE_FLOAT)secondaryMat.axis[1][1] * 3.0L;
+            WIDE_FLOAT dz = (WIDE_FLOAT)cg.refdef.vieworg[2] - (WIDE_FLOAT)secondaryMat.axis[1][2] * 3.0L; /* FSUBR 0x30487a98 */
 
-            cg_refdef.vieworg[0] = secondaryMat.axis[2][0] * 10.0f + cg_refdef.vieworg[0]; /* up.x*10 + dx */
-            cg_refdef.vieworg[1] = secondaryMat.axis[2][1] * 10.0f + dy;                  /* up.y*10 + dy */
-            cg_refdef.vieworg[2] = secondaryMat.axis[2][2] * 10.0f + dz;                  /* up.z*10 + dz */
+            cg.refdef.vieworg[0] = (float)((WIDE_FLOAT)secondaryMat.axis[2][0] * 10.0L + (WIDE_FLOAT)cg.refdef.vieworg[0]); /* up.x*10 + dx */
+            cg.refdef.vieworg[1] = (float)((WIDE_FLOAT)secondaryMat.axis[2][1] * 10.0L + dy);                               /* up.y*10 + dy */
+            cg.refdef.vieworg[2] = (float)((WIDE_FLOAT)secondaryMat.axis[2][2] * 10.0L + dz);                               /* up.z*10 + dz */
         }
         goto trace_tail;
     }
 
 trace_tail:
     /* Resolve tag_body (0x300771f8) into secondaryMat; if absent, fall back to the
-     * vehicle entity's lerpOrigin (cg_entities[cg_predictedPlayerState.viewLockedEntityNum].lerpOrigin at
+     * vehicle entity's lerpOrigin (cg_entities[cg.predictedPlayerState.viewLockedEntityNum].lerpOrigin at
      * base+0x208). The anchor's z is raised by 20.0 (0x3007be04) and traced. */
     {
         vec3_t anchor;
@@ -578,7 +595,7 @@ trace_tail:
             anchor[2] = secondaryMat.origin[2];
         } else {
             int32_t fallbackEntityNum =
-                cg_predictedPlayerState.viewLockedEntityNum;
+                cg.predictedPlayerState.viewLockedEntityNum;
             /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
             if ((uint32_t)fallbackEntityNum >=
                 (uint32_t)MAX_GENTITIES) {
@@ -599,11 +616,11 @@ trace_tail:
         traceAnchor[1] = anchor[1];
         traceAnchor[2] = anchor[2] + 20.0f; /* 0x3007be04 */
 
-        /* First projection: handle 0x211, origin = cg_refdef.vieworg, EBX = &traceMaxs.
+        /* First projection: handle 0x211, origin = cg.refdef.vieworg, EBX = &traceMaxs.
          * The four stack arguments at 0x3004140e..0x3004142b are, in source order,
          * out=&traceResult, arg1=&traceAnchor, arg2=&traceMins, arg3=entnum. */
         trace_t traceResult;
-        CG_Trace(CG_VEHICLE_VIEW_TRACE_MODEL, cg_refdef.vieworg,
+        CG_Trace(CG_VEHICLE_VIEW_TRACE_MODEL, cg.refdef.vieworg,
                            traceMaxs, &traceResult,
                            traceAnchor,
                            traceMins, entnum);
@@ -612,7 +629,7 @@ trace_tail:
          * [ESP+0x98] is traceResult.contents (+0x20), not normal (+0x10). */
         if (traceResult.startsolid != 0) {
             if (((uint32_t)traceResult.contents & CG_VEHICLE_VIEW_TRACE_BODY_FLAG) != 0) {
-                CG_Trace(CG_VEHICLE_VIEW_RETRACE_MODEL, cg_refdef.vieworg,
+                CG_Trace(CG_VEHICLE_VIEW_RETRACE_MODEL, cg.refdef.vieworg,
                                    traceMaxs, &traceResult,
                                    traceAnchor,
                                    traceMins, entnum);
@@ -620,26 +637,26 @@ trace_tail:
         }
 
         /* If the trace did NOT reach the far end (fraction != 1.0, 0x3007bcf8 double),
-         * clip cg_refdef.vieworg to the endpoint and re-trace. */
+         * clip cg.refdef.vieworg to the endpoint and re-trace. */
         if (traceResult.fraction != 1.0) {
-            cg_refdef.vieworg[0] = traceResult.endpos[0];
-            cg_refdef.vieworg[1] = traceResult.endpos[1];
+            cg.refdef.vieworg[0] = traceResult.endpos[0];
+            cg.refdef.vieworg[1] = traceResult.endpos[1];
             /* (1.0 - fraction)*32 + endpos.z is one 80-bit chain in the DLL
              * (FLD 0x3007bce0=1.0; FSUB; FMUL 0x3007bdd0=32.0; FADD; FSTP
              * @0x300414a0..e8) — no float temp for the subtract. */
-            cg_refdef.vieworg[2] = (float)(
-                (1.0L - (long double)traceResult.fraction) * 32.0L +
-                (long double)traceResult.endpos[2]);
+            cg.refdef.vieworg[2] = (float)(
+                (1.0L - (WIDE_FLOAT)traceResult.fraction) * 32.0L +
+                (WIDE_FLOAT)traceResult.endpos[2]);
 
-            CG_Trace(CG_VEHICLE_VIEW_RETRACE_MODEL, cg_refdef.vieworg,
+            CG_Trace(CG_VEHICLE_VIEW_RETRACE_MODEL, cg.refdef.vieworg,
                                traceMaxs, &traceResult,
                                traceAnchor,
                                traceMins, entnum);
 
             /* 0x30041505..0x30041529 copies traceResult.endpos (+0x04..+0x0c). */
-            cg_refdef.vieworg[0] = traceResult.endpos[0];
-            cg_refdef.vieworg[1] = traceResult.endpos[1];
-            cg_refdef.vieworg[2] = traceResult.endpos[2];
+            cg.refdef.vieworg[0] = traceResult.endpos[0];
+            cg.refdef.vieworg[1] = traceResult.endpos[1];
+            cg.refdef.vieworg[2] = traceResult.endpos[2];
         }
     }
 }

@@ -12,7 +12,7 @@
 // no-size-matching rule. PM_AddTouchEnt is pmove touch-list bookkeeping (void,
 // no x87); this reads cg.time (0x304831b0), does elapsed-time fade math, and
 // returns a color pointer, matching the PPC CG_FadeColor and its many HUD/overlay
-// callers. Corroborated by CG_LatchOverlaySource (0x3001a5b0), which latches
+// callers. Corroborated by CG_CheckForCursorHints (0x3001a5b0), which latches
 // (cg.time, duration) as this function's (startMsec, totalMsec).
 //
 // Register-argument ABI (custom regparm): EDX = startMsec, ECX = totalMsec
@@ -33,7 +33,7 @@ vec_t *CG_FadeColor(int32_t startMsec, int32_t totalMsec)
      * still in the register -- it is never stored, so it is never rounded to
      * float. The ONLY rounding in this function is the FSTP DWORD at 0x3001d25a
      * into cg_fadeColor[3]. Held as `long double` to keep the chain 80-bit. */
-    long double frac;
+    WIDE_FLOAT frac;
 
     // 0x3001d201 TEST EDX,EDX / 0x3001d203 JZ: effect never started.
     if (startMsec == 0) {
@@ -43,7 +43,7 @@ vec_t *CG_FadeColor(int32_t startMsec, int32_t totalMsec)
 
     // 0x3001d205 MOV EAX,[0x304831b0] (cg.time) / 0x3001d20a SUB EAX,EDX.
     // Elapsed time since the effect started (signed int millisecond math).
-    t = coduo_int32_from_bits(cg_time - (uint32_t)startMsec);
+    t = coduo_wrap_sub_i32(cg.time, startMsec);
 
     // 0x3001d20c CMP EAX,ECX / 0x3001d20e JL: continue only while t < totalMsec
     // (signed). Otherwise the effect has fully expired.
@@ -62,7 +62,7 @@ vec_t *CG_FadeColor(int32_t startMsec, int32_t totalMsec)
         // 0x3001d221 FMUL float ptr [0x3007bdb4] (= 0.01f == 1.0f/100, verified
         // byte-exact). The FILD feeds the FMUL with no intervening float store,
         // so the int stays exact in 80-bit; hence long double, not vec_t.
-        frac = (long double)remaining * (1.0f / CG_FADE_TIME);
+        frac = (WIDE_FLOAT)remaining * (1.0f / CG_FADE_TIME);
     } else {
         // 0x3001d229 FLD float ptr [0x3007bce0] (= 1.0f).
         frac = 1.0f;
@@ -72,9 +72,9 @@ vec_t *CG_FadeColor(int32_t startMsec, int32_t totalMsec)
     // frac. The target then stores color[2], multiplies ST0 by ST1 at 0x3001d23f,
     // and stores color[1] and color[0] before committing the float alpha.
     // Stock Quake3 CG_FadeColor omits this global scale; the client applies it.
-    long double alpha = (long double)cg_hudAlpha_vmCvar.value;
+    WIDE_FLOAT alpha = (WIDE_FLOAT)cg_hudAlpha_vmCvar.value;
     cg_fadeColor[2] = 1.0f;
-    long double scaledAlpha = alpha * frac;
+    WIDE_FLOAT scaledAlpha = alpha * frac;
     cg_fadeColor[1] = 1.0f;
     cg_fadeColor[0] = 1.0f;
     // 0x3001d25a FSTP float ptr [0x300a84f4] stores color[3]; 0x3001d260 FSTP

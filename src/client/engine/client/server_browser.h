@@ -14,7 +14,7 @@ enum {
     LAN_FAVORITE_SERVER_CAPACITY = 128,
     CL_MAX_PING_REQUESTS = 16,
     CL_PING_INFO_SIZE = 1024,
-    LAN_SERVER_HOSTNAME_SIZE = 32,
+    LAN_SERVER_HOSTNAME_SIZE = 128,
     LAN_SERVER_MAPNAME_SIZE = 32,
     LAN_SERVER_GAME_SIZE = 24,
     LAN_SERVER_GAMETYPE_SIZE = 18,
@@ -31,8 +31,11 @@ enum {
     CL_UNIQUE_MOD_CDKEY_CHECKSUM_OFFSET = 4
 };
 
-/* Original 152-byte server-browser record. LAN_GetServerInfo at
- * 0x0041ab80 proves every named field below by pairing its exact load width
+/* NOT_FROM_ORIGINAL_SOURCE: the server-browser hostname is enlarged to 128
+ * bytes. The disposable browser cache stores this 248-byte record. Favorites
+ * use a separate stable format; old 152/248-byte combined caches are imported
+ * only by the favorites migration code.
+ * LAN_GetServerInfo at 0x0041ab80 proves every named field below by pairing its exact load width
  * with the info-string key written for that value. The four trailing strings
  * occupy the record without gaps. */
 typedef struct lan_server_info_s {
@@ -58,9 +61,9 @@ typedef struct lan_server_info_s {
     int16_t jeepsAllowed;          /* +0x2a */
     int16_t tanksAllowed;          /* +0x2c */
     char hostName[LAN_SERVER_HOSTNAME_SIZE]; /* +0x2e */
-    char mapName[LAN_SERVER_MAPNAME_SIZE];   /* +0x4e */
-    char game[LAN_SERVER_GAME_SIZE];         /* +0x6e */
-    char gameType[LAN_SERVER_GAMETYPE_SIZE]; /* +0x86 */
+    char mapName[LAN_SERVER_MAPNAME_SIZE];   /* +0xae */
+    char game[LAN_SERVER_GAME_SIZE];         /* +0xce */
+    char gameType[LAN_SERVER_GAMETYPE_SIZE]; /* +0xe6 */
 } lan_server_info_t;
 
 /* Original pending-ping record at 0x04dc4660, with a 0x41c-byte stride.
@@ -127,6 +130,9 @@ _Static_assert(offsetof(cl_server_status_t, responseRetrieved) == 0x2024,
 _Static_assert(sizeof(cl_server_status_t) == 0x2028,
                "original server-status record extent");
 
+#endif
+
+/* The disposable cache record is pointer-free on every supported host. */
 _Static_assert(_Alignof(lan_server_info_t) == 4,
                "i386 LAN server-record alignment changed");
 _Static_assert(offsetof(lan_server_info_t, address) == 0x00,
@@ -175,23 +181,22 @@ _Static_assert(offsetof(lan_server_info_t, tanksAllowed) == 0x2c,
                "original LAN server tanks-allowed offset");
 _Static_assert(offsetof(lan_server_info_t, hostName) == 0x2e,
                "original LAN server hostname offset");
-_Static_assert(sizeof(((lan_server_info_t *)0)->hostName) == 0x20,
-               "original LAN server hostname extent");
-_Static_assert(offsetof(lan_server_info_t, mapName) == 0x4e,
-               "original LAN server map-name offset");
+_Static_assert(sizeof(((lan_server_info_t *)0)->hostName) == 0x80,
+               "disposable-cache LAN server hostname extent");
+_Static_assert(offsetof(lan_server_info_t, mapName) == 0xae,
+               "disposable-cache LAN server map-name offset");
 _Static_assert(sizeof(((lan_server_info_t *)0)->mapName) == 0x20,
                "original LAN server map-name extent");
-_Static_assert(offsetof(lan_server_info_t, game) == 0x6e,
-               "original LAN server game offset");
+_Static_assert(offsetof(lan_server_info_t, game) == 0xce,
+               "disposable-cache LAN server game offset");
 _Static_assert(sizeof(((lan_server_info_t *)0)->game) == 0x18,
                "original LAN server game extent");
-_Static_assert(offsetof(lan_server_info_t, gameType) == 0x86,
-               "original LAN server game-type offset");
+_Static_assert(offsetof(lan_server_info_t, gameType) == 0xe6,
+               "disposable-cache LAN server game-type offset");
 _Static_assert(sizeof(((lan_server_info_t *)0)->gameType) == 0x12,
                "original LAN server game-type extent");
-_Static_assert(sizeof(lan_server_info_t) == 0x98,
-               "original LAN server record extent");
-#endif
+_Static_assert(sizeof(lan_server_info_t) == 0xf8,
+               "disposable-cache LAN server record extent");
 
 extern cl_ping_t cl_pingList[CL_MAX_PING_REQUESTS];
 extern qboolean cls_autoupdateServerResolved;
@@ -218,7 +223,7 @@ void CL_ServersResponsePacket(msg_t *message);
 void CL_ServerInfoPacket(netadr_t address, msg_t *message,
                          int32_t packetTime);
 void CL_UpdateInfoPacket(netadr_t address);
-void CL_MapLoading(const char *mapName, const char *gameType);
+void CL_SetupForNewServerMap(const char *mapName, const char *gameType);
 void CL_SetServerInfo(lan_server_info_t *server, const char *info,
                       int32_t pingTime);
 qboolean LAN_LoadCachedServersInternal(int32_t fileHandle);
@@ -267,6 +272,7 @@ void CL_LocalServers_f(void);
 void CL_GlobalServers_f(void);
 void CL_GetPing(int32_t pingIndex, char *address, int32_t addressSize,
                 int32_t *pingTime);
+void CL_UpdateServerInfo(int32_t pingIndex);
 qboolean CL_UpdateDirtyPings(lan_server_source_t source);
 cl_server_status_t *CL_GetServerStatus(netadr_t address);
 qboolean CL_ServerStatus(const char *address, char *status,

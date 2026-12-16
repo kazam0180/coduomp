@@ -1,18 +1,18 @@
 // Source: uo_cgame_mp_x86.dll 0x30045230..0x3004547e
 // Evidence: cgame_mp/mcode/uo_cgame_mp_x86/FUN_30045230_3004547e.mcode
 //
-// CG_CalcViewLeanKickOffset(vec3_t out) — build the per-frame first-person
+// CG_CalculateWeaponPosition(vec3_t out) — build the per-frame first-person
 // view/weapon positional offset into the caller's scratch vec3 `out` (passed in
 // EAX -> EDI). The offset is the sum of three contributions, all evaluated in the
 // view-effect spin frame, then the aim-down-sight (ADS) view offset is derived
 // from the finished point:
 //   1. a procedural lean sway (envelope of the interpolated player lean fraction,
 //      faded out as ADS zoom increases),
-//   2. the current weapon-movement view angles (via CG_ApplyWeaponMovementAngles), plus a fixed
+//   2. the current weapon-movement view angles (via CG_CalculateWeaponPosition_BasePosition), plus a fixed
 //      per-frame Y/Z view-kick nudge, and
 //   3. a time-based recoil bump on Z (rise over the first 150 ms after the last
 //      impact event, then decay over the following 300 ms).
-// Finally CG_CalcAdsViewOffset projects the finished point to cg_adsViewOffset.
+// Finally CG_CalcAdsViewOffset projects the finished point to cg.adsViewOffset.
 //
 // NAME ADJUDICATION: the .mcode pre-hint "Info_SetValueForKey_Big" is a pure
 // size match (win 0x24e ~= corpus 0x24d) and is REJECTED per the naming rules.
@@ -46,12 +46,12 @@
 //   0x30483208  leanFraction  (float bits; interpolated playerState lean fraction,
 //                              written by CG_InterpolatePlayerState 0x3003564c as
 //                              u32_from_f — read here as a float)
-//   0x304832a4  cg_predictedPlayerState.adsFraction  (ADS zoom fraction in [0,1])
+//   0x304832a4  cg.predictedPlayerState.adsFraction  (ADS zoom fraction in [0,1])
 //   0x30487af0/af4  the fixed per-frame Y/Z view-kick nudge (floats; reset to 0
 //                   each frame by 0x30034d40, accumulated elsewhere)
 //   0x304879e0  the last impact-event kick magnitude (float; set by CG_EntityEvent)
 //   0x304879e4  the cg.time stamp paired with that kick magnitude
-//   0x304831b0  cg_time
+//   0x304831b0  cg.time
 //
 //   30045230 FLD 0.0                                  ; (seed, popped by first FUCOMPP)
 //   3004523e MOV [EDI+8]=[EDI+4]=[EDI]=0              ; zero the output vec3
@@ -66,10 +66,10 @@
 //   300453a8 out[0] += push * dirx                    ; FADD [EDI]  / FSTP [EDI]
 //   300453b4 out[1] += push * diry                    ; FADD [EDI+4]/ FSTP [EDI+4]
 //   300453c2 out[2] += push * dirz                    ; FADD [EDI+8]/ FSTP [EDI+8]
-//   300453d0 CALL 0x30045070  CG_ApplyWeaponMovementAngles(out)      ; out += weapon-movement angles
+//   300453d0 CALL 0x30045070  CG_CalculateWeaponPosition_BasePosition(out)      ; out += weapon-movement angles
 //   300453d5 out[1] -= af0 ; out[2] += af4            ; fixed per-frame view-kick nudge
-//   300453de PUSH EDI ; CALL 0x300450e0               ; CG_SpinEffectPointToWorld(out)
-//   300453f3 EAX = cg_time - kickTime                 ; ms since last impact event
+//   300453de PUSH EDI ; CALL 0x300450e0               ; CG_CalculateWeaponPosition_ToWorldPosition(out)
+//   300453f3 EAX = cg.time - kickTime                 ; ms since last impact event
 //   30045401 CMP EAX,0x96 ; JGE                        ; 150 ms rise window
 //   3004540c out[2] += (float)elapsed * kick * 0.25 / 150.0 ; then CG_CalcAdsViewOffset(out); RET
 //   3004543c CMP EAX,0x1c2 ; JGE 0x30045472            ; 450 ms total window
@@ -93,15 +93,15 @@
 /* PI/180 — the DEG2RAD constant at 0x3007bd70 (0x3c8efa35). */
 #define CG_DEG2RAD 0.017453292f
 
-void CG_CalcViewLeanKickOffset(vec3_t out /* EAX -> EDI: in/out view offset vec3 */)
+void CG_CalculateWeaponPosition(vec3_t out /* EAX -> EDI: in/out view offset vec3 */)
 {
     /* 0x3004523e: zero the output vector. */
     out[0] = 0.0f;
     out[1] = 0.0f;
     out[2] = 0.0f;
 
-    const float leanFraction = cg_predictedPlayerState.leanFraction;
-    const float ads = cg_predictedPlayerState.adsFraction;
+    const float leanFraction = cg.predictedPlayerState.leanFraction;
+    const float ads = cg.predictedPlayerState.adsFraction;
 
     /* 0x30045246 / 0x30045259: the lean-sway block runs only when there is a
      * non-zero lean AND the player is not fully aimed down sight. (Verified x87
@@ -110,10 +110,10 @@ void CG_CalcViewLeanKickOffset(vec3_t out /* EAX -> EDI: in/out view offset vec3
     if (leanFraction != 0.0f && ads < 1.0f) {
         /* 0x30045284: smooth odd envelope over the lean fraction, peaking at +/-1
          * for lean == +/-1 and vanishing at 0 and +/-2. */
-        const float envelope = (float)((2.0L - (long double)fabsf(leanFraction)) * leanFraction);
+        const float envelope = (float)((2.0L - (WIDE_FLOAT)fabsf(leanFraction)) * leanFraction);
 
         /* 0x300452b2: sway push magnitude, faded out by ADS zoom. */
-        const float push = (float)((1.0L - (long double)ads) * envelope * (long double)1.6f);
+        const float push = (float)((1.0L - (WIDE_FLOAT)ads) * envelope * (WIDE_FLOAT)1.6f);
 
         /* Three FSINCOS angles (radians). Each block loads its phase from the
          * SAME stack slot base+0x1c (`FLD [esp+0x24]` after the two register
@@ -152,28 +152,27 @@ void CG_CalcViewLeanKickOffset(vec3_t out /* EAX -> EDI: in/out view offset vec3
     }
 
     /* 0x300453d0: add this frame's weapon-movement view angles into the offset. */
-    CG_ApplyWeaponMovementAngles(out);
+    CG_CalculateWeaponPosition_BasePosition(out);
 
     /* 0x300453d5..0x300453eb: fixed per-frame view-kick nudge (Y down, Z up). The
      * two globals hold float bits and are reset to 0 each frame by 0x30034d40. */
-    out[1] -= cg_weaponSwayOffset[1];
-    out[2] += cg_weaponSwayOffset[2];
+    out[1] -= cg.weaponSwayOffset[1];
+    out[2] += cg.weaponSwayOffset[2];
 
     /* 0x300453ee: rotate the accumulated point through the view-effect spin frame
      * into world space, anchored at the current view origin. */
-    CG_SpinEffectPointToWorld(out);
+    CG_CalculateWeaponPosition_ToWorldPosition(out);
 
     /* 0x300453f3: elapsed ms since the last impact-event kick was recorded. */
-    const int32_t elapsed = coduo_int32_from_bits(
-        (uint32_t)cg_time - (uint32_t)cg_impactViewKickTime);
-    const float kick = cg_impactViewKick;
+    const int32_t elapsed = coduo_wrap_sub_i32(cg.time, cg.landTime);
+    const float kick = cg.landChange;
 
     if (elapsed < 150) {
         /* 0x3004540c: recoil rise — linear ramp up over the first 150 ms. */
-        out[2] = (float)((long double)(float)elapsed * kick * 0.25L / 150.0L + out[2]);
+        out[2] = (float)((WIDE_FLOAT)(float)elapsed * kick * 0.25L / 150.0L + out[2]);
     } else if (elapsed < 450) {
         /* 0x30045443: recoil decay — linear ramp down over the next 300 ms. */
-        out[2] = (float)((long double)(float)coduo_int32_from_bits(450u - (uint32_t)elapsed) *
+        out[2] = (float)((WIDE_FLOAT)(float)coduo_int32_from_bits(450u - (uint32_t)elapsed) *
                          kick * 0.25L / 300.0L + out[2]);
     }
     /* elapsed >= 450: recoil has fully settled, no Z bump. */

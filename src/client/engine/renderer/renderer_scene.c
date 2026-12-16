@@ -3,6 +3,7 @@
 #include "renderer_gpu_profile.h"
 
 #include "gl_debug.h"
+#include "compat/coduo_native_x87.h"
 #include "../math/vector_math.h"
 
 #include <math.h>
@@ -169,7 +170,7 @@ void RE_AddLightToScene(const vec3_t origin, float radius,
                         float red, float green, float blue)
 {
     renderer_light_t *light;
-    long double intensity;
+    WIDE_FLOAT intensity;
 
     if (tr.registered == qfalse ||
         rendererSceneFrameState.dlightCount >= R_MAX_DLIGHTS ||
@@ -180,7 +181,7 @@ void RE_AddLightToScene(const vec3_t origin, float radius,
     light =
         &rendererBackendData->dlights[rendererSceneFrameState.dlightCount++];
     intensity =
-        (long double)radius * radius * rendererDynamicLightIntensityScale;
+        (WIDE_FLOAT)radius * radius * rendererDynamicLightIntensityScale;
 
     light->type = R_LIGHT_TYPE_POINT;
     light->color[0] = red;
@@ -192,11 +193,11 @@ void RE_AddLightToScene(const vec3_t origin, float radius,
     light->ambient[2] = 0.0f;
     light->ambient[3] = 1.0f;
     light->diffuse[0] = (float)(
-        (long double)tr.identityLight * intensity * red);
+        (WIDE_FLOAT)tr.identityLight * intensity * red);
     light->diffuse[1] = (float)(
-        (long double)tr.identityLight * intensity * green);
+        (WIDE_FLOAT)tr.identityLight * intensity * green);
     light->diffuse[2] = (float)(
-        (long double)tr.identityLight * intensity * blue);
+        (WIDE_FLOAT)tr.identityLight * intensity * blue);
     light->diffuse[3] = 1.0f;
     light->specular[0] = 0.0f;
     light->specular[1] = 0.0f;
@@ -265,7 +266,7 @@ void RE_RenderScene(const refdef_t *refdef)
     float lodScale;
     float lodBias;
     float minimumFov;
-    double lodRatio;
+    WIDE_FLOAT lodRatio;
 
     if (tr.registered == qfalse)
         return;
@@ -357,11 +358,15 @@ void RE_RenderScene(const refdef_t *refdef)
     minimumFov = refdef->fov_x;
     if (!(refdef->fov_x <= refdef->fov_y))
         minimumFov = refdef->fov_y;
+    /* 0x004e66a7 and 0x004e671f evaluate both tangents with FPTAN; the
+     * quotient and both products stay on the x87 stack until the binary32
+     * stores at 0x004e6729 and 0x004e6732. */
     lodRatio =
-        tan((double)minimumFov * (double)rendererHalfDegreesToRadians) /
-        tan(rendererLodReferenceHalfFovRadians);
-    viewParms.lodScale = (float)(lodRatio * (double)lodScale);
-    viewParms.lodBias = (float)(lodRatio * (double)lodBias);
+        coduo_x87_tanl((WIDE_FLOAT)minimumFov *
+                       (WIDE_FLOAT)rendererHalfDegreesToRadians) /
+        coduo_x87_tanl((WIDE_FLOAT)rendererLodReferenceHalfFovRadians);
+    viewParms.lodScale = (float)(lodRatio * (WIDE_FLOAT)lodScale);
+    viewParms.lodBias = (float)(lodRatio * (WIDE_FLOAT)lodBias);
 
     memcpy(viewParms.orientation.origin, refdef->vieworg,
            sizeof(viewParms.orientation.origin));

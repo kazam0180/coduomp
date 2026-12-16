@@ -14,8 +14,8 @@
 // the renderer. Resolved by behavior + call graph:
 //   - trap id 0x3d through *cgame_syscall = trap_R_AddRefEntityToScene (one refEntity_t*);
 //   - reType 4 = RT_SPRITE (camera-facing icon sprite);
-//   - reads cg_snap (0x30459160), cg_refdef.vieworg (0x30487a90) and the view-follow
-//     gate 0x304831c0 exactly like the sibling sprite builder CG_AddHeadIconSprite
+//   - reads cg.snap (0x30459160), cg.refdef.vieworg (0x30487a90) and the view-follow
+//     gate 0x304831c0 exactly like the sibling sprite builder CG_PlayerFloatSprite
 //     (0x30032910); this is the head-tag-less variant that always uses cent+0x208.
 // The existing caller-observed provisional decl in client_recovered.h already carries
 // this exact signature; this file supersedes its "caller-observed only" status with the
@@ -45,9 +45,9 @@ void CG_AddHudHeadIconSprite(centity_t *cent, qhandle_t material, int32_t yaw,
      * gate (0x304831c0) is clear — so the player's own icon is suppressed except in
      * the third-person render pass. Otherwise 0. */
     int32_t renderfx = 0;                                                /* XOR EDX,EDX default */
-    if ((cg_snap->ps.playerStateFlags & PSF_PLAYER_ENTITY_MASK) != 0 &&/* TEST [cg_snap+0x18],0xc0000 / JZ */
-        cent->currentState.number == cg_snap->ps.psClientNum &&                         /* CMP [ESI],[cg_snap+0xe0] / JNZ */
-        cg_thirdPerson == 0) {                                         /* TEST [0x304831c0] / JNZ */
+    if ((cg.snap->ps.playerStateFlags & PSF_PLAYER_ENTITY_MASK) != 0 &&/* TEST [cg.snap+0x18],0xc0000 / JZ */
+        cent->currentState.number == cg.snap->ps.psClientNum &&                         /* CMP [ESI],[cg.snap+0xe0] / JNZ */
+        cg.renderingThirdPerson == 0) {                                         /* TEST [0x304831c0] / JNZ */
         /* 0x304831c0: per-frame follow/intermission view gate (its mechanical owner
          * label "pm_viewheighttablelerp" is wrong and its exact source name is not
          * resolved from current evidence, so the mechanical symbol is kept, no alias).
@@ -62,34 +62,34 @@ void CG_AddHudHeadIconSprite(centity_t *cent, qhandle_t material, int32_t yaw,
      * machine stores [cent+0x20c] straight through to refEntity.origin[1]). */
     float   originX     = cent->lerpOrigin[0];                            /* FLD [EAX+0x208] */
     int32_t originYBits = CG_FloatBits(cent->lerpOrigin[1]);              /* MOV ECX,[EAX+0x20c]; -> [ESP+8] */
-    long double originZ =
-        (long double)yaw + (long double)cent->lerpOrigin[2] + 72.0L;
+    WIDE_FLOAT originZ =
+        (WIDE_FLOAT)yaw + (WIDE_FLOAT)cent->lerpOrigin[2] + 72.0L;
 
     /* ---- Distance-based radius / z-lift (0x30021428..0x3002149f) -------------------
      * When drawFlag is set, scale the sprite by its distance from the current
-     * view/camera origin (cg_refdef.vieworg, .data vec3 @0x30487a90..0x30487a98) and
+     * view/camera origin (cg.refdef.vieworg, .data vec3 @0x30487a90..0x30487a98) and
      * lift its z; otherwise use a fixed radius and leave z alone. */
-    long double radius;   /* ST0 at the store block (refEntity.radius / radius2) */
-    long double finalZ;   /* origin.z at the store block */
+    WIDE_FLOAT radius;   /* ST0 at the store block (refEntity.radius / radius2) */
+    WIDE_FLOAT finalZ;   /* origin.z at the store block */
 
     if (drawFlag != 0) {                                                 /* TEST [EBP+0x14]; JZ 0x30021499 */
         float originY = CG_FloatFromBits((uint32_t)originYBits);
-        long double dx =
-            (long double)originX - (long double)cg_refdef.vieworg[0];
-        long double dy =
-            (long double)originY - (long double)cg_refdef.vieworg[1];
-        long double dz =
-            originZ - (long double)cg_refdef.vieworg[2];
-        long double dist = coduo_x87_sqrtl(
+        WIDE_FLOAT dx =
+            (WIDE_FLOAT)originX - (WIDE_FLOAT)cg.refdef.vieworg[0];
+        WIDE_FLOAT dy =
+            (WIDE_FLOAT)originY - (WIDE_FLOAT)cg.refdef.vieworg[1];
+        WIDE_FLOAT dz =
+            originZ - (WIDE_FLOAT)cg.refdef.vieworg[2];
+        WIDE_FLOAT dist = coduo_x87_sqrtl(
             dz * dz + dy * dy + dx * dx);
 
         /* scaled = max(dist/256 + 0.2, 0.6). The FCOM 0.6 / FNSTSW / TEST AH,5 / JP
          * keeps the value when it is < 0.6 is FALSE, i.e. clamps UP to 0.6: the
          * fall-through (C0=0 => ST0 >= 0.6) keeps ST0; the JP-not-taken path (C0=1 =>
          * ST0 < 0.6) replaces it with 0.6. */
-        long double scaled = dist * 0.00390625L + (long double)0.2f;
-        if (scaled < (long double)0.6f)
-            scaled = (long double)0.6f;
+        WIDE_FLOAT scaled = dist * 0.00390625L + (WIDE_FLOAT)0.2f;
+        if (scaled < (WIDE_FLOAT)0.6f)
+            scaled = (WIDE_FLOAT)0.6f;
 
         finalZ = originZ + (8.0L * scaled - 8.0L);
         radius = scaled * 20.0L;
@@ -128,7 +128,7 @@ void CG_AddHudHeadIconSprite(centity_t *cent, qhandle_t material, int32_t yaw,
     /* alpha = trunc(alphaScale * 255), low byte only (FLD arg5; FMUL 255.0;
      * CALL `_ftol2`). */
     re.shaderRGBA[3] = (uint8_t)coduo_fp_to_i32_extended(
-        (long double)alphaScale * 255.0L);
+        (WIDE_FLOAT)alphaScale * 255.0L);
 
     trap_R_AddRefEntityToScene(&re);                                   /* LEA EDX,&re; push &re; push 0x3d; call *cgame_syscall */
 

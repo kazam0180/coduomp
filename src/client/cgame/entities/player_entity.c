@@ -74,8 +74,8 @@ _Static_assert(offsetof(struct centity_s, corpseModelInfo) == 0xf4, "cent.modelI
 _Static_assert(offsetof(struct centity_s, lerpOrigin) == 0x208, "cent.lerpOrigin +0x208");
 _Static_assert(offsetof(struct centity_s, lerpAngles) == 0x214, "cent.lerpAngles +0x214");
 _Static_assert(offsetof(snapshot_t, ps.playerStateFlags) == 0x18,
-               "cg_snap.ps.playerStateFlags +0x18");
-_Static_assert(offsetof(snapshot_t, ps.psClientNum) == 0xe0, "cg_snap.clientNum +0xe0");
+               "cg.snap.ps.playerStateFlags +0x18");
+_Static_assert(offsetof(snapshot_t, ps.psClientNum) == 0xe0, "cg.snap.clientNum +0xe0");
 #endif
 
 /* The player DObj model-part table is bgs.clientinfo[] at 0x305e1f34 with a
@@ -102,7 +102,7 @@ void CG_Player(centity_t *cent)
 
     /* 0x3003441b handle = trap(0xa5, modelPartIndex) — DObj skeleton handle. A zero
      * handle means this player has no live DObj this frame; draw nothing. */
-    intptr_t dobjHandle = cgame_syscall(CG_DOBJ_GET_HANDLE, (int32_t)modelPartIndex);
+    struct DObj_s *dobjHandle = trap_GetDObj((int32_t)modelPartIndex);
     if (dobjHandle == 0)
         return;
 
@@ -151,22 +151,22 @@ void CG_Player(centity_t *cent)
     /* AFTER_DRAW (0x300344c6): build the player model orientation basis from the entity's
      * render angles (cent+0x214), then add the head icon and per-frame effects. */
     AnglesToAxisNegRight(re.axis, cent->lerpAngles);
-    CG_AddHeadIcon(cent);       /* 0x300344da (EAX=cent) */
-    CG_AddPlayerWaterShadow(cent); /* 0x300344df (ESI=cent) */
+    CG_PlayerSprites(cent);       /* 0x300344da (EAX=cent) */
+    CG_PlayerSplash(cent); /* 0x300344df (ESI=cent) */
 
     /* 0x300344e4..0x3003452c compute the base renderfx. Start at 0; set RF_THIRD_PERSON
      * (0x2) only when the local player is drawing their OWN model in first-person view
      * (so the body is drawn in the third-person pass only), then clear it in the two
      * override cases below. */
     int32_t renderfx = 0;
-    if ((cg_snap->ps.playerStateFlags & PSF_PLAYER_ENTITY_MASK) != 0) {
-        if ((int32_t)modelInfo->numberBits == cg_snap->ps.psClientNum) {
-            if (cg_thirdPerson == 0)
+    if ((cg.snap->ps.playerStateFlags & PSF_PLAYER_ENTITY_MASK) != 0) {
+        if ((int32_t)modelInfo->numberBits == cg.snap->ps.psClientNum) {
+            if (cg.renderingThirdPerson == 0)
                 renderfx = (int32_t)RF_THIRD_PERSON;
         }
     }
     /* 0x30034511 clear RF_THIRD_PERSON when the view/render-state gate is set. */
-    if (g_cgScreenReadyState != 0)
+    if (cg.screenReadyState != 0)
         renderfx &= ~(int32_t)RF_THIRD_PERSON;
     /* 0x3003451e clear RF_THIRD_PERSON on the special view path. */
     if ((modelInfo->eFlags & EF_IN_VEHICLE) != 0)
@@ -197,19 +197,19 @@ void CG_Player(centity_t *cent)
     memcpy(&originZ, &originZBits, sizeof originZ);
     if ((modelInfo->eFlags & CG_PLAYER_LIGHTOFS_FLAG40) != 0)
         re.lightingOrigin[2] = (float)(
-            (long double)originZ +
-            (long double)modelInfo->fTorsoHeight +
-            (long double)12.0f);  /* FADD [0x3007bdc4] */
+            (WIDE_FLOAT)originZ +
+            (WIDE_FLOAT)modelInfo->fTorsoHeight +
+            (WIDE_FLOAT)12.0f);  /* FADD [0x3007bdc4] */
     else if ((modelInfo->eFlags & CG_PLAYER_LIGHTOFS_FLAG20) != 0)
         re.lightingOrigin[2] = (float)(
-            (long double)originZ +
-            (long double)modelInfo->fTorsoHeight +
-            (long double)20.0f);  /* FADD [0x3007be04] */
+            (WIDE_FLOAT)originZ +
+            (WIDE_FLOAT)modelInfo->fTorsoHeight +
+            (WIDE_FLOAT)20.0f);  /* FADD [0x3007be04] */
     else
         re.lightingOrigin[2] = (float)(
-            (long double)originZ +
-            (long double)modelInfo->fTorsoHeight +
-            (long double)32.0f);  /* FADD [0x3007bdd0] */
+            (WIDE_FLOAT)originZ +
+            (WIDE_FLOAT)modelInfo->fTorsoHeight +
+            (WIDE_FLOAT)32.0f);  /* FADD [0x3007bdd0] */
 
     re.oldorigin[0] = originX;
     re.oldorigin[1] = originY;
@@ -218,11 +218,17 @@ void CG_Player(centity_t *cent)
     /* 0x3003454c/0x300345a0 renderfx |= RF_LIGHTING_ORIGIN | RF_DOBJ_MODEL. */
     renderfx |= (int32_t)RF_LIGHTING_ORIGIN;
     renderfx |= (int32_t)RF_DOBJ_MODEL;
+    /* NOT_FROM_ORIGINAL_SOURCE: mark only player bodies for the observer overlay. */
+    if (coduomp_spectator_xray_active()) {
+        renderfx |= RF_CODUOMP_SPECTATOR_XRAY;
+        if (coduomp_xray_player_is_friendly(animState))
+            renderfx |= RF_CODUOMP_XRAY_FRIENDLY;
+    }
     re.renderfx = renderfx;
 
     /* 0x300345ac..0x300345ce fill the remaining refEntity fields. */
     re.reType = RT_MODEL;              /* EBX = 1 */
-    re.dobj = (struct DObj_s *)(uintptr_t)dobjHandle; /* [ESP+0x14] */
+    re.dobj = dobjHandle; /* [ESP+0x14] */
     re.owner = cent;                   /* ESI */
 
     /* 0x300345dc submit the player model to the current render scene. */
@@ -248,8 +254,8 @@ void CG_Player(centity_t *cent)
      * skip (don't emit the local player's own flame here). The compare at 0x30034614
      * reads frame slot +0x18, which 0x30034417 (MOV [ESP+0x20],EBX two pushes deep)
      * stored the animStateIndex into at function entry. */
-    if (cg_thirdPerson == 0) {
-        if ((int32_t)animStateIndex == cg_snap->ps.psClientNum)
+    if (cg.renderingThirdPerson == 0) {
+        if ((int32_t)animStateIndex == cg.snap->ps.psClientNum)
             return; /* 0x300346a8 exit */
     }
 
@@ -274,15 +280,15 @@ void CG_Player(centity_t *cent)
 
     /* 0x30034641 re-query the DObj handle for the model part; a zero handle means no live
      * skeleton to attach the flame to. */
-    intptr_t flameDobjHandle =
-        cgame_syscall(CG_DOBJ_GET_HANDLE, (int32_t)modelInfo->numberBits);
+    struct DObj_s *flameDobjHandle =
+        trap_GetDObj((int32_t)modelInfo->numberBits);
     if (flameDobjHandle == 0)
         return;
 
     /* 0x30034659 resolve the "tag_flash" bone world matrix on the player DObj. A zero
      * (qfalse) return means the tag could not be resolved; skip the emission. */
     DObjSkelMat tagFlashMatrix;
-    if (CG_DObjGetWorldTagMatrix((void *)flameDobjHandle,
+    if (CG_DObjGetWorldTagMatrix(flameDobjHandle,
                                         cg_muzzleFlashTagName,
                                         cent, &tagFlashMatrix) == qfalse)
         return;
@@ -299,7 +305,7 @@ void CG_Player(centity_t *cent)
     flameViewAngles[2] = animState->viewRoll;   /* +0x3f0 */
     flameViewAngles[1] = animState->viewYaw;    /* +0x3ec */
 
-    CG_EmitPlayerFlameChunks(flameViewAngles, cent, tagFlashMatrix.origin, 1.8f, 1, 0);
+    CG_FireFlameChunks(flameViewAngles, cent, tagFlashMatrix.origin, 1.8f, 1, 0);
 
     /* 0x300346a8 exit: __security_check_cookie(canary) (i386 /GS detail; not modeled). */
 }

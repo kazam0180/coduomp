@@ -17,7 +17,7 @@
 // Machine-code derivation (frame base F = ESP right after `SUB ESP,0x3c`, before
 // the PUSH ESI / PUSH EAX prologue pushes):
 //
-//   0x300164b3  MOV EAX,[cg_refdefViewAngles[1]]            ; float angle, by-value copy
+//   0x300164b3  MOV EAX,[cg.refdefViewAngles[1]]            ; float angle, by-value copy
 //   0x300164b8  PUSH ESI                                ; save ESI (callee-saved)
 //   0x300164b9  PUSH EAX                                ; stack arg = spin angle
 //   0x300164ba  LEA ESI,[ESP+8]  = &right (locals[F])    ; ESI output
@@ -31,14 +31,14 @@
 //   axis[1] = -right               = (-sin,  cos, 0)   (F+0x24..) via FLD 0.0/FSUB
 //   axis[2] = ( 0, 0, 1 )                              (F+0x30..) two zeroed dwords
 //                                                       + 1.0f (0x3f800000)
-//   origin[i] = right[i]*256.0 + cg_refdef.vieworg[i]    (F+0xc..) FMUL 256/FADD org
+//   origin[i] = right[i]*256.0 + cg.refdef.vieworg[i]    (F+0xc..) FMUL 256/FADD org
 // This axis is exactly a rotation about +Z by the spin angle.
 //
 // Syscall (0x30016559  CALL [cgame_syscall @ 0x30085e9c]) args, pushed low->high:
 //   PUSH 0                    (a4 = 0, from XOR EAX,EAX)
 //   PUSH &axis (=F+0x18)      (a3 = orientation)
 //   PUSH &origin (=F+0xc)     (a2 = origin)
-//   PUSH cg_effectDefs[effectId] (a1 = engine effect handle; EAX*4+table)
+//   PUSH cgs.effectDefs[effectId] (a1 = engine effect handle; EAX*4+table)
 //   PUSH 0xe9                 (id = CG_PLAY_EFFECT_ON_TAG)
 // After the call `ADD ESP,0x18` cleans 6 dwords: the 5 syscall pushes plus the
 // single angle arg to YawVectors (which returns with a plain RET, so the
@@ -58,40 +58,36 @@ void CG_PlaySpinningViewEffect(int effectId)
      * 0x300164b3..0x300164c2: build the two 2D basis vectors from the animated
      * spin angle. forward=(cos,sin,0), right=(sin,-cos,0).
      */
-    YawVectors(cg_refdefViewAngles[1], axis[0], right);
+    YawVectors(cg.refdefViewAngles[1], axis[0], right);
 
     /*
      * 0x300164c7..0x30016555: assemble the Z-rotation orientation.
      *   axis[0] = right
      *   axis[1] = -right         (FLD 0.0 ; FSUB right[i])
      *   axis[2] = (0, 0, 1)
-     * and the origin = right*256 + cg_refdef.vieworg.
+     * and the origin = right*256 + cg.refdef.vieworg.
      */
-    axis[1][0] = (float)((long double)0.0f - (long double)right[0]);
-    long double axisLeftY = (long double)0.0f - (long double)right[1];
+    axis[1][0] = (float)((WIDE_FLOAT)0.0f - (WIDE_FLOAT)right[0]);
+    WIDE_FLOAT axisLeftY = (WIDE_FLOAT)0.0f - (WIDE_FLOAT)right[1];
     axis[2][0] = 0.0f;           /* 0x300164e1 MOV [F+0x30],0 */
     axis[2][1] = 0.0f;           /* 0x300164e9 MOV [F+0x34],0 */
-    uint32_t effectHandle = cg_effectDefs[effectId];
+    uint32_t effectHandle = cgs.effectDefs[effectId];
     axis[1][1] = (float)axisLeftY;
 
-    long double axisLeftZ = (long double)0.0f - (long double)right[2];
+    WIDE_FLOAT axisLeftZ = (WIDE_FLOAT)0.0f - (WIDE_FLOAT)right[2];
     axis[2][2] = 1.0f;           /* 0x30016511 MOV [F+0x38],0x3f800000 */
     axis[1][2] = (float)axisLeftZ;
 
-    origin[0] = (float)((long double)axis[0][0] * (long double)256.0f +
-                        (long double)cg_refdef.vieworg[0]);
-    origin[1] = (float)((long double)axis[0][1] * (long double)256.0f +
-                        (long double)cg_refdef.vieworg[1]);
-    origin[2] = (float)((long double)axis[0][2] * (long double)256.0f +
-                        (long double)cg_refdef.vieworg[2]);
+    origin[0] = (float)((WIDE_FLOAT)axis[0][0] * (WIDE_FLOAT)256.0f +
+                        (WIDE_FLOAT)cg.refdef.vieworg[0]);
+    origin[1] = (float)((WIDE_FLOAT)axis[0][1] * (WIDE_FLOAT)256.0f +
+                        (WIDE_FLOAT)cg.refdef.vieworg[1]);
+    origin[2] = (float)((WIDE_FLOAT)axis[0][2] * (WIDE_FLOAT)256.0f +
+                        (WIDE_FLOAT)cg.refdef.vieworg[2]);
 
     /*
-     * 0x30016559: fire the effect. cg_effectDefs[effectId] is the engine handle
+     * 0x30016559: fire the effect. cgs.effectDefs[effectId] is the engine handle
      * (EAX*4 + 0x304484e4). Trailing argument is a literal 0.
      */
-    cgame_syscall(CG_PLAY_EFFECT_ON_TAG,
-                  coduo_int32_from_bits(effectHandle),
-                  (intptr_t)origin,
-                  (intptr_t)axis,
-                  0);
+    trap_FX_PlayEntityEffectID(coduo_int32_from_bits(effectHandle), origin, axis, 0);
 }

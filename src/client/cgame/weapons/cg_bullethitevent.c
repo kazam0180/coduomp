@@ -18,7 +18,7 @@
 //   [0x30085eec] = 0x300772c0 -> "tag_flash"            (plain-weapon muzzle tag)
 //   [0x30085efc] = 0x3007ac10 -> "tag_altfire"          (vehicle mount position 1)
 //   [0x30085f00] = 0x3007abfc -> "tag_secondary_flash"  (vehicle mount position 2)
-// Each is forwarded verbatim as the tagName argument to CG_SpawnTracer. (The single
+// Each is forwarded verbatim as the tagName argument to CG_BulletTrajectoryEffects. (The single
 // runtime trap dispatcher used by this function is [0x30085e9c] = cgame_syscall.)
 //
 // Callees (identities reused per provisional-decl policy; call shapes re-derived from
@@ -29,7 +29,7 @@
 //   [0x30085e9c] cgame_syscall(CG_PLAY_EFFECT_ORIENTED=0xe8, qhandle_t effectHandle,
 //     const vec3_t origin, const vec3_t dir): plays an oriented impact effect. Called
 //     up to twice — the primary impact effect and the secondary (blood/debris) effect.
-//   0x30048d60 CG_SpawnTracer(vec3_t impactOrigin, int entityNum, int weaponIndex,
+//   0x30048d60 CG_BulletTrajectoryEffects(vec3_t impactOrigin, int entityNum, int weaponIndex,
 //     int surfaceType, const char *tagName): EAX=impactOrigin=origin, ESI=entityNum,
 //     EDI=weaponIndex, stack=[surfaceType, tagName]; ADD ESP,8 (caller-cleaned).
 //   0x3002b2b0 Com_PrintMessage(const char *fmt, ...): the "unknown vehicle position"
@@ -41,13 +41,13 @@
 // Globals:
 //   0x30134cd8 bg_weaponInfos[]                — the weaponInfo_t* array; [weaponIndex] gives
 //                                                the firing weapon record.
-//   0x3044bf10 cg_bulletSmallSurfaceSounds[23]/0x3044bf6c cg_bulletLargeSurfaceSounds[23]
+//   0x3044bf10 cgs.media.bulletSmallSurfaceSounds[23]/0x3044bf6c cgs.media.bulletLargeSurfaceSounds[23]
 //                                              — per-surface bullet impact sound handles.
-//   0x3044c274 cg_impactEffects[22][24]        — per-(effectType,surface) impact effect
+//   0x3044c274 cgs.media.impactEffects[22][24]        — per-(effectType,surface) impact effect
 //                                                handles; the primary effect is read from
 //                                                row `fxRow` and the secondary from row
 //                                                `fxRow + 6` (base 0x3044c4b4 == +6 rows).
-//   0x3044cab4 cgs_media_fleshImpactEffect     — the no-blood flesh impact effect.
+//   0x3044cab4 cgs.media.fleshImpactEffect     — the no-blood flesh impact effect.
 //   0x3052ec8c cg_blood_vmCvar.integer                        — cg_blood_vmCvar.integer cvar mirror (0 == blood off).
 //   0x3048c6e0 cg_entities[] (centity_t, stride 0x288); the head resolves the
 //              linked vehicle entity through this typed base.
@@ -60,7 +60,7 @@
 //   arg3 effectDir2            [callee ESP+0x24] : direction for the secondary impact effect
 //   arg4 weaponIndex           [callee ESP+0x28] : index into bg_weaponInfos[]
 //   arg5 surfaceType           [callee ESP+0x2c] : impacted surface type (0..22);
-//                                                  forwarded to CG_SpawnTracer
+//                                                  forwarded to CG_BulletTrajectoryEffects
 //   arg6 linkedEntitySlotPlus1 [callee ESP+0x30] : (linked-vehicle slot + 1), or 0; in/out
 //                                                  scratch, also recomputed by the head
 //   arg7 vehicleMountPos       [callee ESP+0x34] : vehicle weapon mount position (1/2), or 0
@@ -73,7 +73,7 @@
 #include <string.h>
 
 /* cg_entities[] base (centity_t, stride 0x288) at 0x3048c6e0 — the same typed
- * view CG_SpawnTracer/CG_CalcMuzzlePoint use. */
+ * view CG_BulletTrajectoryEffects/CG_CalcMuzzlePoint use. */
 
 /* cg_tagFlashName / cg_tagAltfireName / cg_tagSecondaryFlashName (the .data pointer
  * slots at 0x30085eec/0x30085efc/0x30085f00) are declared in client_recovered.h. */
@@ -86,12 +86,12 @@
 #define CG_FIRE_MODE_MASK 0x7
 
 #define CG_BULLET_SURFACE_SOUND_COUNT \
-    (sizeof(cg_bulletSmallSurfaceSounds) / \
-     sizeof(cg_bulletSmallSurfaceSounds[0]))
+    (sizeof(cgs.media.bulletSmallSurfaceSounds) / \
+     sizeof(cgs.media.bulletSmallSurfaceSounds[0]))
 
 _Static_assert(CG_BULLET_SURFACE_SOUND_COUNT ==
-                   sizeof(cg_bulletLargeSurfaceSounds) /
-                       sizeof(cg_bulletLargeSurfaceSounds[0]),
+                   sizeof(cgs.media.bulletLargeSurfaceSounds) /
+                       sizeof(cgs.media.bulletLargeSurfaceSounds[0]),
                "bullet surface sound rows differ in size");
 _Static_assert(CG_BULLET_SURFACE_SOUND_COUNT <=
                    CG_IMPACT_SURFACE_TYPES,
@@ -164,28 +164,28 @@ void CG_BulletHitEvent(int32_t fireEntityNum, vec3_t origin, vec3_t effectDir1,
 
     const char *bulletSound;
     if (fxRow == 1 || fxRow == 0) {
-        bulletSound = cg_bulletSmallSurfaceSounds[surfaceType];
+        bulletSound = cgs.media.bulletSmallSurfaceSounds[surfaceType];
     } else {
-        bulletSound = cg_bulletLargeSurfaceSounds[surfaceType];
+        bulletSound = cgs.media.bulletLargeSurfaceSounds[surfaceType];
     }
 
-    /* 30048f18..30048f27: flat index = surfaceType + fxRow*24 into cg_impactEffects.
+    /* 30048f18..30048f27: flat index = surfaceType + fxRow*24 into cgs.media.impactEffects.
      * The primary effect is that entry; the secondary (blood/debris) effect is the same
-     * column six rows further on (base 0x3044c4b4 == &cg_impactEffects[0][0] + 6*24). */
+     * column six rows further on (base 0x3044c4b4 == &cgs.media.impactEffects[0][0] + 6*24). */
     int32_t flatIndex = coduo_int32_from_bits(
         (uint32_t)fxRow * (uint32_t)CG_IMPACT_SURFACE_TYPES +
         (uint32_t)surfaceType);
     qhandle_t primaryEffect = (qhandle_t)cgame_compat_read_target_i32_index(
-        &cg_impactEffects[0][0], flatIndex);
+        &cgs.media.impactEffects[0][0], flatIndex);
     qhandle_t secondaryEffect = (qhandle_t)cgame_compat_read_target_i32_index(
-        &cg_impactEffects[0][0],
+        &cgs.media.impactEffects[0][0],
         coduo_int32_from_bits((uint32_t)flatIndex +
                          6u * CG_IMPACT_SURFACE_TYPES));
 
     /* 30048f2d..30048f42: with blood disabled, a flesh hit (surface 7) uses the no-blood
      * flesh impact effect and drops the secondary blood effect. */
     if (cg_blood_vmCvar.integer == 0 && surfaceType == 7) {
-        primaryEffect = cgs_media_fleshImpactEffect;
+        primaryEffect = cgs.media.fleshImpactEffect;
         secondaryEffect = 0;
     }
 
@@ -194,16 +194,12 @@ void CG_BulletHitEvent(int32_t fireEntityNum, vec3_t origin, vec3_t effectDir1,
 
     /* 30048f55..30048f6f: primary oriented impact effect. */
     if (primaryEffect != 0) {
-        cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                      coduo_int32_from_bits((uint32_t)primaryEffect),
-                      (intptr_t)origin, (intptr_t)effectDir1);
+        trap_FX_PlayEffectID(coduo_int32_from_bits((uint32_t)primaryEffect), origin, effectDir1);
     }
 
     /* 30048f72..30048f8c: secondary oriented impact effect. */
     if (secondaryEffect != 0) {
-        cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                      coduo_int32_from_bits((uint32_t)secondaryEffect),
-                      (intptr_t)origin, (intptr_t)effectDir2);
+        trap_FX_PlayEffectID(coduo_int32_from_bits((uint32_t)secondaryEffect), origin, effectDir2);
     }
 
     /* 30048f8f..30049025: vehicle-mounted-weapon tracer. Only when a linked vehicle
@@ -234,14 +230,14 @@ void CG_BulletHitEvent(int32_t fireEntityNum, vec3_t origin, vec3_t effectDir1,
 
         if (mountPos == 2) {
             /* 30048fc9..30048ff7: secondary mount — "tag_secondary_flash". */
-            CG_SpawnTracer(origin, tracerEntityNum, weaponIndex, surfaceType,
+            CG_BulletTrajectoryEffects(origin, tracerEntityNum, weaponIndex, surfaceType,
                            cg_muzzleTagNames[5]);
             return;
         }
         if (mountPos == 1) {
             /* 30048ffd..30049011: primary/alt mount — "tag_altfire". Falls through to the
-             * shared CG_SpawnTracer call below with tracerEntityNum as the entity. */
-            CG_SpawnTracer(origin, tracerEntityNum, weaponIndex, surfaceType,
+             * shared CG_BulletTrajectoryEffects call below with tracerEntityNum as the entity. */
+            CG_BulletTrajectoryEffects(origin, tracerEntityNum, weaponIndex, surfaceType,
                            cg_muzzleTagNames[4]);
             return;
         }
@@ -259,6 +255,6 @@ void CG_BulletHitEvent(int32_t fireEntityNum, vec3_t origin, vec3_t effectDir1,
 
     /* 30049037..30049054: spawn the ordinary "tag_flash" tracer for this shot, keyed on
      * the firing entity number. */
-    CG_SpawnTracer(origin, fireEntityNum, weaponIndex, surfaceType,
+    CG_BulletTrajectoryEffects(origin, fireEntityNum, weaponIndex, surfaceType,
                    cg_muzzleTagNames[0]);
 }

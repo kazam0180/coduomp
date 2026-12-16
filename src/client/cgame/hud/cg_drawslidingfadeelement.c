@@ -20,7 +20,7 @@
  * on the x87 stack before the scoreboard branch. The Y coordinate is the constant
  * 6.0f. Like CG_DrawScoreboardFadeElement it fades: when the scoreboard is showing
  * it multiplies cg_hudAlpha_vmCvar.value by the alpha component (color[3]) of
- * CG_FadeColor(cg_scoreboardShowTime, 100) and draws nothing when that fade has
+ * CG_FadeColor(cg.scoreFadeTime, 100) and draws nothing when that fade has
  * fully expired (NULL); otherwise it passes cg_hudAlpha_vmCvar.value unscaled.
  *
  * Name: the .mcode size-guess "ByteToDir" is REJECTED. ByteToDir is a Quake3
@@ -36,8 +36,8 @@
  *          -> X = 345.0 - (cg_hudCompassSize_vmCvar.value - 1.0)*160.0 + 12.0, spilled to
  *          [ESP+4] as a float (0x3001af13..0x3001af40).
  *   - [ESP+8] = 6.0f (0x40c00000), the Y coordinate constant (0x3001af26).
- *   - EAX = cg_scoreboardShowing; if != 0:                        (MOV/TEST/JZ)
- *         color = CG_FadeColor(cg_scoreboardShowTime, 100)        (EDX/ECX regparm)
+ *   - EAX = cg.showScores; if != 0:                        (MOV/TEST/JZ)
+ *         color = CG_FadeColor(cg.scoreFadeTime, 100)        (EDX/ECX regparm)
  *         if color == NULL: skip the draw                         (TEST EAX / JZ)
  *         alpha = cg_hudAlpha_vmCvar.value * color[3]                    (FLD/FMUL/FSTP)
  *     else:
@@ -67,27 +67,27 @@ void CG_DrawSlidingFadeElement(void)
      * stack. FLD cg_hudCompassSize_vmCvar.value / FSUB 1.0 / FMUL 160.0 / FSUBR 345.0 (reverse
      * subtract: 345.0 - st0) / FADD 12.0, spilled to [ESP+4] as a float.
      */
-    long double xRaw = (long double)cg_hudCompassSize_vmCvar.value;
-    qboolean scoreboardShowing = cg_scoreboardShowing != 0;
-    xRaw -= (long double)1.0f;
+    WIDE_FLOAT xRaw = (WIDE_FLOAT)cg_hudCompassSize_vmCvar.value;
+    qboolean scoreboardShowing = cg.showScores != 0;
+    xRaw -= (WIDE_FLOAT)1.0f;
     float y_coord = 6.0f;
-    xRaw *= (long double)160.0f;
-    xRaw = (long double)345.0f - xRaw;
-    xRaw += (long double)12.0f;
+    xRaw *= (WIDE_FLOAT)160.0f;
+    xRaw = (WIDE_FLOAT)345.0f - xRaw;
+    xRaw += (WIDE_FLOAT)12.0f;
     x_coord = (float)xRaw;
 
     /*
-     * 0x3001af19 MOV EAX,[cg_scoreboardShowing] / 0x3001af1e TEST / 0x3001af44 JZ:
+     * 0x3001af19 MOV EAX,[cg.showScores] / 0x3001af1e TEST / 0x3001af44 JZ:
      * when the scoreboard is up, fade the element's alpha; otherwise draw it at the
      * fixed cg_hudAlpha_vmCvar.value level.
      */
     if (scoreboardShowing) {
         /*
-         * 0x3001af46/af4c CG_FadeColor(cg_scoreboardShowTime, 100): startMsec in
+         * 0x3001af46/af4c CG_FadeColor(cg.scoreFadeTime, 100): startMsec in
          * EDX, totalMsec in ECX (regparm). NULL means the scoreboard fade has fully
          * expired, in which case nothing is drawn.
          */
-        int32_t scoreboardShowTime = cg_scoreboardShowTime;
+        int32_t scoreboardShowTime = cg.scoreFadeTime;
         const vec_t *color = CG_FadeColor(
             scoreboardShowTime, CG_FADE_TIME);
         if (color == NULL) {
@@ -99,8 +99,8 @@ void CG_DrawSlidingFadeElement(void)
          * FSTP: alpha = cg_hudAlpha_vmCvar.value * fade alpha (color[3]).
          */
         alpha = (float)(
-            (long double)cg_hudAlpha_vmCvar.value
-            * (long double)color[3]);
+            (WIDE_FLOAT)cg_hudAlpha_vmCvar.value
+            * (WIDE_FLOAT)color[3]);
     } else {
         /*
          * 0x3001af68 MOV EAX,[cg_hudAlpha_vmCvar.value] / 0x3001af6d MOV [ESP],EAX: the raw
@@ -122,14 +122,12 @@ void CG_DrawSlidingFadeElement(void)
      * 0x3001af9c..0x3001afba: trap(0x1a, yInt, xInt, alpha bits, 2). The alpha float
      * is forwarded to the variadic trap by its raw 4-byte word (the machine code
      * stores it via FSTP/MOV and forwards the dword, never promoting to double);
-     * CG_FloatBits reproduces that bit-exact forwarding. Push order gives the y
+     * the trap's CG_FloatBits reproduces that bit-exact forwarding. Push order gives the y
      * coordinate as the first coordinate argument and x as the second.
      */
-    int32_t alphaBits = CG_FloatBits(alpha);
     int32_t xArg = x;
-    int32_t deadAlphaCopy = alphaBits;
+    float deadAlphaCopy = alpha;
     int32_t yArg = y;
     (void)deadAlphaCopy;
-    cgame_syscall(CG_DRAW_SLIDING_FADE_ELEMENT, yArg, xArg, alphaBits,
-                  CG_SLIDING_FADE_DRAW_MODE);
+    trap_DrawSlidingFadeElement(yArg, xArg, alpha, CG_SLIDING_FADE_DRAW_MODE);
 }

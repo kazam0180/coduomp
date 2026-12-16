@@ -1,5 +1,6 @@
 #include "server_connect.h"
 
+#include "compat/crt/atoi_compat.h"
 #include "qcommon/game_module_abi_types.h"
 #include "qcommon/info.h"
 #include "qcommon/net_compare.h"
@@ -58,7 +59,7 @@ void SV_DirectConnect(netadr_t from)
     Com_DPrintf("SVC_DirectConnect ()\n");
     Q_strncpyz(userinfo, Cmd_Argv(1), sizeof(userinfo));
 
-    const int32_t protocol = atoi(Info_ValueForKey(userinfo, "protocol"));
+    const int32_t protocol = coduo_compat_atoi(Info_ValueForKey(userinfo, "protocol"));
     if (protocol != SERVER_PROTOCOL_VERSION) {
         NET_OutOfBandPrint(NS_SERVER, from, "error\nEXE_SERVER_IS_DIFFERENT_VER\x15%s\n",
                            "1.51");
@@ -69,8 +70,8 @@ void SV_DirectConnect(netadr_t from)
     }
 
     const int32_t challengeNumber =
-        atoi(Info_ValueForKey(userinfo, "challenge"));
-    const int32_t qport = atoi(Info_ValueForKey(userinfo, "qport"));
+        coduo_compat_atoi(Info_ValueForKey(userinfo, "challenge"));
+    const int32_t qport = coduo_compat_atoi(Info_ValueForKey(userinfo, "qport"));
 
     client_t *client = svs.clients;
     int32_t clientNum;
@@ -130,7 +131,7 @@ void SV_DirectConnect(netadr_t from)
             /* Both x87 bodies compare the exact FILD result directly with the
              * binary32 cvar value; no float store occurs. */
             if (sv_minPing->value != 0.0f &&
-                (long double)ping < (long double)sv_minPing->value) {
+                (WIDE_FLOAT)ping < (WIDE_FLOAT)sv_minPing->value) {
                 NET_OutOfBandPrint(NS_SERVER, from,
                                    "error\nEXE_ERR_HIGH_PING_ONLY");
                 Com_DPrintf("Client %i rejected on a too low ping\n",
@@ -138,7 +139,7 @@ void SV_DirectConnect(netadr_t from)
                 return;
             }
             if (sv_maxPing->value != 0.0f &&
-                (long double)sv_maxPing->value < (long double)ping) {
+                (WIDE_FLOAT)sv_maxPing->value < (WIDE_FLOAT)ping) {
                 NET_OutOfBandPrint(NS_SERVER, from,
                                    "error\nEXE_ERR_LOW_PING_ONLY");
                 Com_DPrintf(
@@ -150,7 +151,7 @@ void SV_DirectConnect(netadr_t from)
     }
 
     const int32_t clPunkbuster =
-        atoi(Info_ValueForKey(userinfo, "cl_punkbuster"));
+        coduo_compat_atoi(Info_ValueForKey(userinfo, "cl_punkbuster"));
     const char *const clGuid = Info_ValueForKey(userinfo, "cl_guid");
     const char *const pbReject =
         server_compat_pb_connect_query(from, clPunkbuster, clGuid);

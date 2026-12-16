@@ -16,7 +16,7 @@ enum { CG_WHIZBY_ENTITYNUM_WORLD = 1022 };
 // decl name "CG_TracerMuzzleFlashDist" is also superseded — the bytes prove no
 // "distance" is returned (the function is void) and the emitted effect is a sound,
 // not a muzzle flash. The name is derived from behavior + the emitted sound handle:
-//   * the sole caller CG_SpawnTracer (0x30048d60) passes impactOrigin (EAX) and the
+//   * the sole caller CG_BulletTrajectoryEffects (0x30048d60) passes impactOrigin (EAX) and the
 //     shot muzzle point (EBX);
 //   * the geometry projects the view origin onto the shot ray and gates on close
 //     approach to the listener;
@@ -46,7 +46,7 @@ enum { CG_WHIZBY_ENTITYNUM_WORLD = 1022 };
 //   0x3007c000 =  64.0f   (min projection t along the ray)
 //
 // Globals:
-//   0x30487a90/94/98 = cg_refdef.vieworg (the current view/listener origin vec3).
+//   0x30487a90/94/98 = cg.refdef.vieworg (the current view/listener origin vec3).
 //   0x3044c1e4       = the registered "whizby" sound handle (soundName arg).
 
 void CG_WhizbySound(const vec3_t impactOrigin, const vec3_t muzzle)
@@ -64,7 +64,7 @@ void CG_WhizbySound(const vec3_t impactOrigin, const vec3_t muzzle)
     vec3_t dir;
     VectorNormalize2(diff, dir);
 
-    /* 0x30048120..0x3004814e: t = dot(cg_refdef.vieworg - muzzle, dir) — the scalar
+    /* 0x30048120..0x3004814e: t = dot(cg.refdef.vieworg - muzzle, dir) — the scalar
      * projection of the listener onto the shot ray measured from the muzzle. The
      * three (viewOrg - muzzle) terms are each multiplied by the matching dir
      * component and summed in one 80-bit-register chain (FMUL dir.z / FXCH /
@@ -73,13 +73,13 @@ void CG_WhizbySound(const vec3_t impactOrigin, const vec3_t muzzle)
      * leaves the unstored value in ST0. `long double` is the established source
      * carrier for that x87 register residency; the runtime control word governs
      * the precision of the arithmetic instructions that honor PC. */
-    long double t =
-        ((long double)cg_refdef.vieworg[2] - (long double)muzzle[2]) *
-            (long double)dir[2] +
-        ((long double)cg_refdef.vieworg[1] - (long double)muzzle[1]) *
-            (long double)dir[1] +
-        ((long double)cg_refdef.vieworg[0] - (long double)muzzle[0]) *
-            (long double)dir[0];
+    WIDE_FLOAT t =
+        ((WIDE_FLOAT)cg.refdef.vieworg[2] - (WIDE_FLOAT)muzzle[2]) *
+            (WIDE_FLOAT)dir[2] +
+        ((WIDE_FLOAT)cg.refdef.vieworg[1] - (WIDE_FLOAT)muzzle[1]) *
+            (WIDE_FLOAT)dir[1] +
+        ((WIDE_FLOAT)cg.refdef.vieworg[0] - (WIDE_FLOAT)muzzle[0]) *
+            (WIDE_FLOAT)dir[0];
     float tRounded = (float)t; /* 0x3004814e FST DWORD [ESP+0x8] */
 
     /* 0x30048152..0x3004815d: FCOMP 64.0 / TEST AH,5 / JNP return, comparing the
@@ -97,11 +97,11 @@ void CG_WhizbySound(const vec3_t impactOrigin, const vec3_t muzzle)
      * one x87-register chain and FCOMPP'd directly; the t+64 side reloads the
      * rounded copy (FSUB -64.0f @0x30048167).
      * FCOMPP / TEST AH,5 / JNP return jumps out when the length is < tRounded + 64. */
-    long double rayLength =
-        (long double)dir[2] * (long double)diff[2] +
-        (long double)dir[1] * (long double)diff[1] +
-        (long double)dir[0] * (long double)diff[0];
-    if (rayLength < (long double)tRounded + 64.0f) {
+    WIDE_FLOAT rayLength =
+        (WIDE_FLOAT)dir[2] * (WIDE_FLOAT)diff[2] +
+        (WIDE_FLOAT)dir[1] * (WIDE_FLOAT)diff[1] +
+        (WIDE_FLOAT)dir[0] * (WIDE_FLOAT)diff[0];
+    if (rayLength < (WIDE_FLOAT)tRounded + 64.0f) {
         return;
     }
 
@@ -110,28 +110,28 @@ void CG_WhizbySound(const vec3_t impactOrigin, const vec3_t muzzle)
      * memory-format store (carried in point0); point[1]/point[2] are FSTP'd to float slots
      * ([ESP+0x1c] @0x300481ab, [ESP+0x20] @0x300481ba). All three use the reloaded
      * rounded tRounded ([ESP+0x8]). */
-    long double point0 =
-        (long double)muzzle[0] +
-        (long double)tRounded * (long double)dir[0];
+    WIDE_FLOAT point0 =
+        (WIDE_FLOAT)muzzle[0] +
+        (WIDE_FLOAT)tRounded * (WIDE_FLOAT)dir[0];
     vec3_t point; /* [0] never stored -- carried in point0 above */
-    point[1] = (float)((long double)muzzle[1] +
-                       (long double)tRounded * (long double)dir[1]);
-    point[2] = (float)((long double)muzzle[2] +
-                       (long double)tRounded * (long double)dir[2]);
+    point[1] = (float)((WIDE_FLOAT)muzzle[1] +
+                       (WIDE_FLOAT)tRounded * (WIDE_FLOAT)dir[1]);
+    point[2] = (float)((WIDE_FLOAT)muzzle[2] +
+                       (WIDE_FLOAT)tRounded * (WIDE_FLOAT)dir[2]);
 
-    /* 0x300481be..0x300481fd: dist = |cg_refdef.vieworg - point|; FCOMP 140.0 /
+    /* 0x300481be..0x300481fd: dist = |cg.refdef.vieworg - point|; FCOMP 140.0 /
      * TEST AH,0x41 / JZ skip. ex/ey/ez and the FSQRT result stay on the x87
      * stack (no float store), so the native-x87 adapter emits the inline FSQRT at
      * 0x300481ea. ex uses the unrounded point0; ey/ez use the reloaded rounded
      * point[1]/point[2]. The mask
      * C3|C0 with JZ skips (does nothing) when dist > 140.0f, so the sound fires only
      * when the closest approach is within 140 units (dist <= 140.0f, equal included). */
-    long double ex = point0 - cg_refdef.vieworg[0];
-    long double ey =
-        (long double)point[1] - (long double)cg_refdef.vieworg[1];
-    long double ez =
-        (long double)point[2] - (long double)cg_refdef.vieworg[2];
-    long double dist = coduo_x87_sqrtl(
+    WIDE_FLOAT ex = point0 - cg.refdef.vieworg[0];
+    WIDE_FLOAT ey =
+        (WIDE_FLOAT)point[1] - (WIDE_FLOAT)cg.refdef.vieworg[1];
+    WIDE_FLOAT ez =
+        (WIDE_FLOAT)point[2] - (WIDE_FLOAT)cg.refdef.vieworg[2];
+    WIDE_FLOAT dist = coduo_x87_sqrtl(
         ez * ez + ey * ey + ex * ex);
     if (dist > 140.0f) {
         return;
@@ -143,15 +143,15 @@ void CG_WhizbySound(const vec3_t impactOrigin, const vec3_t muzzle)
      * the one rounding per component). emitPoint[0] uses the unrounded point0;
      * emitPoint[1]/[2] use the rounded point[1]/point[2]. ECX = &emitPoint. */
     vec3_t emitPoint;
-    emitPoint[0] = (float)(point0 - 16.0f * (long double)dir[0]);
-    emitPoint[1] = (float)((long double)point[1] -
-                           16.0f * (long double)dir[1]);
-    emitPoint[2] = (float)((long double)point[2] -
-                           16.0f * (long double)dir[2]);
+    emitPoint[0] = (float)(point0 - 16.0f * (WIDE_FLOAT)dir[0]);
+    emitPoint[1] = (float)((WIDE_FLOAT)point[1] -
+                           16.0f * (WIDE_FLOAT)dir[1]);
+    emitPoint[2] = (float)((WIDE_FLOAT)point[2] -
+                           16.0f * (WIDE_FLOAT)dir[2]);
 
     /* 0x30048203 / 0x3004820e / 0x30048243: play the "whizby" sound at emitPoint.
      * ECX=&emitPoint (channelObj), EAX=whizby handle (0x3044c1e4), pushed arg=0x3fe
      * (entity/loop number). The returned started-sound number is discarded. */
     CG_PlaySoundAliasByName(CG_WHIZBY_ENTITYNUM_WORLD,
-                            emitPoint, cg_soundWhizby);
+                            emitPoint, cgs.media.soundWhizby);
 }

@@ -1025,6 +1025,9 @@ void Key_KeynumToStringBuf(int32_t key, char *buffer,
  * both the cgame VM dispatcher and UI dispatcher call sites. */
 void Key_SetBinding(int32_t key, const char *binding)
 {
+    /* An unbound key number returns without a message (0x0040ea60..0x0040ea63). */
+    if (key == -1)
+        return;
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
     if ((uint32_t)key >= (uint32_t)MAX_KEYS) {
         Com_Printf("WARNING: Key_SetBinding: invalid key number %i\n", key);
@@ -1555,6 +1558,8 @@ void CL_CharEvent(int32_t character)
  * state is cleared. Bindings remain owned until Key_Shutdown. */
 void Key_ClearStates(void)
 {
+    /* NOT_FROM_ORIGINAL_SOURCE: focus loss also clears queued wheel pulses. */
+    coduomp_reset_spectator_wheel();
     keyDownCount = 0;
     for (int32_t key = 0; key < MAX_KEYS; ++key) {
         if (keyStates[key].down != qfalse)
@@ -1571,6 +1576,10 @@ void Key_ClearStates(void)
  * below are present in the original registration order. */
 void CL_InitKeyCommands(void)
 {
+    /* NOT_FROM_ORIGINAL_SOURCE: private client commands, never server requests. */
+    Cmd_AddCommand("coduomp_specnext", coduomp_spectator_wheel_next_f);
+    Cmd_AddCommand("coduomp_specprev", coduomp_spectator_wheel_previous_f);
+    Cmd_AddCommand("coduomp_speccancel", coduomp_reset_spectator_wheel);
     Cmd_AddCommand("centerview", IN_CenterView);
     Cmd_AddCommand("+moveup", IN_UpDown);
     Cmd_AddCommand("-moveup", IN_UpUp);
@@ -1637,6 +1646,11 @@ void CL_InitKeyCommands(void)
 void CL_ShutdownKeyCommands(void)
 {
     Cmd_RemoveCommand("centerview");
+    /* NOT_FROM_ORIGINAL_SOURCE: remove local wheel commands with input handlers. */
+    Cmd_RemoveCommand("coduomp_specnext");
+    Cmd_RemoveCommand("coduomp_specprev");
+    Cmd_RemoveCommand("coduomp_speccancel");
+    coduomp_reset_spectator_wheel();
     Cmd_RemoveCommand("+moveup");
     Cmd_RemoveCommand("-moveup");
     Cmd_RemoveCommand("+movedown");

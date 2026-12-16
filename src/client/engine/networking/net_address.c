@@ -6,6 +6,7 @@
 #include "net_address.h"
 #include "../client/cgame.h"
 #include "../server/server.h"
+#include "compat/crt/scan_compat.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -240,8 +241,6 @@ static qboolean Sys_StringToSockaddr(
         NET_IPX_TEXT_LENGTH = 21,
         NET_IPX_NODE_TEXT_OFFSET = 9
     };
-    static const char hexadecimalFormat[] = "%x";
-
     memset(socketAddress, 0, sizeof(*socketAddress));
 
     if (strlen(text) == NET_IPX_TEXT_LENGTH && text[8] == '.') {
@@ -256,8 +255,8 @@ static qboolean Sys_StringToSockaddr(
                 text[index * 2 + 1],
                 '\0'
             };
-            unsigned int value;
-            if (sscanf(pair, hexadecimalFormat, &value) != 1) {
+            uint32_t value;
+            if (coduo_crt_scan_hex(pair, &value) != 1) {
                 return qfalse;
             }
             socketAddress->ipx.sa_netnum[index] = (uint8_t)value;
@@ -272,8 +271,8 @@ static qboolean Sys_StringToSockaddr(
                 text[textOffset + 1],
                 '\0'
             };
-            unsigned int value;
-            if (sscanf(pair, hexadecimalFormat, &value) != 1) {
+            uint32_t value;
+            if (coduo_crt_scan_hex(pair, &value) != 1) {
                 return qfalse;
             }
             socketAddress->ipx.sa_nodenum[index] = (uint8_t)value;

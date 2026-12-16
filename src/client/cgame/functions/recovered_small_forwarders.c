@@ -6,7 +6,7 @@
 // Source RVA: 0x30031c40
 const char *CG_GameTypeString(void)
 {
-    return cgs_gametype;
+    return cgs.gametype;
 }
 
 // Source RVA: 0x30004d50
@@ -19,9 +19,9 @@ qhandle_t RegisterWorldModel(const char *name)
 // Source RVA: 0x3001c100
 qboolean UpdateShellshockOverlay(void)
 {
-    return CG_UpdateFadeOverlay(cg_shellShockSwayParams,
-                                cg_shellShockSwayStartTime,
-                                cg_shellShockSwayDuration);
+    return CG_UpdateFadeOverlay(cg.shellShockSwayParams,
+                                cg.shellShockSwayStartTime,
+                                cg.shellShockSwayDuration);
 }
 
 // Source RVA: 0x3002d7f0

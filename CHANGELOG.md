@@ -19,8 +19,13 @@ This is a feature-oriented summary of lasting, user-visible differences from the
 - Server refreshes distinguish human players from bots reported with the conventional 999 ping. The player column shows the human count against the server capacity and appends the bot count in subdued text. Learned bot counts persist across client launches and remain stable while each refresh obtains a current roster; only a new valid roster replaces the cached count.
 - Server-name sorting follows visible names, ignoring color escapes and ordering digits consistently. Final roster updates preserve the selected row and viewport while applying deterministic tie-breaking.
 - Favorites retain their last known or user-supplied hostname when a refresh times out instead of falling back to the numeric address.
+- Server-browser hostnames retain up to 127 raw bytes, with complete color escapes at the storage boundary. Find-player retains its separate 63-byte limit.
+- Favorites use the stable versioned `opencoduo-favorites.dat` format, saved through a flushed temporary file and replacement. The disposable `opencoduo-browsercache.dat` stores only global-server metadata.
+- When the favorites file is absent, favorites migrate from `opencoduo-servercache.dat`, or from retail `uoservercache.dat` if the former is absent. Neither source is modified. An existing empty list is authoritative; unreadable, invalid, or unsupported favorites disable saving instead of overwriting user data.
 
 ### Mods/Server
+
+- Startup banners report the compile date, time, and source revision. Client branding includes the revision and date; network version remains `1.51`.
 
 - Attached models reload correctly when detached
 - Per-map `<map>_<gametype>.cfg` files load by the visible map name even when the map asset name contains color escapes.

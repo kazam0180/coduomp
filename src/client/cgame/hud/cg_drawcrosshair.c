@@ -65,7 +65,7 @@ enum cgCrosshairVehiclePosition_e {
  * are anchored, not centered, and post-hoc expansion collapses the arm gaps. */
 /* Per-axis factors: in classic 4:3 presentation the backend compresses 2D x
  * by the fitted-viewport ratio and cgame pre-compensates through
- * cgs_screenXScale (exactly as the stock spread conversion does), so width
+ * cgs.screenXScale (exactly as the stock spread conversion does), so width
  * terms must scale by the X factor and height terms by the Y factor.  In
  * native widescreen the two factors are equal. */
 /* Half the 640x480 screen fraction: matches the raw-pixel reticle feel of
@@ -76,7 +76,7 @@ enum cgCrosshairVehiclePosition_e {
 static float cg_crosshair_reticle_scale_x(void)
 {
     const float screenScale =
-        cgs_screenXScale > 0.0f ? cgs_screenXScale : 1.0f;
+        cgs.screenXScale > 0.0f ? cgs.screenXScale : 1.0f;
     const float scale = screenScale * CG_CROSSHAIR_PROPORTION;
 
     /* Never below the stock raw-pixel size. */
@@ -86,7 +86,7 @@ static float cg_crosshair_reticle_scale_x(void)
 static float cg_crosshair_reticle_scale_y(void)
 {
     const float screenScale =
-        cgs_screenYScale > 0.0f ? cgs_screenYScale : 1.0f;
+        cgs.screenYScale > 0.0f ? cgs.screenYScale : 1.0f;
     const float scale = screenScale * CG_CROSSHAIR_PROPORTION;
 
     return scale > 1.0f ? scale : 1.0f;
@@ -103,7 +103,7 @@ void CG_DrawCrosshair(void)
     // 0x30019d05..0x30019d1d: color = {1,1,1,0}; alpha rewritten below.
     vec4_t color;
     // 0x30019f13/0x30019f17: two adjacent stack floats handed to
-    // CG_ProjectDamageDirToScreen (EDI=&projected[0], ESI=&projected[1]).
+    // CG_CalcCrosshairPosition (EDI=&projected[0], ESI=&projected[1]).
     vec2_t projected;
     // 0x30019cf6/0x30019cfb: ps.adsFraction is copied to a frame slot once and
     // every later read uses the copy.
@@ -111,8 +111,8 @@ void CG_DrawCrosshair(void)
     float sizeScale;
     float adsOffset;
 
-    adsFraction = cg_predictedPlayerState.adsFraction;
-    thirdPerson = cg_thirdPerson;
+    adsFraction = cg.predictedPlayerState.adsFraction;
+    thirdPerson = cg.renderingThirdPerson;
     color[0] = 1.0f;
     color[1] = 1.0f;
     color[2] = 1.0f;
@@ -125,7 +125,7 @@ void CG_DrawCrosshair(void)
         return;
     }
 
-    entityStateFlags = cg_predictedPlayerState.entityStateFlags;
+    entityStateFlags = cg.predictedPlayerState.entityStateFlags;
     zoomScopeView =
         (entityStateFlags & EF_ZOOM_FOV_MASK) != 0;
     // 0x30019d43/0x30019d49: color[3] starts as the raw cvar value.
@@ -134,19 +134,19 @@ void CG_DrawCrosshair(void)
     // 0x30019d40 TEST AH,0x60 — entityStateFlags & 0x6000 (zoom/scope pair).
     if (zoomScopeView) {
         // 0x30019d4f: CMP viewLockedEntityNum,0x3ff (1023).
-        if (cg_predictedPlayerState.viewLockedEntityNum == ENTITYNUM_NONE) {
+        if (cg.predictedPlayerState.viewLockedEntityNum == ENTITYNUM_NONE) {
             return;
         }
-        CG_DrawWeaponIcon3D();  // 0x30019d5f CALL 0x30019ba0
+        CG_DrawTurretCrossHair();  // 0x30019d5f CALL 0x30019ba0
         return;
     }
 
     // 0x30019d6b TEST 0x100000 / 0x30019d76 TEST 0x400000.
     if ((entityStateFlags & EF_IN_VEHICLE) != 0 &&
         (entityStateFlags & EF_VEHICLE_ALLOW_WEAPON) == 0) {
-        int32_t vehicleType = cg_predictedPlayerState.vehicleType;
+        int32_t vehicleType = cg.predictedPlayerState.vehicleType;
         qboolean isTypeOne = vehicleType == VEHICLE_TYPE_4_WHEEL;
-        int32_t vehiclePosition = cg_predictedPlayerState.vehiclePosition;
+        int32_t vehiclePosition = cg.predictedPlayerState.vehiclePosition;
 
         // 0x30019d81..0x30019d94: vehicle type 1 in position 3 uses the
         // ordinary weapon reticle below.
@@ -186,13 +186,13 @@ void CG_DrawCrosshair(void)
 
     // 0x30019e5c..0x30019e6d: the friendly-player cursor hint (value 10, the
     // "hintFriendly" hint kind) tints the reticle green {0.25, 1.0, 0.25}.
-    if (cg_predictedPlayerState.serverCursorHint == CURSOR_HINT_FRIENDLY) {
+    if (cg.predictedPlayerState.serverCursorHint == CURSOR_HINT_FRIENDLY) {
         color[2] = 0.25f;  // 0x3e800000
         color[0] = 0.25f;
     }
 
     // 0x30019e75/0x30019e7b: the pointer is dereferenced with no NULL guard.
-    weapon = cg_currentWeaponInfo;
+    weapon = cg.currentWeaponInfo;
     weaponIndex = weapon->weaponIndex;
     if (weaponIndex == 0) {  // 0x30019e7d/0x30019e7f
         return;
@@ -200,12 +200,12 @@ void CG_DrawCrosshair(void)
 
     // 0x30019e85..0x30019e90: alpha = reticle fade * cvar, stored to color[3]
     // even on the early-out paths below (FST keeps it for the compare).
-    long double alphaRaw =
+    WIDE_FLOAT alphaRaw =
         CG_DrawWeapReticle() *
-        (long double)cg_crosshairAlpha_vmCvar.value;
+        (WIDE_FLOAT)cg_crosshairAlpha_vmCvar.value;
     color[3] = (float)alphaRaw;
     // 0x30019e94..0x30019e9f: FCOMP vs 0.01f (0x3007bdb4), JNP on less.
-    if (alphaRaw < (long double)0.01f) {
+    if (alphaRaw < (WIDE_FLOAT)0.01f) {
         return;
     }
     if (cg_drawCrosshair_vmCvar.integer == 0) {  // 0x30019ea5
@@ -223,7 +223,7 @@ void CG_DrawCrosshair(void)
 
     // 0x30019edf..0x30019f0b: no crosshair in these weapon states (compared
     // in machine order 10, 11, 5, 1, 2).
-    weaponState = cg_predictedPlayerState.weaponState;
+    weaponState = cg.predictedPlayerState.weaponState;
     if (weaponState == WEAPON_STATE_MELEE_WINDUP ||
         weaponState == WEAPON_STATE_MELEE_RELAX ||
         weaponState == WEAPON_STATE_RELOADING ||
@@ -233,36 +233,36 @@ void CG_DrawCrosshair(void)
     }
 
     // 0x30019f13..0x30019f1b (EDI/ESI register args).
-    CG_ProjectDamageDirToScreen(&projected[0], &projected[1]);
+    CG_CalcCrosshairPosition(&projected[0], &projected[1]);
     // 0x30019f20..0x30019f27: the draw color is installed HERE, before the
     // ADS and grenade blocks.
     cgame_syscall(CG_R_SETCOLOR, (intptr_t)color);
 
     /* 0x30019f37 reloads the global weapon pointer after both draw calls and
      * before the ADS-zero comparison. */
-    weapon = cg_currentWeaponInfo;
+    weapon = cg.currentWeaponInfo;
     // 0x30019f2d..0x30019f47: ADS transition math only while adsFraction != 0.
     if (adsFraction != 0.0f) {
         // 0x30019f4d..0x30019f92: the machine specializes both branches of
-        // the cg_adsZoomingIn test with identical code over adsCrosshairInFrac
+        // the cg.weaponPosition.adsZoomingIn test with identical code over adsCrosshairInFrac
         // (+0x3cc) vs adsCrosshairOutFrac (+0x3d0).
-        float crosshairFrac = cg_adsZoomingIn ? weapon->adsCrosshairInFrac
+        float crosshairFrac = cg.weaponPosition.adsZoomingIn ? weapon->adsCrosshairInFrac
                                               : weapon->adsCrosshairOutFrac;
-        long double frac = (long double)adsFraction -
-                           (1.0L - (long double)crosshairFrac);
+        WIDE_FLOAT frac = (WIDE_FLOAT)adsFraction -
+                           (1.0L - (WIDE_FLOAT)crosshairFrac);
 
         // 0x30019f66/0x30019f8b FCOM 0.0; TEST AH,0x41 — proceed only when > 0.
         if (frac > 0.0f) {
-            frac /= (long double)crosshairFrac;
+            frac /= (WIDE_FLOAT)crosshairFrac;
             // 0x30019f98..0x30019fa3: re-guarded after the divide.
             if (frac > 0.0f) {
                 // 0x30019fa5..0x30019fb3: sizeScale = 1 - 0.5*frac.
                 sizeScale = (float)(1.0L - 0.5f * frac);
                 // 0x30019fb7..0x30019fcb: degrees -> virtual pixels via
                 // 480/fovY, scaled by the weapon's ADS pitch offset and frac.
-                adsOffset = (float)(((long double)480.0f /
-                                     (long double)cg_refdef.fov_y) *
-                                    (long double)weapon->adsPitchOffset * frac);
+                adsOffset = (float)(((WIDE_FLOAT)480.0f /
+                                     (WIDE_FLOAT)cg.refdef.fov_y) *
+                                    (WIDE_FLOAT)weapon->adsPitchOffset * frac);
             }
         }
 
@@ -285,14 +285,14 @@ void CG_DrawCrosshair(void)
                         cg_crosshairNoGun_vmCvar.string, R_IMAGE_TRACK_HUD);
                     /* 0x3001a011 reloads the pointer even when registration
                      * returns zero. */
-                    weapon = cg_currentWeaponInfo;
+                    weapon = cg.currentWeaponInfo;
                 }
                 if (hShader != 0) {
                     // 0x3001a022..0x3001a043: size grows as the ordinary
                     // reticle shrinks: centerSize * (1.5 - sizeScale).
-                    float size = (float)((long double)weapon->reticleCenterSize *
-                                         ((long double)1.5f -
-                                          (long double)sizeScale));
+                    float size = (float)((WIDE_FLOAT)weapon->reticleCenterSize *
+                                         ((WIDE_FLOAT)1.5f -
+                                          (WIDE_FLOAT)sizeScale));
                     const float sizeForX =
                         size * cg_crosshair_reticle_scale_x();
                     const float sizeForY =
@@ -304,20 +304,20 @@ void CG_DrawCrosshair(void)
                      * refdef y/x FIADD'd straight into the chain -- integers
                      * kept exact, no (float) casts. */
                     float y = (float)(
-                        ((long double)cg_refdef.height - (long double)sizeForY) * 0.5f +
-                        (long double)cgs_screenYScale * (long double)projected[1] +
-                        (long double)cg_refdef.y);
+                        ((WIDE_FLOAT)cg.refdef.height - (WIDE_FLOAT)sizeForY) * 0.5f +
+                        (WIDE_FLOAT)cgs.screenYScale * (WIDE_FLOAT)projected[1] +
+                        (WIDE_FLOAT)cg.refdef.y);
                     float x = (float)(
-                        ((long double)cg_refdef.width - (long double)sizeForX) * 0.5f +
-                        (long double)cgs_screenXScale * (long double)projected[0] +
-                        (long double)cg_refdef.x);
+                        ((WIDE_FLOAT)cg.refdef.width - (WIDE_FLOAT)sizeForX) * 0.5f +
+                        (WIDE_FLOAT)cgs.screenXScale * (WIDE_FLOAT)projected[0] +
+                        (WIDE_FLOAT)cg.refdef.x);
 
                     // 0x3001a09b CALL 0x3003e0f0.
                     DRAW_CROSSHAIR_STRETCH_PIC(
                         x, y, sizeForX, sizeForY,
                         0.0f, 0.0f, 1.0f, 1.0f, hShader);
                     /* 0x3001a0a0 reloads after the stretch-pic call. */
-                    weapon = cg_currentWeaponInfo;
+                    weapon = cg.currentWeaponInfo;
                 }
             }
             // 0x3001a0a9..0x3001a0ba: FUCOMPP vs 1.0; TEST AH,0x44; JNP —
@@ -343,26 +343,26 @@ void CG_DrawCrosshair(void)
     // shader handle itself is NOT checked; handle 0 is passed through).
     if (weapon->reticleCenter[0] != '\0') {
         // 0x3001a0e8..0x3001a106: projected point scaled to real pixels.
-        long double screenXScaleRaw = (long double)cgs_screenXScale;
+        WIDE_FLOAT screenXScaleRaw = (WIDE_FLOAT)cgs.screenXScale;
         int32_t weaponType = weapon->weaponType;
         float projX = (float)(screenXScaleRaw *
-                              (long double)projected[0]);
-        float projY = (float)((long double)cgs_screenYScale *
-                              (long double)projected[1]);
+                              (WIDE_FLOAT)projected[0]);
+        float projY = (float)((WIDE_FLOAT)cgs.screenYScale *
+                              (WIDE_FLOAT)projected[1]);
         // 0x3001a10a/0x3001a110: FILD reticleCenterSize.
-        float centerSize = (float)(long double)weapon->reticleCenterSize;
+        float centerSize = (float)(WIDE_FLOAT)weapon->reticleCenterSize;
         float x;
         float y;
 
         // 0x3001a0f1/0x3001a114 (type), 0x3001a116..0x3001a11e (timer),
         // 0x3001a120..0x3001a128 (cookOffHold): grenade cook-off pulse.
         if (weaponType == WEAPTYPE_GRENADE) {
-            int32_t grenadeTimeLeft = cg_predictedPlayerState.grenadeTimeLeft;
+            int32_t grenadeTimeLeft = cg.predictedPlayerState.grenadeTimeLeft;
 
             if (grenadeTimeLeft != 0 && weapon->specialTimeEnabled != 0) {
                 int32_t seconds = grenadeTimeLeft / 1000;
                 int32_t remainder = grenadeTimeLeft % 1000;
-                int32_t previousRemainder = cg_grenadePulseLastSpecialTime % 1000;
+                int32_t previousRemainder = cg.grenadePulseLastSpecialTime % 1000;
 
             // 0x3001a12a..0x3001a14e: play the per-second pulse sound once per
             // wrap of the millisecond remainder, for whole seconds 0..3 (the
@@ -370,24 +370,24 @@ void CG_DrawCrosshair(void)
                 if (previousRemainder < remainder &&
                     (uint32_t)seconds < 4u) {
                 // 0x3001a150..0x3001a158: alias table indexed by whole seconds.
-                    CG_PlayClientSoundAliasByName(cg_soundGrenadePulse[seconds]);
+                    CG_PlayClientSoundAliasByName(cgs.media.soundGrenadePulse[seconds]);
                 // 0x3001a15d: the machine refetches grenadeTimeLeft after
                 // the call (register refill; the sound trap cannot change it),
                 // matching the re-reads below.
-                    grenadeTimeLeft = cg_predictedPlayerState.grenadeTimeLeft;
+                    grenadeTimeLeft = cg.predictedPlayerState.grenadeTimeLeft;
                 }
             // 0x3001a166..0x3001a188: latch the counter and grow the reticle
             // by the fractional second.
                 remainder = grenadeTimeLeft % 1000;
-                cg_grenadePulseLastSpecialTime = grenadeTimeLeft;
-                centerSize = (float)((long double)remainder * 0.01f +
-                                     (long double)centerSize);
+                cg.grenadePulseLastSpecialTime = grenadeTimeLeft;
+                centerSize = (float)((WIDE_FLOAT)remainder * 0.01f +
+                                     (WIDE_FLOAT)centerSize);
             }
         }
 
         // 0x3001a18c..0x3001a19c: ADS shrink applies after the pulse growth.
-        centerSize = (float)((long double)centerSize *
-                             (long double)sizeScale);
+        centerSize = (float)((WIDE_FLOAT)centerSize *
+                             (WIDE_FLOAT)sizeScale);
         const float centerSizeForX =
             centerSize * cg_crosshair_reticle_scale_x();
         const float centerSizeForY =
@@ -397,22 +397,22 @@ void CG_DrawCrosshair(void)
         // the scaled projection here (opposite term order vs the ADS overlay).
         /* 0x3001a1a0/0x3001a1dc: height/width FILD'd, y/x FIADD'd -- ints exact,
          * no (float) casts. */
-        long double centerYRaw =
-            (long double)cg_refdef.height - (long double)centerSizeForY;
+        WIDE_FLOAT centerYRaw =
+            (WIDE_FLOAT)cg.refdef.height - (WIDE_FLOAT)centerSizeForY;
         int32_t hCenterShader =
             (int32_t)cg_weaponInfos[weaponIndex].reticleCenterShader;
         y = (float)(centerYRaw * 0.5f +
-                    (long double)cg_refdef.y + (long double)projY);
-        x = (float)(((long double)cg_refdef.width -
-                     (long double)centerSizeForX) * 0.5f +
-                    (long double)cg_refdef.x + (long double)projX);
+                    (WIDE_FLOAT)cg.refdef.y + (WIDE_FLOAT)projY);
+        x = (float)(((WIDE_FLOAT)cg.refdef.width -
+                     (WIDE_FLOAT)centerSizeForX) * 0.5f +
+                    (WIDE_FLOAT)cg.refdef.x + (WIDE_FLOAT)projX);
 
         // 0x3001a1f9 CALL 0x3003e0f0 with cg_weaponInfos[i].reticleCenterShader.
         DRAW_CROSSHAIR_STRETCH_PIC(
             x, y, centerSizeForX, centerSizeForY,
             0.0f, 0.0f, 1.0f, 1.0f, hCenterShader);
         /* 0x3001a1fe reloads the global before the side-name dereference. */
-        weapon = cg_currentWeaponInfo;
+        weapon = cg.currentWeaponInfo;
     }
 
     // 0x3001a207..0x3001a210: side reticle only with a non-empty name (again
@@ -420,12 +420,12 @@ void CG_DrawCrosshair(void)
     if (weapon->reticleSide[0] != '\0') {
         float spreadX;
         float minSpread;
-        long double reticleFade;
-        long double aimFracRaw;
-        long double spreadRaw;
-        long double maxSpreadDelta;
-        long double spreadScaled;
-        long double spreadYRaw;
+        WIDE_FLOAT reticleFade;
+        WIDE_FLOAT aimFracRaw;
+        WIDE_FLOAT spreadRaw;
+        WIDE_FLOAT maxSpreadDelta;
+        WIDE_FLOAT spreadScaled;
+        WIDE_FLOAT spreadYRaw;
         int32_t serverTime;
         int32_t hSideShader;
         int32_t i;
@@ -434,56 +434,56 @@ void CG_DrawCrosshair(void)
         // the aim spread rises. The aim product is read only after the call
         // and remains unrounded in x87 for the subtraction and multiplies.
         reticleFade = CG_DrawWeapReticle();
-        aimFracRaw = (long double)cg_predictedPlayerState.aimSpreadScale *
-                     (long double)(1.0f / 255.0f);
+        aimFracRaw = (WIDE_FLOAT)cg.predictedPlayerState.aimSpreadScale *
+                     (WIDE_FLOAT)(1.0f / 255.0f);
         alphaRaw = reticleFade * (1.0L - aimFracRaw) *
-                   (long double)cg_crosshairAlpha_vmCvar.value;
+                   (WIDE_FLOAT)cg_crosshairAlpha_vmCvar.value;
         color[3] = (float)alphaRaw;  // FST at 0x3001a235
         // 0x3001a239..0x3001a24c: clamped up to the cvar minimum.
-        if (alphaRaw < (long double)cg_crosshairAlphaMin_vmCvar.value) {
+        if (alphaRaw < (WIDE_FLOAT)cg_crosshairAlphaMin_vmCvar.value) {
             color[3] = cg_crosshairAlphaMin_vmCvar.value;
         }
         // 0x3001a250..0x3001a257.
         cgame_syscall(CG_R_SETCOLOR, (intptr_t)color);
 
         // 0x3001a25d..0x3001a26f: custom ABI (ECX=ps, EDX=weaponIndex,
-        // EAX=cg_snap->serverTime, stack ads=0).
+        // EAX=cg.snap->serverTime, stack ads=0).
         // BG_GetMinSpreadForWeapon returns raw st(0) (long double); the DLL
         // folds the lerp+scale into one 80-bit chain off that unrounded value
         // (FSUB ST0,ST1 @0x3001a283 .. FMULP/FADDP @0x3001a293 .. FMUL sizeScale)
         // and rounds ONCE at the FSTP @0x3001a2a7. A float `spread` for the
         // return would round it before the lerp.
-        serverTime = cg_snap->serverTime;
+        serverTime = cg.snap->serverTime;
         spreadRaw = BG_GetMinSpreadForWeapon(
-            &cg_predictedPlayerState, weaponIndex, serverTime, 0);
+            &cg.predictedPlayerState, weaponIndex, serverTime, 0);
         /* 0x3001a274 reloads the global after the spread helper. */
-        weapon = cg_currentWeaponInfo;
+        weapon = cg.currentWeaponInfo;
         // 0x3001a27a..0x3001a295: lerp toward maxSpread by the aim fraction,
         // then apply the ADS shrink scale. This is retained in x87: the first
         // axis is rounded at 0x3001a2a7, while the second remains live through
         // its clamp and all four loop iterations.
-        maxSpreadDelta = (long double)weapon->maxSpread - spreadRaw;
-        aimFracRaw = (long double)cg_predictedPlayerState.aimSpreadScale *
-                     (long double)(1.0f / 255.0f);
+        maxSpreadDelta = (WIDE_FLOAT)weapon->maxSpread - spreadRaw;
+        aimFracRaw = (WIDE_FLOAT)cg.predictedPlayerState.aimSpreadScale *
+                     (WIDE_FLOAT)(1.0f / 255.0f);
         spreadScaled = (spreadRaw + maxSpreadDelta * aimFracRaw) *
-                       (long double)sizeScale;
+                       (WIDE_FLOAT)sizeScale;
 
         // 0x3001a299..0x3001a2b7: separate horizontal/vertical pixel spreads
         // (640/fovX vs 480/fovY degrees-to-virtual-pixels).
         /* COMPATIBILITY_PATCH (NOT_FROM_ORIGINAL_SOURCE): 640/fov_x is
          * authored against the 4:3 canvas; use the 4:3-equivalent angle so
          * a widescreen horizontal view does not narrow the spread. */
-        spreadX = (float)(((long double)640.0f /
+        spreadX = (float)(((WIDE_FLOAT)640.0f /
                            cgame_compat_spread_fov_x()) * spreadScaled);
-        spreadYRaw = ((long double)480.0f /
-                      (long double)cg_refdef.fov_y) * spreadScaled;
+        spreadYRaw = ((WIDE_FLOAT)480.0f /
+                      (WIDE_FLOAT)cg.refdef.fov_y) * spreadScaled;
         // 0x3001a2b9..0x3001a2e7: both clamped up to reticleMinOfs.
-        minSpread = (float)(long double)weapon->reticleMinOfs;
+        minSpread = (float)(WIDE_FLOAT)weapon->reticleMinOfs;
         if (spreadX < minSpread) {
             spreadX = minSpread;
         }
-        if (spreadYRaw < (long double)minSpread) {
-            spreadYRaw = (long double)minSpread;
+        if (spreadYRaw < (WIDE_FLOAT)minSpread) {
+            spreadYRaw = (WIDE_FLOAT)minSpread;
         }
 
         // 0x3001a2eb/0x3001a2f1: side shader fetched once, before the arrays.
@@ -516,22 +516,22 @@ void CG_DrawCrosshair(void)
 
         // 0x3001a39d..0x3001a4a7: four rotated quads.
         for (i = 0; i < 4; i++) {
-            long double yRaw;
-            long double xRaw;
+            WIDE_FLOAT yRaw;
+            WIDE_FLOAT xRaw;
 
             if (i != 0) {
                 /* 0x3001a39d reloads this pointer before iterations 1..3. */
-                weapon = cg_currentWeaponInfo;
+                weapon = cg.currentWeaponInfo;
             }
             // 0x3001a3a3/0x3001a3b2: recomputed each pass.
-            float sideSize = (float)((long double)weapon->reticleSideSize *
-                                     (long double)sizeScale);
+            float sideSize = (float)((WIDE_FLOAT)weapon->reticleSideSize *
+                                     (WIDE_FLOAT)sizeScale);
             const float sideSizeForX =
                 sideSize * cg_crosshair_reticle_scale_x();
             const float sideSizeForY =
                 sideSize * cg_crosshair_reticle_scale_y();
             // 0x3001a3ab/0x3001a3c3/0x3001a3d0: odd pieces rotate 90 degrees.
-            float angle = (float)((long double)(i & 1) * 90.0f);
+            float angle = (float)((WIDE_FLOAT)(i & 1) * 90.0f);
             // 0x3001a3d6/0x3001a3f3: t1 = 0,0,1,1.
             float t1 =
                 (float)(coduo_int32_sar((uint32_t)i, 1) & 1);
@@ -543,30 +543,30 @@ void CG_DrawCrosshair(void)
             // order matches the FADD/FSUBP stream exactly.
             /* 0x3001a484/0x3001a436: refdef width/height FILD'd into FMUL 0.5,
              * refdef x/y FIADD'd -- integers exact, no (float) casts. */
-            yRaw = spreadYRaw * (long double)dir[i][1];
-            yRaw += (long double)projected[1];
-            yRaw *= (long double)cgs_screenYScale;
-            yRaw += (long double)sideSizeForY * (long double)align[i][1];
-            yRaw += (long double)nudge[i][1];
-            yRaw += (long double)nudge[i][1] *
-                    ((long double)cg_crosshair_reticle_scale_y() - 1.0L);
-            yRaw -= (long double)sideSizeForY * (long double)dir[i][1] *
-                    (long double)weapon->hipReticleSidePos;
-            yRaw += (long double)cg_refdef.height * 0.5f;
-            yRaw += (long double)cg_refdef.y;
+            yRaw = spreadYRaw * (WIDE_FLOAT)dir[i][1];
+            yRaw += (WIDE_FLOAT)projected[1];
+            yRaw *= (WIDE_FLOAT)cgs.screenYScale;
+            yRaw += (WIDE_FLOAT)sideSizeForY * (WIDE_FLOAT)align[i][1];
+            yRaw += (WIDE_FLOAT)nudge[i][1];
+            yRaw += (WIDE_FLOAT)nudge[i][1] *
+                    ((WIDE_FLOAT)cg_crosshair_reticle_scale_y() - 1.0L);
+            yRaw -= (WIDE_FLOAT)sideSizeForY * (WIDE_FLOAT)dir[i][1] *
+                    (WIDE_FLOAT)weapon->hipReticleSidePos;
+            yRaw += (WIDE_FLOAT)cg.refdef.height * 0.5f;
+            yRaw += (WIDE_FLOAT)cg.refdef.y;
             float y = (float)yRaw;
 
-            xRaw = (long double)spreadX * (long double)dir[i][0];
-            xRaw += (long double)projected[0];
-            xRaw *= (long double)cgs_screenXScale;
-            xRaw += (long double)sideSizeForX * (long double)align[i][0];
-            xRaw += (long double)nudge[i][0];
-            xRaw += (long double)nudge[i][0] *
-                    ((long double)cg_crosshair_reticle_scale_x() - 1.0L);
-            xRaw -= (long double)sideSizeForX * (long double)dir[i][0] *
-                    (long double)weapon->hipReticleSidePos;
-            xRaw += (long double)cg_refdef.width * 0.5f;
-            xRaw += (long double)cg_refdef.x;
+            xRaw = (WIDE_FLOAT)spreadX * (WIDE_FLOAT)dir[i][0];
+            xRaw += (WIDE_FLOAT)projected[0];
+            xRaw *= (WIDE_FLOAT)cgs.screenXScale;
+            xRaw += (WIDE_FLOAT)sideSizeForX * (WIDE_FLOAT)align[i][0];
+            xRaw += (WIDE_FLOAT)nudge[i][0];
+            xRaw += (WIDE_FLOAT)nudge[i][0] *
+                    ((WIDE_FLOAT)cg_crosshair_reticle_scale_x() - 1.0L);
+            xRaw -= (WIDE_FLOAT)sideSizeForX * (WIDE_FLOAT)dir[i][0] *
+                    (WIDE_FLOAT)weapon->hipReticleSidePos;
+            xRaw += (WIDE_FLOAT)cg.refdef.width * 0.5f;
+            xRaw += (WIDE_FLOAT)cg.refdef.x;
             float x = (float)xRaw;
 
             // 0x3001a49b CALL 0x3003e200 (10 args, ADD ESP,0x28): the trap-75

@@ -1,15 +1,15 @@
 // Source: uo_cgame_mp_x86.dll 0x300378b0..0x30037b45
 // Evidence: cgame_mp/mcode/uo_cgame_mp_x86/FUN_300378b0_30037b45.mcode
 //
-// CG_DrawScoreboard_ScrollIndicators — draw the multiplayer scoreboard's vertical
+// CG_DrawScrollbar — draw the multiplayer scoreboard's vertical
 // scrollbar down the right edge when the collected row list overflows the visible
 // window. Drawn by CG_DrawScoreboardBody (0x30037b50) only when it decided a
 // scrollbar column is needed. Four elements:
 //   1. a dimmed "black" track bar (trap_R_DrawStretchPic) spanning the window,
 //   2. a dimmer "white" proportional thumb (trap_R_DrawStretchPic) whose position
-//      tracks cg_scoreboardScrollPos and whose height tracks the visible fraction,
+//      tracks cg.scoreboardScrollPos and whose height tracks the visible fraction,
 //   3. an up-arrow + up-key glyph pair (CG_DrawPic) at the top, only when scrolled
-//      down from the top (cg_scoreboardScrollPos > 0),
+//      down from the top (cg.scoreboardScrollPos > 0),
 //   4. a down-arrow + down-key glyph pair (CG_DrawPic) at the bottom, only when more
 //      rows remain below (visibleLineCount < lineCount).
 //
@@ -18,7 +18,7 @@
 // size-match-name-is-noise). This draws the scoreboard scroll indicators — it
 // registers "black"/"white" and the hudScoreboardScroll_* arrow/key shaders and
 // stretch-draws them; it is not a UI text-field widget. The behavioral name
-// CG_DrawScoreboard_ScrollIndicators is the role already used by the caller's
+// CG_DrawScrollbar is the role already used by the caller's
 // reconstruction and the client_recovered.h forward decl; exact CoD symbol unproven.
 //
 // ABI (proven from this function's own bytes and the sole caller at 0x30037d62):
@@ -36,7 +36,7 @@
 //   No return; bare RET after the frame teardown (ADD ESP,0x1c).
 //
 // COORDINATES: every draw is in virtual-640x480 space rescaled to the physical
-// framebuffer by cgs_screenXScale (x/width) and cgs_screenYScale (y/height), the
+// framebuffer by cgs.screenXScale (x/width) and cgs.screenYScale (y/height), the
 // standard CG_AdjustFrom640 rescale that trap_R_DrawStretchPic expects. CG_DrawPic
 // (0x3001caa0) performs that same rescale internally, so the arrow/key glyphs pass
 // their virtual coordinates directly. Every coordinate is single-precision x87 math
@@ -87,7 +87,7 @@
 /* sort/precache class passed to the register-shader trap for every element. */
 enum { CG_SB_SCROLL_SHADER_SORT = 5 };
 
-void CG_DrawScoreboard_ScrollIndicators(const vec_t *color, float topY,
+void CG_DrawScrollbar(const vec_t *color, float topY,
                                         int lineCount, int visibleLineCount)
 {
     /* 0x300378b3..0x300378cb: copy r/g/b out of the incoming color; the alpha slot
@@ -105,8 +105,8 @@ void CG_DrawScoreboard_ScrollIndicators(const vec_t *color, float topY,
         (uint32_t)cgame_syscall(CG_R_REGISTERSHADER,
                                 (intptr_t)cg_blackMaterialName,
                                 CG_SB_SCROLL_SHADER_SORT));
-    drawColor[3] = (float)((long double)color[3] *
-                           (long double)CG_SB_SCROLL_TRACK_ALPHA);
+    drawColor[3] = (float)((WIDE_FLOAT)color[3] *
+                           (WIDE_FLOAT)CG_SB_SCROLL_TRACK_ALPHA);
     trap_R_SetColor(drawColor);
 
     /* 0x300378ff..0x3003795d: draw the track. The track height (in virtual pixels)
@@ -118,17 +118,17 @@ void CG_DrawScoreboard_ScrollIndicators(const vec_t *color, float topY,
     /* 0x300378ff FLD 432.0f; FSUB topY; 0x30037912 FSUB 1.0f -- the result is NEVER
      * stored to a float slot: it stays live in st(0) across the draw call below and
      * is re-consumed unrounded by thumbHeight at 0x3003797a. Hence long double. */
-    long double trackHeight =
-        (long double)CG_SB_SCROLL_WINDOW_HEIGHT - (long double)topY -
-        (long double)CG_SB_SCROLL_TOP_INSET;
+    WIDE_FLOAT trackHeight =
+        (WIDE_FLOAT)CG_SB_SCROLL_WINDOW_HEIGHT - (WIDE_FLOAT)topY -
+        (WIDE_FLOAT)CG_SB_SCROLL_TOP_INSET;
     trap_R_DrawStretchPic(
-        CG_FloatBits((float)((long double)cgs_screenXScale *
-                             (long double)CG_SB_SCROLL_TRACK_X)),
-        CG_FloatBits((float)((long double)cgs_screenYScale *
-                             (long double)topY)),
-        CG_FloatBits((float)((long double)cgs_screenXScale *
-                             (long double)CG_SB_SCROLL_TRACK_WIDTH)),
-        CG_FloatBits((float)((long double)cgs_screenYScale * trackHeight)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenXScale *
+                             (WIDE_FLOAT)CG_SB_SCROLL_TRACK_X)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenYScale *
+                             (WIDE_FLOAT)topY)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenXScale *
+                             (WIDE_FLOAT)CG_SB_SCROLL_TRACK_WIDTH)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenYScale * trackHeight)),
         CG_FloatBits(0.0f), CG_FloatBits(0.0f),
         CG_FloatBits(1.0f), CG_FloatBits(1.0f),
         (int32_t)blackShader);
@@ -145,29 +145,29 @@ void CG_DrawScoreboard_ScrollIndicators(const vec_t *color, float topY,
      *   if ((visibleLineCount - scrollPos) > 1 && lineCount > 1)
      *       thumbHeight = ((visibleLineCount - scrollPos) / lineCount) * thumbHeight
      * All ratios are integer/integer promoted to float (FILD/FIDIV) then scaled. */
-    float thumbY = (float)((long double)topY +
-                           (long double)CG_SB_SCROLL_TOP_INSET);
+    float thumbY = (float)((WIDE_FLOAT)topY +
+                           (WIDE_FLOAT)CG_SB_SCROLL_TOP_INSET);
     float thumbHeight = (float)(trackHeight -
-                                (long double)CG_SB_SCROLL_THUMB_MARGIN);
+                                (WIDE_FLOAT)CG_SB_SCROLL_THUMB_MARGIN);
 
-    if (cg_scoreboardScrollPos != 0 && lineCount != 0) {
+    if (cg.scoreboardScrollPos != 0 && lineCount != 0) {
         /* 0x3003798a FILD scrollPos; 0x30037990 FIDIV dword lineCount -- both operands
          * are integers fed straight into the FP divide, kept exact in 80-bit (no float
          * store). (long double)/int keeps that structure; (float) casts would round
          * each int first. Value-identical for the reachable line counts, but faithful. */
-        thumbY = (float)(((long double)cg_scoreboardScrollPos /
-                          (long double)lineCount) *
-                         (long double)thumbHeight + (long double)thumbY);
+        thumbY = (float)(((WIDE_FLOAT)cg.scoreboardScrollPos /
+                          (WIDE_FLOAT)lineCount) *
+                         (WIDE_FLOAT)thumbHeight + (WIDE_FLOAT)thumbY);
     }
 
     int visibleRows = coduo_int32_from_bits((uint32_t)visibleLineCount -
-                                       (uint32_t)cg_scoreboardScrollPos);
+                                       (uint32_t)cg.scoreboardScrollPos);
     if (visibleRows > 1 && lineCount > 1) {
         /* 0x300379b2 FILD visibleRows; 0x300379b6 FIDIV dword lineCount -- same exact
          * integer FP-divide as above; no (float) rounding of the operands. */
-        thumbHeight = (float)(((long double)visibleRows /
-                               (long double)lineCount) *
-                              (long double)thumbHeight);
+        thumbHeight = (float)(((WIDE_FLOAT)visibleRows /
+                               (WIDE_FLOAT)lineCount) *
+                              (WIDE_FLOAT)thumbHeight);
     }
 
     /* ---- 2. white thumb ------------------------------------------------------
@@ -178,19 +178,19 @@ void CG_DrawScoreboard_ScrollIndicators(const vec_t *color, float topY,
         (uint32_t)cgame_syscall(CG_R_REGISTERSHADER,
                                 (intptr_t)cg_whiteMaterialName,
                                 CG_SB_SCROLL_SHADER_SORT));
-    drawColor[3] = (float)((long double)color[3] *
-                           (long double)CG_SB_SCROLL_THUMB_ALPHA);
+    drawColor[3] = (float)((WIDE_FLOAT)color[3] *
+                           (WIDE_FLOAT)CG_SB_SCROLL_THUMB_ALPHA);
     trap_R_SetColor(drawColor);
 
     trap_R_DrawStretchPic(
-        CG_FloatBits((float)((long double)cgs_screenXScale *
-                             (long double)CG_SB_SCROLL_THUMB_X)),
-        CG_FloatBits((float)((long double)cgs_screenYScale *
-                             (long double)thumbY)),
-        CG_FloatBits((float)((long double)cgs_screenXScale *
-                             (long double)CG_SB_SCROLL_THUMB_WIDTH)),
-        CG_FloatBits((float)((long double)cgs_screenYScale *
-                             (long double)thumbHeight)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenXScale *
+                             (WIDE_FLOAT)CG_SB_SCROLL_THUMB_X)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenYScale *
+                             (WIDE_FLOAT)thumbY)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenXScale *
+                             (WIDE_FLOAT)CG_SB_SCROLL_THUMB_WIDTH)),
+        CG_FloatBits((float)((WIDE_FLOAT)cgs.screenYScale *
+                             (WIDE_FLOAT)thumbHeight)),
         CG_FloatBits(0.0f), CG_FloatBits(0.0f),
         CG_FloatBits(1.0f), CG_FloatBits(1.0f),
         (int32_t)whiteShader);
@@ -203,7 +203,7 @@ void CG_DrawScoreboard_ScrollIndicators(const vec_t *color, float topY,
     /* ---- 3. up-arrow + up-key (only when scrolled down from the top) ----------
      * 0x30037a5d..0x30037ad5. Both glyphs are 16x16 at x=521. The up-arrow sits on
      * the header baseline (y=topY); the up-key sits 18px below it (y=topY+18). */
-    if (cg_scoreboardScrollPos > 0) {
+    if (cg.scoreboardScrollPos > 0) {
         CG_DrawInformation(0);
         qhandle_t upArrow = coduo_int32_from_bits(
             (uint32_t)cgame_syscall(CG_R_REGISTERSHADER,
@@ -218,8 +218,8 @@ void CG_DrawScoreboard_ScrollIndicators(const vec_t *color, float topY,
                 (intptr_t)cg_scoreboardScrollUpKeyMaterialName,
                 CG_SB_SCROLL_SHADER_SORT));
         CG_DrawPic(CG_SB_SCROLL_GLYPH_X,
-                   (float)((long double)topY +
-                           (long double)CG_SB_SCROLL_UPKEY_DY),
+                   (float)((WIDE_FLOAT)topY +
+                           (WIDE_FLOAT)CG_SB_SCROLL_UPKEY_DY),
                    CG_SB_SCROLL_GLYPH_SIZE, CG_SB_SCROLL_GLYPH_SIZE, upKey);
     }
 

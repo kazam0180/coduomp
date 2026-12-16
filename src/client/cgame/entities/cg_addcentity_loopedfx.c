@@ -8,7 +8,7 @@
 // CG_AddCEntity_LoopedFx (eType 10 handler; EAX=cent, proven by the CG_AddCEntity
 // dispatcher 0x30022170). The .mcode's size-matched "AngleVectors" guess is
 // REJECTED: the body contains no sin/cos, no FSINCOS and no euler->basis math. It
-// is the looped-effect emitter tail that shares cg_effectDefs, the 0xe7/0xe8 play
+// is the looped-effect emitter tail that shares cgs.effectDefs, the 0xe7/0xe8 play
 // traps and the "ERROR: CG_PlayFx called with invalid effect id %i\n" (0x30077150)
 // diagnostic with CG_PlayFx (0x30022720) — this is the culling/cadence variant the
 // CG_PlayFx reconstruction already names.
@@ -22,10 +22,10 @@
 //      then emit this frame.
 //   2. Distance cull (0x30021a82..0x30021afd): if loopedFxCullRadius (+0x68) != 0,
 //      emit only when the effect origin (+0x208) lies within that radius of the view
-//      origin cg_predictedPlayerState.psOrigin (squared compare dist2 < radius*radius). A radius
+//      origin cg.predictedPlayerState.psOrigin (squared compare dist2 < radius*radius). A radius
 //      of 0.0f disables the cull.
 //   3. Play (0x30021afd..end): range-check loopedFxId (+0xdc) in (0,80), look up
-//      cg_effectDefs[id], and fire the play trap — oriented (0xe8, passing
+//      cgs.effectDefs[id], and fire the play trap — oriented (0xe8, passing
 //      &cent->currentState.effectEndOrigin as dir) when that emission-direction vector is nonzero,
 //      otherwise origin-only (0xe7). Out-of-range id prints the shared error string.
 //
@@ -43,7 +43,7 @@
 void CG_AddCEntity_LoopedFx(centity_t *cent)
 {
     // Phase 1: advance the emission cadence toward cg.time.
-    int32_t entryTime = coduo_int32_from_bits(cg_time);
+    int32_t entryTime = cg.time;
     if (entryTime <= cent->loopedFxNextTime) {
         cent->loopedFxNextTime = entryTime;
     } else {
@@ -69,8 +69,8 @@ void CG_AddCEntity_LoopedFx(centity_t *cent)
             int32_t nextTime = coduo_int32_from_bits(
                 (uint32_t)cent->loopedFxNextTime + (uint32_t)interval);
             cent->loopedFxNextTime = nextTime;
-            /* 0x30021a6e reloads cg_time after every publication. */
-            int32_t currentTime = coduo_int32_from_bits(cg_time);
+            /* 0x30021a6e reloads cg.time after every publication. */
+            int32_t currentTime = cg.time;
             elapsed = coduo_int32_from_bits(
                 (uint32_t)currentTime - (uint32_t)nextTime);
         } while (elapsed > interval);
@@ -78,18 +78,18 @@ void CG_AddCEntity_LoopedFx(centity_t *cent)
 
     // Phase 2: distance cull against the view origin (0 radius disables it).
     if (cent->currentState.loopedFxCullRadius != 0.0f) {
-        float dx = cent->lerpOrigin[0] - cg_predictedPlayerState.psOrigin[0];
-        float dy = cent->lerpOrigin[1] - cg_predictedPlayerState.psOrigin[1];
-        float dz = cent->lerpOrigin[2] - cg_predictedPlayerState.psOrigin[2];
+        float dx = cent->lerpOrigin[0] - cg.predictedPlayerState.psOrigin[0];
+        float dy = cent->lerpOrigin[1] - cg.predictedPlayerState.psOrigin[1];
+        float dz = cent->lerpOrigin[2] - cg.predictedPlayerState.psOrigin[2];
         /* long double: the sum is never stored — it rides st1 straight into the
          * FCOMPP against radius*radius (0x30021acc..0x30021af0). */
-        long double dist2 =
-            ((long double)dz * (long double)dz +
-             (long double)dy * (long double)dy) +
-            (long double)dx * (long double)dx;
-        long double radius2 =
-            (long double)cent->currentState.loopedFxCullRadius *
-            (long double)cent->currentState.loopedFxCullRadius;
+        WIDE_FLOAT dist2 =
+            ((WIDE_FLOAT)dz * (WIDE_FLOAT)dz +
+             (WIDE_FLOAT)dy * (WIDE_FLOAT)dy) +
+            (WIDE_FLOAT)dx * (WIDE_FLOAT)dx;
+        WIDE_FLOAT radius2 =
+            (WIDE_FLOAT)cent->currentState.loopedFxCullRadius *
+            (WIDE_FLOAT)cent->currentState.loopedFxCullRadius;
 
         /* FCOMPP / TEST AH,0x41 / JNP returns only for ordered <=; unordered
          * values continue to the play path. */
@@ -106,7 +106,7 @@ void CG_AddCEntity_LoopedFx(centity_t *cent)
         return;
     }
 
-    uint32_t handle = cg_effectDefs[fxId];
+    uint32_t handle = cgs.effectDefs[fxId];
 
     // The per-entity emission direction reuses the effectEndOrigin vec3 (+0x5c).
     float dirX = cent->currentState.effectEndOrigin[0];
@@ -114,19 +114,14 @@ void CG_AddCEntity_LoopedFx(centity_t *cent)
     float dirZ = cent->currentState.effectEndOrigin[2];
     /* long double: never stored — compared against 0.0f straight in st
      * (0x30021b33..0x30021b5b FUCOMPP). */
-    long double dirLen2 =
-        ((long double)dirX * (long double)dirX +
-         (long double)dirY * (long double)dirY) +
-        (long double)dirZ * (long double)dirZ;
+    WIDE_FLOAT dirLen2 =
+        ((WIDE_FLOAT)dirX * (WIDE_FLOAT)dirX +
+         (WIDE_FLOAT)dirY * (WIDE_FLOAT)dirY) +
+        (WIDE_FLOAT)dirZ * (WIDE_FLOAT)dirZ;
 
     if (dirLen2 != 0.0f) {
-        cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                      coduo_int32_from_bits(handle),
-                      (intptr_t)cent->lerpOrigin,
-                      (intptr_t)cent->currentState.effectEndOrigin);
+        trap_FX_PlayEffectID(coduo_int32_from_bits(handle), cent->lerpOrigin, cent->currentState.effectEndOrigin);
     } else {
-        cgame_syscall(CG_PLAY_EFFECT_ORIGIN,
-                      coduo_int32_from_bits(handle),
-                      (intptr_t)cent->lerpOrigin);
+        trap_PlayEffectOrigin(coduo_int32_from_bits(handle), cent->lerpOrigin);
     }
 }

@@ -1,6 +1,7 @@
 #ifndef CODUOMP_RENDERER_BACKEND_H
 #define CODUOMP_RENDERER_BACKEND_H
 
+#include "compat/coduo_x87_eval.h"
 #include "compat/coduo_layout.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -1975,7 +1976,6 @@ extern shaderStage_t
     rendererParsedShaderStages[R_MAX_SHADER_STAGES];
 extern glyphInfo_t rendererAsianGlyph;
 extern renderer_sun_state_t rendererSunState;
-extern renderer_vertex_program_t *rendererCurrentVertexProgram;
 extern renderer_vertex_program_t
     rendererVertexPrograms[R_MAX_VERTEX_PROGRAMS];
 extern int32_t rendererVertexProgramCount;
@@ -1995,7 +1995,6 @@ extern uint8_t rendererGammaOverbrightTable[256];
 extern uint8_t rendererOverbrightTable[256];
 extern uint8_t rendererInverseOverbrightTable[256];
 extern uint8_t rendererIntensityTable[256];
-extern uint32_t rendererCurrentFragmentShader;
 extern plane_t rendererMarkProjectionPlane;
 extern int32_t rendererRegisteredFontCount;
 extern qboolean rendererAsianFontLoaded;
@@ -4560,8 +4559,8 @@ uint32_t reverse_bits(uint32_t value);
 qboolean R_SkyTracePassed(const trace_t *trace);
 uint8_t R_LightCacheSkyTrace(const vec3_t start, const vec3_t end);
 qboolean R_LightCacheTrace(const vec3_t start, const vec3_t end);
-float R_MaxLightIntensity(const vec3_t point,
-                          const renderer_light_t *light);
+WIDE_FLOAT R_MaxLightIntensity(const vec3_t point,
+                               const renderer_light_t *light);
 void R_MergeLights(const vec3_t point, trRefEntity_t *entity,
                    float *intensities,
                    const int32_t *sortedIndices);
@@ -4669,7 +4668,7 @@ image_t *R_CreateImage(const char *name, uint8_t *pixels,
                        const float *colorScale);
 int32_t SmallestTextureSizeFitting(int32_t dimension);
 int32_t generateHashValue(const char *name);
-image_t *R_GetImageByIndex(int32_t imageIndex);
+image_t *R_GetImageByIndex(int32_t texnum);
 uint32_t R_GenerateShaderHashValue(const char *name);
 void BuildShaderChecksumLookup(void);
 void ScanAndLoadShaderFiles(void);
@@ -4710,7 +4709,7 @@ uint32_t NameToSrcBlendMode(const char *name);
 uint32_t NameToDstBlendMode(const char *name);
 shader_wave_func_t NameToGenFunc(const char *name);
 void ParseWaveForm(char **text, waveForm_t *waveform);
-float MaxWaveFormDeformation(const waveForm_t *waveform);
+WIDE_FLOAT MaxWaveFormDeformation(const waveForm_t *waveform);
 void ParseDeform(char **text);
 void ParseSkyParms(char **text, renderer_image_track_t imageTrack);
 qboolean ParseSort(char **text);
@@ -5548,8 +5547,8 @@ void RB_MakeNormalVectors(const vec3_t normal, vec3_t tangent,
                           vec3_t bitangent);
 void RB_ComputeTexCoords(shaderStage_t *stage);
 const float *TableForFunc(shader_wave_func_t function);
-long double EvalWaveForm(const waveForm_t *waveform);
-long double EvalWaveFormClamped(const waveForm_t *waveform);
+WIDE_FLOAT EvalWaveForm(const waveForm_t *waveform);
+WIDE_FLOAT EvalWaveFormClamped(const waveForm_t *waveform);
 void RB_CalcColorFromEntity(uint8_t colors[][4]);
 void RB_CalcColorFromOneMinusEntity(uint8_t colors[][4]);
 void RB_CalcAlphaFromEntity(uint8_t colors[][4]);
@@ -5681,6 +5680,8 @@ vec3_t *R_ChopPortalWinding(const renderer_dpvs_plane_t *plane,
                             vec3_t *inputVertices,
                             int32_t *vertexCount,
                             vec3_t *outputVertices);
+renderer_dpvs_plane_t *R_AllocClipPlanes(int32_t planeCount);
+void R_FreeClipPlanes(renderer_dpvs_plane_t *planes);
 renderer_dpvs_plane_t *R_PortalClipPlanesInternal(
     vec3_t *vertices, int32_t *planeCount, int32_t vertexCount);
 renderer_dpvs_plane_t *R_PortalClipPlanes(

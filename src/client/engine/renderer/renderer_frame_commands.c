@@ -66,7 +66,7 @@ void RE_SetColor(const float *rgba)
     for (int32_t component = 0; component < 4; ++component) {
         command->color.components[component] =
             coduo_fp_to_u8_extended(
-                (long double)rgba[component] * 255.0f);
+                (WIDE_FLOAT)rgba[component] * 255.0f);
     }
 }
 
@@ -143,7 +143,7 @@ void RE_StretchPicGradient(float x, float y, float width, float height,
     for (int32_t component = 0; component < 4; ++component) {
         command->gradientColor.components[component] =
             coduo_fp_to_u8_extended(
-                (long double)gradientColor[component] * 255.0f);
+                (WIDE_FLOAT)gradientColor[component] * 255.0f);
     }
     command->gradientType = gradientType;
 }
@@ -182,12 +182,12 @@ void RE_StretchPicRotate(float x, float y, float width, float height,
     command->t1 = t1;
     command->s2 = s2;
     command->t2 = t2;
-    const long double rawAngle =
-        (long double)angleDegrees * rendererAngleToU16;
+    const WIDE_FLOAT rawAngle =
+        (WIDE_FLOAT)angleDegrees * rendererAngleToU16;
     const uint32_t angleBits = coduo_fp_to_u32_extended(rawAngle);
     const float angleUnits = (float)(angleBits & UINT16_MAX);
     command->angleDegrees = (float)(
-        (long double)angleUnits * rendererU16ToAngle);
+        (WIDE_FLOAT)angleUnits * rendererU16ToAngle);
 }
 
 /* Source: CoDUOMP.exe 0x004f0400..0x004f04cf.
@@ -262,12 +262,15 @@ void R_PerformanceCounters(void)
             backEnd.pc.vertexCount,
             backEnd.pc.indexCount / 3,
             backEnd.pc.drawnIndexCount / 3,
-            (double)((float)imageMemory * rendererBytesToMebibytes),
-            (double)((float)(imageMemory - lightmapMemory) *
+            /* The shipped order is texture, image - lightmap, image.
+             * 0x004efdef..0x004efe45 stores each unrounded product and the
+             * quotient directly as the double vararg. */
+            (double)((WIDE_FLOAT)textureMemory * rendererBytesToMebibytes),
+            (double)((WIDE_FLOAT)(imageMemory - lightmapMemory) *
                      rendererBytesToMebibytes),
-            (double)((float)textureMemory * rendererBytesToMebibytes),
-            (double)(backEnd.pc.overdrawSum /
-                     (float)(glConfig.vidWidth * glConfig.vidHeight)));
+            (double)((WIDE_FLOAT)imageMemory * rendererBytesToMebibytes),
+            (double)((WIDE_FLOAT)backEnd.pc.overdrawSum /
+                     (WIDE_FLOAT)(glConfig.vidWidth * glConfig.vidHeight)));
         break;
     }
 

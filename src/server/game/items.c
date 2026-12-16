@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "compat/coduo_fp_conversion.h"
 #include "recovered_game.h"
 #include "bg/bg_pmove.h"
 #include "game_globals.h"
@@ -302,9 +303,9 @@ static char game_compat_registered_items_config_char(int value)
 static float game_compat_item_random_settled_height(void)
 {
     /* Stock 0x566a8: fild rand /DENOM * 0.5f + 0.5f, one float store. */
-    return (float)((long double)coduo_server_rand_unit() *
-                       (long double)ITEM_BOUNCE_SETTLE_RANDOM_Z +
-                   (long double)ITEM_BOUNCE_SETTLE_MIN_Z);
+    return (float)((WIDE_FLOAT)coduo_server_rand_unit() *
+                       (WIDE_FLOAT)ITEM_BOUNCE_SETTLE_RANDOM_Z +
+                   (WIDE_FLOAT)ITEM_BOUNCE_SETTLE_MIN_Z);
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: names the Linux gentity +0x17e item auto-touch
@@ -584,6 +585,9 @@ void FinishSpawningItem(gentity_t *ent)
             retryStart[0] = ent->currentOrigin[0];
             retryStart[1] = ent->currentOrigin[1];
             retryStart[2] = ent->currentOrigin[2] - ITEM_STARTSOLID_RETRY_Z;
+            end[0] = ent->currentOrigin[0];
+            end[1] = ent->currentOrigin[1];
+            end[2] = ent->currentOrigin[2] - ITEM_DROP_TRACE_DISTANCE;
             trap_TraceCapsule(&trace, retryStart,
                               traceMins,
                               traceMaxs,
@@ -714,15 +718,15 @@ static void game_compat_drop_weapon_default_ammo(int clipIndex, int *ammoCount, 
     /* Stock (v+1.0)*0.5 rounded once to float; (clipSize-1) fild'd raw *
      * ammoScale; ammoCount fild'd raw * (v*0.5+0.25) -> shim chains. */
     float ammoScale =
-        (float)(((long double)coduo_server_rand_unit() + 1.0L) * 0.5L);
+        (float)(((WIDE_FLOAT)coduo_server_rand_unit() + 1.0L) * 0.5L);
 
     *ammoCount = Game_RoundAmmoCount(
-                     (float)((long double)(clipSize - 1) *
-                             (long double)ammoScale)) +
+                     (float)((WIDE_FLOAT)(clipSize - 1) *
+                             (WIDE_FLOAT)ammoScale)) +
                  1;
     *clipCount = Game_RoundAmmoCount(
-        (float)((long double)*ammoCount *
-                ((long double)coduo_server_rand_unit() * 0.5L + 0.25L)));
+        (float)((WIDE_FLOAT)*ammoCount *
+                ((WIDE_FLOAT)coduo_server_rand_unit() * 0.5L + 0.25L)));
     *ammoCount -= *clipCount;
 }
 
@@ -796,18 +800,14 @@ static void game_compat_drop_weapon_place_at_tag(gentity_t *source, gentity_t *d
         trace_t trace;
         vec3_t start;
 
-        /* Windows rounds X after halving and Z before halving; Y stays wide
-         * through the origin addition. Linux stores each stage. For bounded
-         * finite coordinates, halving commutes with float rounding, so X/Z
-         * share one boundary; only Y needs a profile-specific boundary. */
-        for (int axis = 0; axis < 3; axis++) {
-            WIDE_FLOAT half = ((WIDE_FLOAT)source->mins[axis] + source->maxs[axis]) * 0.5f;
-            if (axis != 1)
-            {
-                half = coduo_round_f32(half);
-            }
-            start[axis] = half + source->currentOrigin[axis];
-        }
+        /* The X half-extent rounds to float. Y stays wide through the
+         * origin addition. Z rounds the bounds sum before halving. */
+        WIDE_FLOAT sumX = (WIDE_FLOAT)source->maxs[0] + source->mins[0];
+        WIDE_FLOAT sumY = (WIDE_FLOAT)source->maxs[1] + source->mins[1];
+        WIDE_FLOAT sumZ = coduo_round_f32((WIDE_FLOAT)source->maxs[2] + source->mins[2]);
+        start[0] = (WIDE_FLOAT)coduo_round_f32(sumX * 0.5f) + source->currentOrigin[0];
+        start[1] = sumY * 0.5f + source->currentOrigin[1];
+        start[2] = sumZ * 0.5f + source->currentOrigin[2];
 
         trap_TraceCapsule(&trace, start,
                           dropped->mins,
@@ -876,14 +876,14 @@ gentity_t *Drop_Weapon(gentity_t *ent, int weapon, const char *tagName)
 
     dropped = Drop_Item(ent, game_compat_item_def_for_index(weapon), 0.0f, 0);
 
-    if (client == 0) {
+    if (ent->client == 0) {
         game_compat_drop_weapon_synthetic_ammo(weapon, clipIndex, &ammoCount, &clipCount);
     } else {
-        ammoCount = client->ps.ammo[ammoIndex];
-        client->ps.ammo[ammoIndex] = 0;
-        clipCount = client->ps.clips[clipIndex];
-        client->ps.clips[clipIndex] = 0;
-        BG_TakePlayerWeapon(&client->ps, weapon);
+        ammoCount = ent->client->ps.ammo[ammoIndex];
+        ent->client->ps.ammo[ammoIndex] = 0;
+        clipCount = ent->client->ps.clips[clipIndex];
+        ent->client->ps.clips[clipIndex] = 0;
+        BG_TakePlayerWeapon(&ent->client->ps, weapon);
     }
 
     dropped->itemCount = ammoCount;
@@ -920,17 +920,19 @@ static int game_compat_pickup_weapon_random_count(int weapon)
         int clipIndex = BG_ClipForWeapon(weapon);
         int clipSize = BG_GetAmmoClipSize(clipIndex);
         /* NOT_FROM_ORIGINAL_SOURCE: express the Windows count calculation with
-         * its float rounding point and current-rounding-mode integer conversion. */
+         * its float rounding point and round-to-nearest integer conversion.
+         * uo_game_mp_x86.dll 0x20028787..0x2002879d stores the count as
+         * float, adds the binary64 2^-30 bias, and converts with FISTP m32. */
         static const float randomScale = 0x1p-15f;
         static const float randomOffset = 1.0f;
         static const float countScale = 0.5f;
         static const double roundingBias = 0x1p-30;
         int32_t randomValue = coduo_crt_rand();
         int32_t clipMultiplier = clipSize - 1;
-        float storedCount = (float)(((long double)randomValue * randomScale + randomOffset) * clipMultiplier * countScale);
+        float storedCount = (float)(((WIDE_FLOAT)randomValue * randomScale + randomOffset) * clipMultiplier * countScale);
 
-        /* The 15-bit random factor keeps the rounded count within int32_t for either long ABI. */
-        return (int32_t)lrintl((long double)storedCount + roundingBias) + 1;
+        /* The 15-bit random factor keeps the rounded count within int32_t. */
+        return coduo_fp_round_to_i32_extended((WIDE_FLOAT)storedCount + roundingBias) + 1;
     }
 
     if (maxAmmo < 0) {
@@ -2085,9 +2087,9 @@ void BG_SetupWeaponInfo(void)
 }
 
 /* VERIFIED_DECOMPILER(0x300e3, 400e3_FUN_000400e3.c, VERIFY-PACKET-WEAPON-GETTERS-2026-06-17): DATAFLOW_VERIFIED - float absolute value promoted to long double return checked against current decompiler output. */
-long double BG_FloatAbs(float value)
+WIDE_FLOAT BG_FloatAbs(float value)
 {
-    return (long double)fabsf(value);
+    return (WIDE_FLOAT)fabsf(value);
 }
 
 /* VERIFIED_DECOMPILER(0x33c28, 43c28_BG_WeaponAmmo.c, VERIFY-ITEMS-WEAPON-PM-2026-06-17): DATAFLOW_VERIFIED; ammo/clip index calls and client ammo-plus-clip field loads checked against current decompiler output. */

@@ -1,20 +1,20 @@
 // Source: uo_cgame_mp_x86.dll 0x30048a00..0x30048b5f
 // Evidence: cgame_mp/mcode/uo_cgame_mp_x86/FUN_30048a00_30048b5f.mcode
 //
-// CG_SpawnMovingTracer — build the moving/animated bullet-tracer geometry for one
+// CG_Tracer — build the moving/animated bullet-tracer geometry for one
 // shot, from the muzzle point (startOrigin, register EDI/EAX) toward the bullet
 // impact point (endOrigin, register ECX), and hand two computed vec3 endpoints plus
 // a width to the tracer polygon builder CG_DrawMovingTracerPoly (0x30048460).
 //
 // NAME ADJUDICATION: the .mcode's mechanical `# name G_RunItem` is a broad-corpus
 // SIZE-GUESS (win 0x15f ~ matched 0x160 from game_mp.dll) and is REJECTED — this is a
-// cgame client tracer builder, not a server item-run entity think. The name
-// CG_SpawnMovingTracer comes from its sole caller CG_SpawnTracer (0x30048d60, already
+// cgame client tracer builder, not a server item-run entity think. Its role
+// comes from its sole caller CG_BulletTrajectoryEffects (0x30048d60, already
 // reconstructed) — the direct-surface branch of that function calls this at 0x30048e28 —
 // and is corroborated by the behavior: it reuses the same tracer-mode selection
 // (bg_weaponInfos[idx]->ammoType in {3,4,5} -> mode A) and the same
 // width/length twins as CG_AddMovingTracer, and it feeds CG_DrawMovingTracerPoly.
-// Exact original CoD symbol unproven; role name kept.
+// The name is the Mac PowerPC traceback symbol (Q3 CG_Tracer).
 //
 // ABI (proven from this body + the caller's call site 0x30048e20..0x30048e2b, which is
 // `XOR EDX,EDX; MOV ECX,impactOrigin; LEA EAX,&muzzle; PUSH weaponIndex; CALL; ADD ESP,4`):
@@ -44,7 +44,7 @@
  * with the source address noted, per the constant-form rules.
  */
 
-void CG_SpawnMovingTracer(vec3_t startOrigin, vec3_t endOrigin,
+void CG_Tracer(vec3_t startOrigin, vec3_t endOrigin,
                           int32_t weaponInfoIndex, int32_t weaponIndex)
 {
     /* 30048a06..30048a44: select the tracer width/length pair by the weapon's
@@ -102,10 +102,10 @@ void CG_SpawnMovingTracer(vec3_t startOrigin, vec3_t endOrigin,
     int32_t r = coduo_crt_rand();   /* 0x3005b879 */
     /* r enters via a bare FILD fed straight into FMUL 3.05e-5f (0x30048abf FILD;
      * 0x30048ac3 FMUL) with no FSTP DWORD between, so drop the (float) cast (Class 4). */
-    long double tailScalarWide =
+    WIDE_FLOAT tailScalarWide =
         50.0L +
-        ((long double)r * (long double)3.0517578e-05f) *
-        ((long double)dist - 60.0L);
+        ((WIDE_FLOAT)r * (WIDE_FLOAT)3.0517578e-05f) *
+        ((WIDE_FLOAT)dist - 60.0L);
     float tailScalar = (float)tailScalarWide; /* 0x30048adb FST, value remains live */
     /*                  0x300715c8          0x3007bec0            0x3007bff0 */
 
@@ -114,10 +114,10 @@ void CG_SpawnMovingTracer(vec3_t startOrigin, vec3_t endOrigin,
      * so the tracer never overshoots the end point.
      * FADD length; FCOM dist; TEST AH,0x41; JNZ keeps (tail+length) when it is <= dist,
      * else replaces it with dist. */
-    long double headScalar =
-        tailScalarWide + (long double)tracerLength;
-    if (headScalar > (long double)dist) {
-        headScalar = (long double)dist;
+    WIDE_FLOAT headScalar =
+        tailScalarWide + (WIDE_FLOAT)tracerLength;
+    if (headScalar > (WIDE_FLOAT)dist) {
+        headScalar = (WIDE_FLOAT)dist;
     }
 
     /* 30048af4..30048b4e: place the two tracer endpoints along the ray starting at
@@ -126,18 +126,18 @@ void CG_SpawnMovingTracer(vec3_t startOrigin, vec3_t endOrigin,
      * its stack slot. */
     vec3_t tail;   /* [ESP+0x2c..0x34] : passed to the builder in EDI */
     vec3_t head;   /* [ESP+0x20..0x28] : passed to the builder as a pushed pointer */
-    tail[0] = (float)((long double)tailScalar * (long double)dir[0] +
-                      (long double)startOrigin[0]);
-    tail[1] = (float)((long double)tailScalar * (long double)dir[1] +
-                      (long double)startOrigin[1]);
-    tail[2] = (float)((long double)tailScalar * (long double)dir[2] +
-                      (long double)startOrigin[2]);
-    head[0] = (float)((long double)dir[0] * headScalar +
-                      (long double)startOrigin[0]);
-    head[1] = (float)((long double)dir[1] * headScalar +
-                      (long double)startOrigin[1]);
-    head[2] = (float)((long double)dir[2] * headScalar +
-                      (long double)startOrigin[2]);
+    tail[0] = (float)((WIDE_FLOAT)tailScalar * (WIDE_FLOAT)dir[0] +
+                      (WIDE_FLOAT)startOrigin[0]);
+    tail[1] = (float)((WIDE_FLOAT)tailScalar * (WIDE_FLOAT)dir[1] +
+                      (WIDE_FLOAT)startOrigin[1]);
+    tail[2] = (float)((WIDE_FLOAT)tailScalar * (WIDE_FLOAT)dir[2] +
+                      (WIDE_FLOAT)startOrigin[2]);
+    head[0] = (float)((WIDE_FLOAT)dir[0] * headScalar +
+                      (WIDE_FLOAT)startOrigin[0]);
+    head[1] = (float)((WIDE_FLOAT)dir[1] * headScalar +
+                      (WIDE_FLOAT)startOrigin[1]);
+    head[2] = (float)((WIDE_FLOAT)dir[2] * headScalar +
+                      (WIDE_FLOAT)startOrigin[2]);
 
     /* 30048b00..30048b57: CG_DrawMovingTracerPoly(tail, head, tracerWidth).
      * PUSH tracerWidth (as its int slot); PUSH &head; EDI=&tail; CALL 0x30048460;

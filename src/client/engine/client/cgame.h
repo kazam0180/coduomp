@@ -1,6 +1,7 @@
 #ifndef CODUOMP_CLIENT_CGAME_H
 #define CODUOMP_CLIENT_CGAME_H
 
+#include "compat/coduo_x87_eval.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -333,8 +334,9 @@ enum {
 
 /* Complete client-static state cleared by CL_Shutdown. The original i386
  * object occupies 0x04ad3d60..0x04dc464b. Pointer-bearing debug allocation
- * fields widen naturally on modern hosts; the i386 assertions below retain
- * the proven executable layout. */
+ * fields widen naturally on modern hosts. NOT_FROM_ORIGINAL_SOURCE: enlarged
+ * server hostnames move the arrays and all subsequent fields; only the prefix
+ * retains the original executable offsets. */
 typedef struct clientStatic_s {
     connstate_t state;
     int32_t keyCatchers;
@@ -402,28 +404,6 @@ _Static_assert(offsetof(clientStatic_t, logoStartTime) == 0x12c,
                "i386 client-static logo state moved");
 _Static_assert(offsetof(clientStatic_t, localServers) == 0x148,
                "i386 client-static local-server list moved");
-_Static_assert(offsetof(clientStatic_t, globalServers) == 0x4d50,
-               "i386 client-static global-server list moved");
-_Static_assert(offsetof(clientStatic_t, favoriteServers) == 0x2eb054,
-               "i386 client-static favorite-server list moved");
-_Static_assert(offsetof(clientStatic_t, updateServer) == 0x2efc5c,
-               "i386 client-static update server moved");
-_Static_assert(offsetof(clientStatic_t, updateInfoString) == 0x2f0070,
-               "i386 client-static update info moved");
-_Static_assert(offsetof(clientStatic_t, cdAuthorizeAddress) == 0x2f0470,
-               "i386 client-static authorize server moved");
-_Static_assert(offsetof(clientStatic_t, autoUpdateServer) == 0x2f05c4,
-               "i386 client-static auto-update server moved");
-_Static_assert(offsetof(clientStatic_t, rendererConfig) == 0x2f05d8,
-               "i386 client-static renderer config moved");
-_Static_assert(offsetof(clientStatic_t, debugStringCapacity) == 0x2f0680,
-               "i386 client-static debug state moved");
-_Static_assert(offsetof(clientStatic_t, wwwDownloadDisconnected) == 0x2f06a4,
-               "i386 client-static disconnected WWW-download flag moved");
-_Static_assert(offsetof(clientStatic_t, staticDownload) == 0x2f06a8,
-               "i386 client-static download state moved");
-_Static_assert(sizeof(clientStatic_t) == 0x2f08ec,
-               "i386 client-static clear extent changed");
 #endif
 
 extern clientActive_t cl;
@@ -576,7 +556,7 @@ void CL_Disconnect_f(void);
 void CL_Init(void);
 void CL_Shutdown(void);
 void CL_ShutdownAll(void);
-void CL_SetupForNewServerMap(void);
+void CL_MapLoading(void);
 void CL_ShutdownUI(void);
 void CL_ShutdownCGame(void);
 void CL_ShutdownRef(void);
@@ -635,7 +615,7 @@ void CL_CubemapShot_f(void);
 void Com_WriteLocalizedSoundAliasFiles(void);
 void CL_InitRenderer(void);
 void CL_StartHunkUsers(void);
-long double CL_KeyState(clKeyButton_t *button);
+WIDE_FLOAT CL_KeyState(clKeyButton_t *button);
 void CL_AdjustAngles(void);
 void CL_CmdButtons(usercmd_t *command);
 void CL_KeyMove(usercmd_t *command);
@@ -644,6 +624,12 @@ void CL_MouseMove(usercmd_t *command);
 void CL_JoystickMove(usercmd_t *command);
 void CL_FinishMove(usercmd_t *command);
 usercmd_t CL_CreateCmd(void);
+/* NOT_FROM_ORIGINAL_SOURCE: local spectator-wheel input adaptation. */
+void coduomp_reset_spectator_wheel(void);
+void coduomp_reset_spectator_input_history(void);
+intptr_t coduomp_spectator_input(int operation, int value, int count, int target);
+void coduomp_spectator_wheel_next_f(void);
+void coduomp_spectator_wheel_previous_f(void);
 void CL_CreateNewCommands(void);
 qboolean CL_ReadyToSendPacket(void);
 void CL_WritePacket(void);

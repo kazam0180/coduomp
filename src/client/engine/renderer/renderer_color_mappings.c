@@ -5,6 +5,9 @@
 #include "renderer_cvars.h"
 #include "client/common/client_color_settings.h"
 
+#include "compat/coduo_fp_conversion.h"
+#include "compat/crt/pow_compat.h"
+
 #include <math.h>
 #include <stdint.h>
 
@@ -40,8 +43,8 @@ void R_SetColorMappings(void)
         tr.overbrightBits = 1;
     }
 
-    const long double identityLightRaw =
-        1.0L / (long double)(1 << tr.overbrightBits);
+    const WIDE_FLOAT identityLightRaw =
+        1.0L / (WIDE_FLOAT)(1 << tr.overbrightBits);
     tr.identityLight = (float)identityLightRaw;
     tr.identityLightByte =
         ((int32_t)(255.0L * identityLightRaw)) & 255;
@@ -59,14 +62,16 @@ void R_SetColorMappings(void)
         ri.Cvar_Set("r_contrast", CODUOMP_CONTRAST_DEFAULT_STRING);
     AssertCvarRange(r_contrast, CODUOMP_CONTRAST_MINIMUM, CODUOMP_CONTRAST_MAXIMUM, qfalse);
 
-    const float inverseGamma = 1.0f / r_gamma->value;
+    /* 0x0050a757..0x0050a77c passes the unstored x87 base and reciprocal
+     * exponent to the CRT power helper and truncates the unstored result. */
+    const WIDE_FLOAT inverseGamma = (WIDE_FLOAT)1.0f / r_gamma->value;
     for (int32_t input = 0; input < 256; ++input) {
         int32_t gammaValue = input;
 
         if (r_gamma->value != 1.0f) {
             gammaValue = (int32_t)(
-                pow((double)((float)input * R_COLOR_MAPPING_INV_255_F),
-                    (double)inverseGamma) * 255.0 + 0.5);
+                coduomp_math_powl((WIDE_FLOAT)input * R_COLOR_MAPPING_INV_255_F,
+                                  inverseGamma) * 255.0 + 0.5);
         }
         if (gammaValue < 0)
             gammaValue = 0;
@@ -94,8 +99,10 @@ void R_SetColorMappings(void)
     }
 
     for (int32_t input = 0; input < 256; ++input) {
+        /* 0x0050a801..0x0050a808 truncates the unstored x87 product with
+         * _ftol2 and keeps the low dword of its signed-qword result. */
         int32_t intensityValue =
-            (int32_t)((float)input * r_intensity->value);
+            coduo_fp_to_i32_extended((WIDE_FLOAT)input * r_intensity->value);
 
         if (intensityValue > 255)
             intensityValue = 255;

@@ -32,19 +32,19 @@ enum {
 void CG_FakeTrajectoryEffects(int32_t entityNum, int32_t weaponIndex,
                               const char *tagName)
 {
-    if (cg_fakeTrajectoryTime == (int32_t)cg_time &&
+    if (cg_fakeTrajectoryTime == cg.time &&
         cg_fakeTrajectoryEntity == entityNum) {
         return;
     }
 
-    cg_fakeTrajectoryTime = cg_time;
+    cg_fakeTrajectoryTime = cg.time;
     cg_fakeTrajectoryEntity = entityNum;
     if (entityNum < 0 || entityNum >= FAKE_TRAJECTORY_ENTITY_LIMIT) {
         return;
     }
 
     centity_t *cent = &cg_entities[entityNum];
-    intptr_t dobjHandle = cgame_syscall(CG_DOBJ_GET_HANDLE, entityNum);
+    struct DObj_s *dobjHandle = trap_GetDObj(entityNum);
     weaponInfo_t *weapon = bg_weaponInfos[weaponIndex];
     float tracerChance = cg_tracerchance_vmCvar.value;
 
@@ -57,7 +57,7 @@ void CG_FakeTrajectoryEffects(int32_t entityNum, int32_t weaponIndex,
 
     /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
     DObjSkelMat tagMatrix;
-    if (!CG_DObjGetWorldTagMatrix((void *)dobjHandle, tagName, cent,
+    if (!CG_DObjGetWorldTagMatrix(dobjHandle, tagName, cent,
                                   &tagMatrix)) {
         return;
     }
@@ -74,23 +74,23 @@ void CG_FakeTrajectoryEffects(int32_t entityNum, int32_t weaponIndex,
         vec3_t toAim;
         vec3_t aimEnd;
 
-        AnglesToAxisNegRight(viewAxis, cg_snap->ps.viewAngles);
+        AnglesToAxisNegRight(viewAxis, cg.snap->ps.viewAngles);
         aimEnd[0] = (float)(
-            (long double)viewAxis[0][0] * FAKE_TRAJECTORY_AIM_DISTANCE +
-            (long double)cg_refdef.vieworg[0]);
+            (WIDE_FLOAT)viewAxis[0][0] * FAKE_TRAJECTORY_AIM_DISTANCE +
+            (WIDE_FLOAT)cg.refdef.vieworg[0]);
         aimEnd[1] = (float)(
-            (long double)viewAxis[0][1] * FAKE_TRAJECTORY_AIM_DISTANCE +
-            (long double)cg_refdef.vieworg[1]);
+            (WIDE_FLOAT)viewAxis[0][1] * FAKE_TRAJECTORY_AIM_DISTANCE +
+            (WIDE_FLOAT)cg.refdef.vieworg[1]);
         aimEnd[2] = (float)(
-            (long double)viewAxis[0][2] * FAKE_TRAJECTORY_AIM_DISTANCE +
-            (long double)cg_refdef.vieworg[2]);
+            (WIDE_FLOAT)viewAxis[0][2] * FAKE_TRAJECTORY_AIM_DISTANCE +
+            (WIDE_FLOAT)cg.refdef.vieworg[2]);
         CG_Trace(FAKE_TRAJECTORY_TRACE_MODEL, aimEnd,
                            vec3_origin, &aimTrace,
-                           cg_refdef.vieworg,
+                           cg.refdef.vieworg,
                            vec3_origin, entityNum);
         if (aimTrace.allsolid != 0 || aimTrace.startsolid != 0) {
             Com_PrintMessage(cg_fakeTrajectoryStartedInSolidMessage,
-                             (int32_t)cg_time);
+                             cg.time);
         }
 
         toAim[0] = aimTrace.endpos[0] - tagMatrix.origin[0];
@@ -151,8 +151,10 @@ void CG_FakeTrajectoryEffects(int32_t entityNum, int32_t weaponIndex,
     };
 
     for (int32_t i = 0; i < FAKE_TRAJECTORY_COUNT; i++) {
-        float spread = (float)coduo_crt_rand() * FAKE_TRAJECTORY_RAND_SCALE *
-                       weapon->maxSpread + weapon->hipSpreadStandMin;
+        /* 0x30045953..0x30045969: the scaled product stays on the x87 stack into
+         * the FADD; only the spread store rounds. */
+        float spread = (float)((WIDE_FLOAT)((float)coduo_crt_rand() * FAKE_TRAJECTORY_RAND_SCALE) *
+                       weapon->maxSpread + weapon->hipSpreadStandMin);
         vec3_t end;
         trace_t trace;
         trace_t refined;
@@ -206,19 +208,19 @@ void CG_FakeTrajectoryEffects(int32_t entityNum, int32_t weaponIndex,
              * FSTP'd to a float slot (0x30045b23) and reloaded per component, so
              * reflectScale is a float temp (Class 1). effectDir1 stays trace.normal. */
             float reflectScale = (float)(
-                ((((long double)trace.normal[2] * (long double)effectDir2[2]) +
-                  ((long double)trace.normal[1] * (long double)effectDir2[1])) +
-                 ((long double)trace.normal[0] * (long double)effectDir2[0])) *
-                (long double)-2.0f);
+                ((((WIDE_FLOAT)trace.normal[2] * (WIDE_FLOAT)effectDir2[2]) +
+                  ((WIDE_FLOAT)trace.normal[1] * (WIDE_FLOAT)effectDir2[1])) +
+                 ((WIDE_FLOAT)trace.normal[0] * (WIDE_FLOAT)effectDir2[0])) *
+                (WIDE_FLOAT)-2.0f);
             effectDir2[0] = (float)(
-                (long double)trace.normal[0] * (long double)reflectScale +
-                (long double)effectDir2[0]);
+                (WIDE_FLOAT)trace.normal[0] * (WIDE_FLOAT)reflectScale +
+                (WIDE_FLOAT)effectDir2[0]);
             effectDir2[1] = (float)(
-                (long double)trace.normal[1] * (long double)reflectScale +
-                (long double)effectDir2[1]);
+                (WIDE_FLOAT)trace.normal[1] * (WIDE_FLOAT)reflectScale +
+                (WIDE_FLOAT)effectDir2[1]);
             effectDir2[2] = (float)(
-                (long double)trace.normal[2] * (long double)reflectScale +
-                (long double)effectDir2[2]);
+                (WIDE_FLOAT)trace.normal[2] * (WIDE_FLOAT)reflectScale +
+                (WIDE_FLOAT)effectDir2[2]);
             int32_t surfaceType = (int32_t)((trace.surfaceFlags >> 20) & 31u);
             int32_t mountPos = 1 + (tagName == cg_muzzleTagNames[5]);
             CG_BulletHitEvent(entityNum, trace.endpos, trace.normal,
@@ -229,7 +231,7 @@ void CG_FakeTrajectoryEffects(int32_t entityNum, int32_t weaponIndex,
         }
 
         if ((float)coduo_crt_rand() * FAKE_TRAJECTORY_RAND_SCALE < tracerChance) {
-            CG_SpawnTracerLine(trace.endpos, muzzleOrigin, weaponIndex);
+            CG_SpawnTracer(trace.endpos, muzzleOrigin, weaponIndex);
         }
         return;
     }

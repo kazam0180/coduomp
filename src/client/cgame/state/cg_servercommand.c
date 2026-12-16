@@ -25,7 +25,7 @@ void CG_ServerCommand(void)
     case '\0':  /* 0x3003b367: silent return, no unknown-command print */
         return;
     case 'a':   /* 0x3003acd9 */
-        CG_SelectWeaponIndex(coduo_crt_atoi(CG_Argv(1)), cg_weaponSelect_vmCvar.integer);
+        CG_FinishWeaponChange(coduo_crt_atoi(CG_Argv(1)), cg_weaponSelect_vmCvar.integer);
         return;
     case 'b':   /* 0x3003ad0c */
         CG_ParseScores();
@@ -41,7 +41,7 @@ void CG_ServerCommand(void)
         CG_GameMessage(CG_TranslateMessage(CG_Argv(1), "game message"));
         return;
     case 'g':   /* 0x3003ada8 */
-        CG_PlayClientSoundAliasByName(cg_soundGameMessage);
+        CG_PlayClientSoundAliasByName(cgs.media.soundGameMessage);
         CG_BoldGameMessage(CG_TranslateMessage(CG_Argv(1), "bold game message"));
         return;
     case 'h':   /* 0x3003adc1 */
@@ -52,7 +52,7 @@ void CG_ServerCommand(void)
         text = (const char *)(intptr_t)cgame_syscall(
             CG_SE_LOCALIZE_MESSAGE, (intptr_t)CG_Argv(1),
             (intptr_t)"chat message");
-        CG_PlayClientSoundAliasByName(cgs_media_playerTalkSound);
+        CG_PlayClientSoundAliasByName(cgs.media.talkSound);
         /* 0x3003adfa..0x3003ae11: strncpy(name, text, 0x95); name[0x95] = 0. */
         Q_strncpyz(name, text, (int32_t)sizeof(name));
         Q_StripControl0x19(name);
@@ -64,7 +64,7 @@ void CG_ServerCommand(void)
         text = (const char *)(intptr_t)cgame_syscall(
             CG_SE_LOCALIZE_MESSAGE, (intptr_t)CG_Argv(1),
             (intptr_t)"team chat message");
-        CG_PlayClientSoundAliasByName(cgs_media_playerTalkSound);
+        CG_PlayClientSoundAliasByName(cgs.media.talkSound);
         /* 0x3003ae76..0x3003ae8d: strncpy(name, text, 0x95); name[0x95] = 0. */
         Q_strncpyz(name, text, (int32_t)sizeof(name));
         Q_StripControl0x19(name);
@@ -85,21 +85,21 @@ void CG_ServerCommand(void)
             return;
         }
 
-        cg_complaintEndTime = coduo_int32_from_bits((uint32_t)cg_time + 20000u);
-        cg_complaintClientNum = value;
+        cgs.complaintEndTime = coduo_wrap_add_i32(cg.time, 20000);
+        cgs.complaintClientNum = value;
         /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
-        if (cg_complaintClientNum < 0) {
-            cg_complaintEndTime = coduo_int32_from_bits((uint32_t)cg_time + 10000u);
+        if (cgs.complaintClientNum < 0) {
+            cgs.complaintEndTime = coduo_wrap_add_i32(cg.time, 10000);
         }
         return;
     case 'n': CG_MapRestart(qtrue); return;   /* 0x3003af79 */
     case 'o': {  /* 0x3003af98 */
         snd_alias_t *alias = trap_Com_PickSoundAlias(CG_Argv(1), vec3_origin);
-        cgame_syscall(CG_MSS_PLAY_MUSIC_ALIAS, (intptr_t)alias);
+        trap_MSS_PlayMusicAlias(alias);
         return;
     }
     case 'p':   /* 0x3003afda */
-        cgame_syscall(CG_MSS_STOP_MUSIC, coduo_crt_atoi(CG_Argv(1)));
+        trap_MSS_StopMusic(coduo_crt_atoi(CG_Argv(1)));
         return;
     case 'q':   /* 0x3003b011 */
         value = coduo_crt_atoi(CG_Argv(2));
@@ -124,13 +124,12 @@ void CG_ServerCommand(void)
         /* 0x3003b195..0x3003b1a8: the name pointer pushed for the (no-argument)
          * trap_DateTimeStamp stays on the stack as va's THIRD argument:
          * va("record %s-%s", stamp, name). */
-        cgame_syscall(CG_EXECUTE_COMMAND,
-                      (intptr_t)va("record %s-%s", text, name));
+        trap_ExecuteCommand(va("record %s-%s", text, name));
         return;
     case 'D':   /* 0x3003b1cf */
         trap_Cvar_VariableStringBuffer("cg_autodemo", name, 2);
         if (coduo_crt_atoi(name) == 1)
-            cgame_syscall(CG_EXECUTE_COMMAND, (intptr_t)"stoprecord");
+            trap_ExecuteCommand("stoprecord");
         return;
     case 'E':   /* 0x3003b221 */
         trap_Cvar_VariableStringBuffer("cg_autoscreenshot", name, 2);
@@ -139,11 +138,10 @@ void CG_ServerCommand(void)
         Q_StripToAlphanumeric(name);
         text = trap_DateTimeStamp();
         /* 0x3003b26b..0x3003b27e: same stamp-then-name order as the 'C' leg. */
-        cgame_syscall(CG_EXECUTE_COMMAND,
-                      (intptr_t)va("screenshotJPEG %s-%s", text, name));
+        trap_ExecuteCommand(va("screenshotJPEG %s-%s", text, name));
         return;
     case 'F':   /* 0x3003b2a5 */
-        cgame_syscall(CG_FX_REWIND_TIME, coduo_crt_atoi(CG_Argv(1)));
+        trap_FX_RewindTime(coduo_crt_atoi(CG_Argv(1)));
         return;
     case 'S': CG_LocalSound_f(); return;      /* 0x3003b08c */
     default:    /* 0x3003b2dc */

@@ -90,8 +90,20 @@ void UI_BuildServerDisplayList(int32_t force)
             continue;
         }
 
-        ui_compat_lan_get_server_info((int32_t)ui_netSource, server,
-                                      serverInfo, sizeof(serverInfo));
+        /* NOT_FROM_ORIGINAL_SOURCE: durable favorites have no live metadata until
+         * queried. Keep unanswered entries visible and dirty so filters cannot
+         * cancel their ping requests. Remove the previous row before processing
+         * a reply so a newly filtered server does not leave a stale row behind. */
+        if (ui_netSource == LAN_SERVER_SOURCE_FAVORITES) {
+            UI_RemoveServerFromDisplayList(server);
+            if (ping <= 0) {
+                UI_BinaryServerInsertion(server);
+                continue;
+            }
+        }
+
+        trap_LAN_GetServerInfo((int32_t)ui_netSource, server, serverInfo,
+                               sizeof(serverInfo));
         clients = coduo_crt_atoi(Info_ValueForKey(serverInfo, "clients"));
         ui_numPlayers += clients;
 
@@ -171,10 +183,7 @@ void UI_BuildServerDisplayList(int32_t force)
             continue;
         }
 
-        if (ui_netSource == LAN_SERVER_SOURCE_FAVORITES) {
-            UI_RemoveServerFromDisplayList(server);
-        }
-        UI_InsertServerIntoDisplayList(server);
+        UI_BinaryServerInsertion(server);
         if (ping > 0) {
             trap_LAN_MarkServerDirty((int32_t)ui_netSource, server, qfalse);
             ++ui_filteredServerCount;

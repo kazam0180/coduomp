@@ -9,7 +9,7 @@
 // Assigned mechanical name `Q_SwayRand` is REJECTED. It was matched to this
 // function only by byte size (win 0x6d == matched 0x6d), which the naming rules
 // forbid; there is no RNG here (no seed state, no LCG/multiply-add, no masking).
-// This function reads the client game clock cg_time, time-interpolates an integer
+// This function reads the client game clock cg.time, time-interpolates an integer
 // endpoint pair, and returns a float in ST0 with a type-selected owner-relative
 // post-adjustment. It is a UI/HUD coordinate value-node evaluator.
 //
@@ -35,7 +35,7 @@
 _Static_assert(offsetof(cgAlignedDrawItem, height) == 0x0c,
                "cgAlignedDrawItem.height at +0x0c");
 
-long double CG_HudElemY(const hudElem_t *node,
+WIDE_FLOAT CG_HudElemY(const hudElem_t *node,
                                   const cgAlignedDrawItem *item)
 {
     /*
@@ -51,18 +51,17 @@ long double CG_HudElemY(const hudElem_t *node,
      * would round before the caller. Held and returned with the established
      * long-double raw-ST0 carrier; CG_GetHudElemInfo performs the target's sole
      * FSTP to item->y at 0x30029dd8. */
-    long double value;
+    WIDE_FLOAT value;
     int32_t elapsed = 0;
     qboolean interpolating = qfalse;
 
     if (duration > 0) {
         /*
-         * 0x30029b0f..0x30029b1a: elapsed = cg_time - node->moveStartTime (signed
+         * 0x30029b0f..0x30029b1a: elapsed = cg.time - node->moveStartTime (signed
          * SUB, [0x304831b0] - [EAX+0x54]). If elapsed >= duration the window has
          * fully elapsed (signed JGE at 0x30029b1a): use the settled value.
          */
-        elapsed = coduo_int32_from_bits((uint32_t)cg_time -
-                                   (uint32_t)node->moveStartTime);
+        elapsed = coduo_wrap_sub_i32(cg.time, node->moveStartTime);
         if (elapsed < duration) {
             interpolating = qtrue;
         }
@@ -91,13 +90,13 @@ long double CG_HudElemY(const hudElem_t *node,
          * the 80-bit chain -- it is never converted to float, so no (float)prev
          * cast here (that would round). numer/duration reach the chain via bare
          * FILD (0x30029b2f/0x30029b33) with no intermediate float store either. */
-        value = (long double)numer * (1.0f / (long double)duration) + prev;
+        value = (WIDE_FLOAT)numer * (1.0f / (WIDE_FLOAT)duration) + prev;
     } else {
         /*
          * 0x30029b45: settled -> value = node->y via a bare FILD [EAX+0x8] with
          * no float store, so the int reaches st0 exactly (no (float) rounding).
          */
-        value = (long double)node->y;
+        value = (WIDE_FLOAT)node->y;
     }
 
     /*
@@ -113,11 +112,11 @@ long double CG_HudElemY(const hudElem_t *node,
     case HUDELEM_ALIGN_CENTER:
         /* 0x30029b5e: FLD item->height; FMUL 0.5f; FSUBP -> value - height*0.5 */
         value = value -
-                (long double)item->height * (long double)0.5f;
+                (WIDE_FLOAT)item->height * (WIDE_FLOAT)0.5f;
         break;
     case HUDELEM_ALIGN_END:
         /* 0x30029b57: FSUB item->height -> value - height */
-        value = value - (long double)item->height;
+        value = value - (WIDE_FLOAT)item->height;
         break;
     case HUDELEM_ALIGN_START:
     default:

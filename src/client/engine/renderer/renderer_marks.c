@@ -1,3 +1,4 @@
+#include "compat/coduo_x87_eval.h"
 #include "backend.h"
 
 #include "math/q_math.h"
@@ -15,6 +16,10 @@ enum renderer_box_plane_side_e {
     R_BOX_SIDE_FRONT = 1,
     R_BOX_SIDE_BACK = 2
 };
+
+/* Original float constant 0x005b9f40: the far projection extends twenty
+ * radii behind each source point. */
+#define R_MARK_FAR_PROJECTION_SCALE (-20.0f)
 
 enum renderer_mark_limits_e {
     R_MARK_MAX_WORLD_SURFACES = 4096,
@@ -55,17 +60,17 @@ void R_ChopPolyBehindPlane(
 
     for (pointIndex = 0; pointIndex < inPointCount; ++pointIndex) {
         const renderer_mark_clip_vertex_t *point = &inPoints[pointIndex];
-        const long double distanceRaw =
-            ((long double)point->xyz[2] * planeNormal[2] +
-             (long double)point->xyz[0] * planeNormal[0]) +
-            (long double)point->xyz[1] * planeNormal[1] -
-            (long double)planeDistance;
+        const WIDE_FLOAT distanceRaw =
+            ((WIDE_FLOAT)point->xyz[2] * planeNormal[2] +
+             (WIDE_FLOAT)point->xyz[0] * planeNormal[0]) +
+            (WIDE_FLOAT)point->xyz[1] * planeNormal[1] -
+            (WIDE_FLOAT)planeDistance;
         renderer_mark_plane_side_t side;
 
         distances[pointIndex] = (float)distanceRaw;
-        if (distanceRaw > (long double)epsilon)
+        if (distanceRaw > (WIDE_FLOAT)epsilon)
             side = R_MARK_SIDE_FRONT;
-        else if (distanceRaw < -(long double)epsilon)
+        else if (distanceRaw < -(WIDE_FLOAT)epsilon)
             side = R_MARK_SIDE_BACK;
         else
             side = R_MARK_SIDE_ON;
@@ -113,21 +118,21 @@ void R_ChopPolyBehindPlane(
             /* Keep the distance difference and intersection fraction live
              * through all five interpolations; only the output fields round
              * to float. */
-            const long double denominator =
-                (long double)distances[pointIndex] - distances[pointIndex + 1];
-            const long double fraction = denominator == 0.0L
+            const WIDE_FLOAT denominator =
+                (WIDE_FLOAT)distances[pointIndex] - distances[pointIndex + 1];
+            const WIDE_FLOAT fraction = denominator == 0.0L
                 ? 0.0L
-                : (long double)distances[pointIndex] / denominator;
+                : (WIDE_FLOAT)distances[pointIndex] / denominator;
             int32_t component;
 
             for (component = 0; component < 3; ++component) {
                 outPoint->xyz[component] = (float)(
-                    ((long double)nextPoint->xyz[component] - point->xyz[component]) *
+                    ((WIDE_FLOAT)nextPoint->xyz[component] - point->xyz[component]) *
                         fraction + point->xyz[component]);
             }
             for (component = 0; component < 2; ++component) {
                 outPoint->lightmapCoords[component] = (float)(
-                    ((long double)nextPoint->lightmapCoords[component] -
+                    ((WIDE_FLOAT)nextPoint->lightmapCoords[component] -
                         point->lightmapCoords[component]) * fraction +
                     point->lightmapCoords[component]);
             }
@@ -387,23 +392,35 @@ int32_t RE_MarkFragments(int32_t pointCount, const vec3_t *points,
             -projectionAxis[0][component];
     rendererMarkProjectionPlane.components.distance = 0.0f;
 
+    /* 0x00516954..0x005169af stores both projection offsets as floats before
+     * the point loop; the far scale radius * -20.0f is stored first. */
+    vec3_t projectedOffset;
+    vec3_t extendedOffset;
+    const float extendedScale =
+        (float)coduo_round_f32((WIDE_FLOAT)projectionRadius * R_MARK_FAR_PROJECTION_SCALE);
+    for (component = 0; component < 3; ++component) {
+        projectedOffset[component] =
+            (float)coduo_round_f32((WIDE_FLOAT)projectionRadius * projectionAxis[0][component]);
+        extendedOffset[component] =
+            (float)coduo_round_f32((WIDE_FLOAT)extendedScale * projectionAxis[0][component]);
+    }
+
     for (index = 0; index < pointCount; ++index) {
         vec3_t projectedPoint;
         vec3_t extendedPoint;
 
         for (component = 0; component < 3; ++component) {
             const float pointComponent = points[index][component];
-            const float directionComponent = projectionAxis[0][component];
 
             if (pointComponent < boundsMin[component])
                 boundsMin[component] = pointComponent;
             if (pointComponent > boundsMax[component])
                 boundsMax[component] = pointComponent;
 
-            projectedPoint[component] = pointComponent +
-                projectionRadius * directionComponent;
-            extendedPoint[component] = pointComponent +
-                (projectionRadius * -20.0f) * directionComponent;
+            projectedPoint[component] = (float)coduo_round_f32(
+                (WIDE_FLOAT)projectedOffset[component] + pointComponent);
+            extendedPoint[component] = (float)coduo_round_f32(
+                (WIDE_FLOAT)extendedOffset[component] + pointComponent);
         }
 
         for (component = 0; component < 3; ++component) {
@@ -431,39 +448,48 @@ int32_t RE_MarkFragments(int32_t pointCount, const vec3_t *points,
             edge[component] = points[nextIndex][component] -
                               points[index][component];
 
-        clipPlaneNormals[index][0] =
-            edge[1] * projectionAxis[0][2] -
-            edge[2] * projectionAxis[0][1];
-        clipPlaneNormals[index][1] =
-            edge[2] * projectionAxis[0][0] -
-            edge[0] * projectionAxis[0][2];
-        clipPlaneNormals[index][2] =
-            edge[0] * projectionAxis[0][1] -
-            edge[1] * projectionAxis[0][0];
+        /* 0x00516bf5..0x00516c29: both products stay on the x87 stack
+         * until each normal component is stored. */
+        clipPlaneNormals[index][0] = (float)(
+            (WIDE_FLOAT)edge[1] * projectionAxis[0][2] -
+            (WIDE_FLOAT)edge[2] * projectionAxis[0][1]);
+        clipPlaneNormals[index][1] = (float)(
+            (WIDE_FLOAT)edge[2] * projectionAxis[0][0] -
+            (WIDE_FLOAT)edge[0] * projectionAxis[0][2]);
+        clipPlaneNormals[index][2] = (float)(
+            (WIDE_FLOAT)edge[0] * projectionAxis[0][1] -
+            (WIDE_FLOAT)edge[1] * projectionAxis[0][0]);
         (void)VectorNormalize(clipPlaneNormals[index]);
 
-        clipPlaneDistances[index] =
-            points[index][0] * clipPlaneNormals[index][0] +
-            points[index][1] * clipPlaneNormals[index][1] +
-            points[index][2] * clipPlaneNormals[index][2];
+        /* 0x00516c37..0x00516c67 sums Y, Z, then X without intermediate
+         * stores. */
+        clipPlaneDistances[index] = (float)(
+            ((WIDE_FLOAT)clipPlaneNormals[index][1] * points[index][1] +
+             (WIDE_FLOAT)points[index][2] * clipPlaneNormals[index][2]) +
+            (WIDE_FLOAT)clipPlaneNormals[index][0] * points[index][0]);
     }
 
     memcpy(clipPlaneNormals[clippedSourcePointCount], projectionAxis[0],
            sizeof(vec3_t));
-    clipPlaneDistances[clippedSourcePointCount] =
-        points[0][0] * projectionAxis[0][0] +
-        points[0][1] * projectionAxis[0][1] +
-        points[0][2] * projectionAxis[0][2] - projectionRadius;
+    /* 0x00516ca4..0x00516d06 sums Y, Z, then X and subtracts the radius
+     * before the only store. */
+    clipPlaneDistances[clippedSourcePointCount] = (float)(
+        (((WIDE_FLOAT)projectionAxis[0][1] * points[0][1] +
+          (WIDE_FLOAT)projectionAxis[0][2] * points[0][2]) +
+         (WIDE_FLOAT)projectionAxis[0][0] * points[0][0]) -
+        projectionRadius);
 
     for (component = 0; component < 3; ++component) {
         clipPlaneNormals[clippedSourcePointCount + 1][component] =
             -projectionAxis[0][component];
     }
-    clipPlaneDistances[clippedSourcePointCount + 1] =
-        points[0][0] * clipPlaneNormals[clippedSourcePointCount + 1][0] +
-        points[0][1] * clipPlaneNormals[clippedSourcePointCount + 1][1] +
-        points[0][2] * clipPlaneNormals[clippedSourcePointCount + 1][2] -
-        projectionRadius;
+    /* 0x00516d23..0x00516d4d keeps the products and sums live until the
+     * final store. */
+    clipPlaneDistances[clippedSourcePointCount + 1] = (float)(
+        (((WIDE_FLOAT)points[0][0] * clipPlaneNormals[clippedSourcePointCount + 1][0] +
+          (WIDE_FLOAT)points[0][1] * clipPlaneNormals[clippedSourcePointCount + 1][1]) +
+         (WIDE_FLOAT)points[0][2] * clipPlaneNormals[clippedSourcePointCount + 1][2]) -
+        projectionRadius);
     clipPlaneCount = clippedSourcePointCount + R_MARK_EXTRA_CLIP_PLANES;
 
     R_BoxSurfaces_r(tr.world->nodes, boundsMin, boundsMax, surfaceBuffer,
@@ -517,7 +543,7 @@ int32_t RE_MarkFragments(int32_t pointCount, const vec3_t *points,
             vec3_t edge0;
             vec3_t edge1;
             vec3_t triangleNormal;
-            float facing;
+            WIDE_FLOAT facing;
             int32_t corner;
             markFragment_t *fragment;
 
@@ -536,18 +562,22 @@ int32_t RE_MarkFragments(int32_t pointCount, const vec3_t *points,
                 edge1[component] = (*trianglePoints[2])[component] -
                                    (*trianglePoints[1])[component];
             }
-            triangleNormal[0] =
-                edge0[1] * edge1[2] - edge0[2] * edge1[1];
-            triangleNormal[1] =
-                edge0[2] * edge1[0] - edge0[0] * edge1[2];
-            triangleNormal[2] =
-                edge0[0] * edge1[1] - edge0[1] * edge1[0];
+            /* 0x00516fa9..0x00516fe7: both products stay live until each
+             * normal component is stored. */
+            triangleNormal[0] = (float)(
+                (WIDE_FLOAT)edge0[1] * edge1[2] - (WIDE_FLOAT)edge0[2] * edge1[1]);
+            triangleNormal[1] = (float)(
+                (WIDE_FLOAT)edge0[2] * edge1[0] - (WIDE_FLOAT)edge0[0] * edge1[2]);
+            triangleNormal[2] = (float)(
+                (WIDE_FLOAT)edge0[0] * edge1[1] - (WIDE_FLOAT)edge0[1] * edge1[0]);
             (void)VectorNormalize(triangleNormal);
 
-            facing = triangleNormal[0] * projectionAxis[0][0] +
-                     triangleNormal[1] * projectionAxis[0][1] +
-                     triangleNormal[2] * projectionAxis[0][2];
-            if (!(facing > 0.5f))
+            /* 0x00516ff2..0x00517015 sums X, Z, then Y and compares the
+             * unstored x87 result against 0.5f. */
+            facing = ((WIDE_FLOAT)triangleNormal[0] * projectionAxis[0][0] +
+                      (WIDE_FLOAT)triangleNormal[2] * projectionAxis[0][2]) +
+                     (WIDE_FLOAT)triangleNormal[1] * projectionAxis[0][1];
+            if (!(facing > 0.5L))
                 continue;
 
             for (corner = 0; corner < 3; ++corner) {
@@ -578,14 +608,16 @@ int32_t RE_MarkFragments(int32_t pointCount, const vec3_t *points,
                             outputPoint->xyz[component] -
                             projectionOrigin[component];
                     }
-                    outputPoint->st[0] = 0.5f + textureScale *
-                        ((relativePoint[2] * projectionAxis[1][2] +
-                          relativePoint[1] * projectionAxis[1][1]) +
-                         relativePoint[0] * projectionAxis[1][0]);
-                    outputPoint->st[1] = 0.5f + textureScale *
-                        ((relativePoint[0] * projectionAxis[2][0] +
-                          relativePoint[2] * projectionAxis[2][2]) +
-                         relativePoint[1] * projectionAxis[2][1]);
+                    /* 0x00517109..0x00517152: each dot product, scale and
+                     * 0.5 bias stay on the x87 stack until the store. */
+                    outputPoint->st[0] = (float)(0.5L + textureScale *
+                        (((WIDE_FLOAT)relativePoint[2] * projectionAxis[1][2] +
+                          (WIDE_FLOAT)relativePoint[1] * projectionAxis[1][1]) +
+                         (WIDE_FLOAT)relativePoint[0] * projectionAxis[1][0]));
+                    outputPoint->st[1] = (float)(0.5L + textureScale *
+                        (((WIDE_FLOAT)relativePoint[0] * projectionAxis[2][0] +
+                          (WIDE_FLOAT)relativePoint[2] * projectionAxis[2][2]) +
+                         (WIDE_FLOAT)relativePoint[1] * projectionAxis[2][1]));
                 }
             }
 

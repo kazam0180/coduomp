@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "compat/coduo_fp_conversion.h"
 
 #include "gl_state.h"
 #include "../client/widescreen_2d_compat.h"
@@ -53,7 +54,7 @@ int32_t RE_Text_Width(const char *text, int32_t fontHandle, float scale,
     const float finalScale =
         fixedAdvance == 0.0f ? scale * font->glyphScale : fixedAdvance;
     float asianScale = 1.0f;
-    long double lineWidth = 0.0L;
+    WIDE_FLOAT lineWidth = 0.0L;
     float maximumWidth = 0.0f;
     int32_t glyphCount = 0;
     const char *cursor = text;
@@ -121,11 +122,11 @@ int32_t RE_Text_Width(const char *text, int32_t fontHandle, float scale,
         }
 
         if (fixedAdvance == 0.0f) {
-            long double advance =
-                (long double)R_GetGlyphHorizAdvance(font, character);
+            WIDE_FLOAT advance =
+                (WIDE_FLOAT)R_GetGlyphHorizAdvance(font, character);
 
             if (character > 255)
-                advance *= (long double)asianScale;
+                advance *= (WIDE_FLOAT)asianScale;
             lineWidth += advance;
         } else {
             lineWidth += 1.0L;
@@ -133,7 +134,7 @@ int32_t RE_Text_Width(const char *text, int32_t fontHandle, float scale,
 
         /* 0x004e9702 retains the x87 line-width sum through the maximum
          * comparison and only rounds when the new maximum is stored. */
-        if (lineWidth > (long double)maximumWidth)
+        if (lineWidth > (WIDE_FLOAT)maximumWidth)
             maximumWidth = (float)lineWidth;
         ++glyphCount;
     }
@@ -143,8 +144,9 @@ int32_t RE_Text_Width(const char *text, int32_t fontHandle, float scale,
      * integer metric conversion to avoid an extra truncation. */
     const float widthScale = coduomp_frontend_text_width_scale();
     if (widthScale != 1.0f)
-        return (int32_t)(maximumWidth * finalScale * widthScale);
-    return (int32_t)(maximumWidth * finalScale);
+        return coduo_fp_to_i32_extended((WIDE_FLOAT)maximumWidth * finalScale * widthScale);
+    /* 0x004e9724..0x004e9731 passes the unrounded float product to _ftol2. */
+    return coduo_fp_to_i32_extended((WIDE_FLOAT)maximumWidth * finalScale);
 }
 
 /* Source: CoDUOMP.exe 0x004e9760..0x004e9781.
@@ -156,7 +158,8 @@ int32_t RE_Text_Height(int32_t fontHandle, float scale)
 {
     fontInfo_t *font = R_GetFontInfo(fontHandle, scale);
 
-    return (int32_t)(scale * font->lineHeight);
+    /* 0x004e9770..0x004e977d passes the unrounded float product to _ftol2. */
+    return coduo_fp_to_i32_extended((WIDE_FLOAT)scale * font->lineHeight);
 }
 
 /* Source: CoDUOMP.exe 0x004e9790..0x004e97c9.
@@ -305,11 +308,13 @@ static void R_Text_GetConsoleIcon(const uint16_t *encoded,
             ++*cursor;
             break;
         case R_CONSOLE_ICON_WIDTH:
-            *width *= (float)value * r_consoleIconSizeUnit;
+            /* 0x004e9a36..0x004e9a42 (shared with height): the size factor
+             * stays on the x87 stack into the multiply. */
+            *width = (float)((WIDE_FLOAT)value * r_consoleIconSizeUnit * *width);
             ++*cursor;
             break;
         case R_CONSOLE_ICON_HEIGHT:
-            *height *= (float)value * r_consoleIconSizeUnit;
+            *height = (float)((WIDE_FLOAT)value * r_consoleIconSizeUnit * *height);
             ++*cursor;
             break;
         case R_CONSOLE_ICON_SHADER: {
@@ -391,8 +396,9 @@ int32_t RE_Text_ConsoleWidth(const uint16_t *encoded, int32_t fontHandle,
                                              fixedAdvance, encodedCount);
             } else {
                 /* NOT_FROM_ORIGINAL_SOURCE: fixed advances and inline icons
-                 * occupy the same proportional canvas widths as glyphs. */
-                width += (float)R_DrawStrlen(text) * fixedAdvance * coduomp_frontend_text_width_scale();
+                 * occupy the same proportional canvas widths as glyphs.
+                 * 0x004e9b9a..0x004e9bc5 adds the unstored product. */
+                width = (float)((WIDE_FLOAT)R_DrawStrlen(text) * fixedAdvance * coduomp_frontend_text_width_scale() + width);
             }
         }
 
@@ -467,8 +473,10 @@ void RE_Text_ConsolePaint(float x, float y, int32_t fontHandle, float scale,
                                   &iconWidth, &iconHeight,
                                   &shaderHandle, currentColor);
             RE_SetColor(currentColor);
-            iconY = y -
-                (iconHeight + scale * r_consoleIconBaselineHeight) * 0.5f;
+            /* 0x004e9d78..0x004e9dae: product, sum and halving stay on the
+             * x87 stack until iconY is stored. */
+            iconY = (float)(y -
+                ((WIDE_FLOAT)scale * r_consoleIconBaselineHeight + iconHeight) * 0.5L);
             R_Text_PaintConsoleIcon(x + xOffset, iconY,
                                     iconWidth, iconHeight, shaderHandle);
             /* NOT_FROM_ORIGINAL_SOURCE: the following string starts after the
@@ -511,14 +519,16 @@ void RE_Text_PaintWithCursor(float x, float y, int32_t fontHandle,
     command->y = y;
     command->fontHandle = fontHandle;
     command->scale = scale;
+    /* Retail truncates each unstored product with _ftol2 and keeps AL
+     * (0x004e9e89..0x004e9ec4). */
     command->color.components[0] =
-        (uint8_t)(color[0] * r_textColorByteScale);
+        coduo_fp_to_u8_extended((WIDE_FLOAT)color[0] * r_textColorByteScale);
     command->color.components[1] =
-        (uint8_t)(color[1] * r_textColorByteScale);
+        coduo_fp_to_u8_extended((WIDE_FLOAT)color[1] * r_textColorByteScale);
     command->color.components[2] =
-        (uint8_t)(color[2] * r_textColorByteScale);
+        coduo_fp_to_u8_extended((WIDE_FLOAT)color[2] * r_textColorByteScale);
     command->color.components[3] =
-        (uint8_t)(color[3] * r_textColorByteScale);
+        coduo_fp_to_u8_extended((WIDE_FLOAT)color[3] * r_textColorByteScale);
     command->fixedAdvance = fixedAdvance;
     command->textStyle = textStyle;
     command->cursorPosition = cursorPosition;

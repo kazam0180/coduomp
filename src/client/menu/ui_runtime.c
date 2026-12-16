@@ -51,7 +51,7 @@ void Fade(int32_t *flags, float *alpha, float clamp, int32_t *nextTime,
     if ((*flags & WINDOW_FADINGOUT) != 0) {
         /* Both PE32 bodies store the rounded binary32 result with FST while
          * retaining the unrounded x87 value for the following comparison. */
-        long double faded = (long double)*alpha - fadeAmount;
+        WIDE_FLOAT faded = (WIDE_FLOAT)*alpha - fadeAmount;
 
         *alpha = (float)faded;
         if (clearFlags && faded <= 0.0f) {
@@ -61,7 +61,7 @@ void Fade(int32_t *flags, float *alpha, float clamp, int32_t *nextTime,
     }
 
     {
-        long double faded = (long double)*alpha + fadeInAmount;
+        WIDE_FLOAT faded = (WIDE_FLOAT)*alpha + fadeInAmount;
 
         *alpha = (float)faded;
         if (faded >= clamp) {
@@ -260,9 +260,10 @@ qboolean Rect_ContainsPoint(const rectDef_t *rect, float x, float y)
         return qfalse;
     }
 
-    /* Positive ordered comparisons preserve the originals' NaN rejection. */
-    return (x >= rect->x && x <= rect->x + rect->w &&
-            y >= rect->y && y <= rect->y + rect->h)
+    /* Positive ordered comparisons preserve the originals' NaN rejection.
+     * 0x30051141..0x30051165: the far edges stay wide into FCOMP. */
+    return (x >= rect->x && (WIDE_FLOAT)x <= (WIDE_FLOAT)rect->x + rect->w &&
+            y >= rect->y && (WIDE_FLOAT)y <= (WIDE_FLOAT)rect->y + rect->h)
                ? qtrue
                : qfalse;
 }

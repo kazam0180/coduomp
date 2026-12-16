@@ -5,7 +5,7 @@
 #include "../globals.h"
 
 /*
- * CG_DrawScoreboard_ListBanner (0x300361d0)
+ * CG_DrawScoreboard_Backdrop (0x300361d0)
  *
  * Draws the header/banner block at the top of the multiplayer scoreboard: a dark
  * background panel, a frame of divider bars, the localized game-type name, the map
@@ -23,14 +23,14 @@
  * touches ("scoreboard gametype display", "CGAME_LISTENSERVER", "0.0.0.0:0",
  * "maps"/"mp"/".bsp") and the cgs.gametype/hostname/mapname mirrors it reads prove
  * the scoreboard-banner role. The symbolized Mac cgame confirms the exact source
- * name CG_DrawScoreboard_ListBanner.
+ * name CG_DrawScoreboard_Backdrop.
  *
  * CoDUOMP.exe's recovered dispatcher identifies the cgame text traps 52/53/54
  * and the banner query traps 128/129. Float args to the
  * variadic traps are forwarded by raw 32-bit bit pattern (FSTP float -> dword PUSH,
  * no double promotion); CG_FloatBits reproduces that. Screen coordinates are the
  * virtual 640x480 UI space scaled by cgs.screenXScale/cgs.screenYScale, the same
- * CG_AdjustFrom640 transform used by CG_DrawStretchPic.
+ * CG_AdjustFrom640 transform used by CG_DrawCroppedPic.
  *
  * ABI: cdecl, one float arg (arg0 at entry+4), plain RET, no return value. The body
  * is /GS-guarded: it snapshots __security_cookie ([0x30081650]) on entry and
@@ -92,7 +92,7 @@ cgame_compat_banner_casecmpn(const char *a, const char *b, int32_t n)
     return 0;
 }
 
-void CG_DrawScoreboard_ListBanner(float fade)
+void CG_DrawScoreboard_Backdrop(float fade)
 {
     vec4_t color;                 /* {r,g,b,a} draw color, reused across draws */
     qhandle_t blackShader;
@@ -116,10 +116,10 @@ void CG_DrawScoreboard_ListBanner(float fade)
     CG_DrawInformation(0);
     blackShader = (qhandle_t)cgame_syscall(CG_R_REGISTERSHADER,
                                            (intptr_t)"black", 5);
-    trap_R_DrawStretchPic(CG_FloatBits(120.0f * cgs_screenXScale),
-                          CG_FloatBits(22.0f * cgs_screenYScale),
-                          CG_FloatBits(400.0f * cgs_screenXScale),
-                          CG_FloatBits(430.0f * cgs_screenYScale),
+    trap_R_DrawStretchPic(CG_FloatBits(120.0f * cgs.screenXScale),
+                          CG_FloatBits(22.0f * cgs.screenYScale),
+                          CG_FloatBits(400.0f * cgs.screenXScale),
+                          CG_FloatBits(430.0f * cgs.screenYScale),
                           CG_FloatBits(0.0f), CG_FloatBits(0.0f),
                           CG_FloatBits(1.0f), CG_FloatBits(1.0f),
                           blackShader);
@@ -132,10 +132,10 @@ void CG_DrawScoreboard_ListBanner(float fade)
                                            (intptr_t)"white", 5);
     for (i = 0; i < 6; i++) {
         trap_R_DrawStretchPic(
-            CG_FloatBits(cg_scoreboardBannerBars[i][0] * cgs_screenXScale),
-            CG_FloatBits(cg_scoreboardBannerBars[i][1] * cgs_screenYScale),
-            CG_FloatBits(cg_scoreboardBannerBars[i][2] * cgs_screenXScale),
-            CG_FloatBits(cg_scoreboardBannerBars[i][3] * cgs_screenYScale),
+            CG_FloatBits(cg_scoreboardBannerBars[i][0] * cgs.screenXScale),
+            CG_FloatBits(cg_scoreboardBannerBars[i][1] * cgs.screenYScale),
+            CG_FloatBits(cg_scoreboardBannerBars[i][2] * cgs.screenXScale),
+            CG_FloatBits(cg_scoreboardBannerBars[i][3] * cgs.screenYScale),
             CG_FloatBits(0.0f), CG_FloatBits(0.0f),
             CG_FloatBits(1.0f), CG_FloatBits(1.0f),
             whiteShader);
@@ -154,8 +154,7 @@ void CG_DrawScoreboard_ListBanner(float fade)
      * FILDed straight into its FMUL/FSUBR (e.g. 0x300363c8 FILD; 0x300363d7 FMUL 0.5f;
      * 0x30036666 FILD; 0x3003666f FSUBR 511.0f) with no float store, so it stays exact
      * in 80-bit -- do NOT re-add a (float) cast, which would round the integer. */
-    gametypeToken = (const char *)(intptr_t)cgame_syscall(CG_UI_GET_GAMETYPE_DISPLAY_NAME,
-                                    (intptr_t)cgs_gametype);
+    gametypeToken = trap_UI_GetGameTypeDisplayName(cgs.gametype);
     gametypeText = (const char *)(intptr_t)cgame_syscall(CG_SE_LOCALIZE_MESSAGE,
                                     (intptr_t)gametypeToken,
                                     (intptr_t)"scoreboard gametype display");
@@ -164,8 +163,8 @@ void CG_DrawScoreboard_ListBanner(float fade)
     int32_t gametypeCenterDelta = coduo_int32_from_bits(
         24u - (uint32_t)metric);
     float gametypeY = (float)(
-        (long double)51.0f -
-        (long double)gametypeCenterDelta * (long double)0.5f);
+        (WIDE_FLOAT)51.0f -
+        (WIDE_FLOAT)gametypeCenterDelta * (WIDE_FLOAT)0.5f);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(129.0f),                              /* x */
                   CG_FloatBits(gametypeY),                           /* y */
@@ -177,7 +176,7 @@ void CG_DrawScoreboard_ListBanner(float fade)
 
     /* --- extract the base map name from cgs.mapname ("maps/mp/<name>.bsp"). */
     for (i = 0; ; i++) {
-        char c = cgs_mapname[i];
+        char c = cgs.mapname[i];
         mapName[i] = c;
         if (c == '\0')
             break;
@@ -230,7 +229,7 @@ void CG_DrawScoreboard_ListBanner(float fade)
         for (;;) {
             if (!(scale > 0.075f))
                 break;
-            scale = (float)((long double)scale - (long double)0.025f);
+            scale = (float)((WIDE_FLOAT)scale - (WIDE_FLOAT)0.025f);
             labelWidth = coduo_int32_from_bits((uint32_t)cgame_syscall(
                 CG_R_TEXT_WIDTH, (intptr_t)mapBase, 0,
                 CG_FloatBits(scale), 0));
@@ -255,11 +254,11 @@ void CG_DrawScoreboard_ListBanner(float fade)
     int32_t paddedMapWidth = coduo_int32_from_bits(
         (uint32_t)textWidth + (uint32_t)BANNER_TEXT_PAD);
     float mapX = (float)(
-        (long double)511.0f - (long double)paddedMapWidth);
+        (WIDE_FLOAT)511.0f - (WIDE_FLOAT)paddedMapWidth);
     int32_t mapCenterDelta = coduo_int32_from_bits(24u - (uint32_t)metric);
     float mapY = (float)(
-        (long double)51.0f -
-        (long double)mapCenterDelta * (long double)0.5f);
+        (WIDE_FLOAT)51.0f -
+        (WIDE_FLOAT)mapCenterDelta * (WIDE_FLOAT)0.5f);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(mapX),                          /* x */
                   CG_FloatBits(mapY),                          /* y */
@@ -270,7 +269,7 @@ void CG_DrawScoreboard_ListBanner(float fade)
                   0, 0, 3);
 
     /* --- host name line: query the server address, substitute local-listen text. */
-    serverAddr = (const char *)(intptr_t)cgame_syscall(CG_CL_GET_SERVER_IP_ADDRESS);
+    serverAddr = trap_CL_GetServerIPAddress();
     if (serverAddr != 0 &&
         Q_stricmpn("0.0.0.0:0", serverAddr, BANNER_STRICMP_UNBOUNDED) == 0) {
         serverAddr = CG_SafeTranslateString_Internal("cgame", "CGAME_LISTENSERVER");
@@ -288,7 +287,7 @@ void CG_DrawScoreboard_ListBanner(float fade)
         CG_R_TEXT_WIDTH, (intptr_t)serverAddr, 0,
         CG_FloatBits(0.2f), 0));
     textWidth = coduo_int32_from_bits((uint32_t)cgame_syscall(
-        CG_R_TEXT_WIDTH, (intptr_t)cgs_hostname, 0,
+        CG_R_TEXT_WIDTH, (intptr_t)cgs.hostname, 0,
         CG_FloatBits(0.2f), 0));
     combinedWidth = coduo_int32_from_bits(
         (uint32_t)textWidth + (uint32_t)labelWidth +
@@ -297,12 +296,12 @@ void CG_DrawScoreboard_ListBanner(float fade)
         for (;;) {
             if (!(scale > 0.075f))
                 break;
-            scale = (float)((long double)scale - (long double)0.01f);
+            scale = (float)((WIDE_FLOAT)scale - (WIDE_FLOAT)0.01f);
             labelWidth = coduo_int32_from_bits((uint32_t)cgame_syscall(
                 CG_R_TEXT_WIDTH, (intptr_t)serverAddr, 0,
                 CG_FloatBits(scale), 0));
             textWidth = coduo_int32_from_bits((uint32_t)cgame_syscall(
-                CG_R_TEXT_WIDTH, (intptr_t)cgs_hostname, 0,
+                CG_R_TEXT_WIDTH, (intptr_t)cgs.hostname, 0,
                 CG_FloatBits(scale), 0));
             combinedWidth = coduo_int32_from_bits(
                 (uint32_t)textWidth + (uint32_t)labelWidth +
@@ -316,22 +315,22 @@ void CG_DrawScoreboard_ListBanner(float fade)
         CG_R_TEXT_HEIGHT, 0, CG_FloatBits(scale)));
     int32_t hostCenterDelta = coduo_int32_from_bits(14u - (uint32_t)metric);
     float hostY = (float)(
-        (long double)447.0f -
-        (long double)hostCenterDelta * (long double)0.5f);
+        (WIDE_FLOAT)447.0f -
+        (WIDE_FLOAT)hostCenterDelta * (WIDE_FLOAT)0.5f);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(129.0f),                                /* x */
                   CG_FloatBits(hostY),                          /* y */
                   0,
                   CG_FloatBits(scale),
                   (intptr_t)color,
-                  (intptr_t)cgs_hostname,
+                  (intptr_t)cgs.hostname,
                   0, 0, 3);
     textWidth = coduo_int32_from_bits((uint32_t)cgame_syscall(
         CG_R_TEXT_WIDTH, (intptr_t)serverAddr, 0, CG_FloatBits(scale), 0));
     int32_t paddedAddressWidth = coduo_int32_from_bits(
         (uint32_t)textWidth + (uint32_t)BANNER_TEXT_PAD);
     float addressX = (float)(
-        (long double)511.0f - (long double)paddedAddressWidth);
+        (WIDE_FLOAT)511.0f - (WIDE_FLOAT)paddedAddressWidth);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(addressX),                       /* x */
                   CG_FloatBits(hostY),                          /* y */

@@ -1,4 +1,5 @@
 #include "../client_recovered.h"
+#include "compat/coduo_fp_conversion.h"
 #include "compat/crt/atof_compat.h"
 #include "../globals.h"
 
@@ -25,9 +26,9 @@
 //     trap_Argv(1, ...), converts it to seconds with atof, rounds
 //     (seconds * 1000) to an integer millisecond duration, resolves the loaded
 //     cg_shock_* cvars into the manual shellshock parameter block
-//     cg_consoleShellShock (CG_SetShellShockParams), and arms the effect by
-//     recording the current cg.time as cg_shellShockStartTime and the rounded
-//     duration as cg_shellShockDuration. The scene reader (0x30042160) then plays
+//     cgs.shellshocks[0] (CG_SetShellShockParams), and arms the effect by
+//     recording the current cg.time as cg.shellShockStartTime and the rounded
+//     duration as cg.shellShockDuration. The scene reader (0x30042160) then plays
 //     the manual shellshock from these three globals.
 //
 // The .mcode's mechanical name `ConcatArgs` is a pure size match (win 0xde ==
@@ -48,8 +49,9 @@
 //   FLD  float [ESP+0xc]
 //   FADD double 9.3132257e-10 ; += 2^-30 nudge
 //   FISTP dword [ESP+0x8]    ; store rounded-to-nearest int32 ms
-// i.e. duration_ms = lrint((float)(atof(token) * 1000.0f) + 2^-30) under the
-// default round-to-nearest FPU mode. Modeled below with an explicit round.
+// i.e. duration_ms = round-to-nearest-even((float)(atof(token) * 1000.0f) +
+// 2^-30), with NaN or out-of-range giving INT32_MIN. Modeled below with the
+// shared portable FISTP conversion.
 
 /* 0x3007be88 .rdata: the seconds->milliseconds scale, a 32-bit float 1000.0. */
 #define CG_MS_PER_SECOND 1000.0f
@@ -88,22 +90,16 @@ void CG_ShellShock_f(void)
      * float slot, add the double nudge, then use a bare FISTP under the active
      * (normally nearest-even) control word. */
     float scaledMilliseconds = (float)(
-        (long double)coduo_compat_atof(token) * (long double)CG_MS_PER_SECOND);
-    double rounded = nearbyint(
+        (WIDE_FLOAT)coduo_compat_atof(token) * (WIDE_FLOAT)CG_MS_PER_SECOND);
+    int32_t durationMs = coduo_fp_round_to_i32_f64(
         (double)scaledMilliseconds + CG_SHELLSHOCK_ROUND_NUDGE);
-    int32_t durationMs;
-    if (!(rounded >= (double)INT32_MIN && rounded <= (double)INT32_MAX)) {
-        durationMs = INT32_MIN;
-    } else {
-        durationMs = (int32_t)rounded;
-    }
 
     /* 0x3001755f..0x30017564: resolve the loaded cg_shock_* cvars into the
      * manual shellshock parameter block (destination passed in ESI). */
-    CG_SetShellShockParams(&cg_consoleShellShock);
+    CG_SetShellShockParams(&cgs.shellshocks[0]);
 
     /* 0x30017569..0x30017577: arm the manual shellshock for the scene reader:
      * record the current game time as the start and the rounded duration. */
-    cg_shellShockStartTime = coduo_int32_from_bits(cg_time);
-    cg_shellShockDuration = durationMs;
+    cg.shellShockStartTime = cg.time;
+    cg.shellShockDuration = durationMs;
 }

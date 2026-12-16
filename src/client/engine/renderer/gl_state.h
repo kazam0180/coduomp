@@ -234,8 +234,8 @@ typedef struct frontEndCounters_s {
 } frontEndCounters_t;
 
 /* Map-authored flare/corona record built by R_LoadCorona. scale becomes the
- * sprite radius, zCutoff rejects low view directions, and zFadeOut starts the
- * alpha fade toward that cutoff. The final four bytes are RGBA, including the
+ * sprite radius, zCutoff rejects view directions at or above it, and zFadeOut
+ * starts the alpha fade toward that cutoff. The final four bytes are RGBA, including the
  * loader-supplied constant alpha; there is no ABI gap in this 32-byte record. */
 typedef struct renderer_world_corona_s {
     struct shader_s *shader; /* original +0x00 */
@@ -533,7 +533,8 @@ typedef enum cullType_e {
 } cullType_t;
 
 /* Q3 supplies the inherited glstate_t identity and still-valid member names;
- * the two shipped CoD clients prove this expanded and reordered 0xd0 form. */
+ * the two shipped CoD clients prove this expanded and reordered form, and
+ * CoDUOMP.exe 0x004f70b6 clears all 0xd8 bytes of it in GLimp_Shutdown. */
 typedef struct glstate_s {
     int32_t currenttmu;                      /* original +0x00 */
     int32_t currentClientTmu;                   /* original +0x04 */
@@ -557,6 +558,8 @@ typedef struct glstate_s {
     trRefEntity_t *currentLightingEntity; /* original +0xc4 */
     uint32_t currentLightingFlags;             /* original +0xc8 */
     uint32_t normalizeTarget;                   /* original +0xcc */
+    uint32_t currentFragmentShader;             /* original +0xd0: ATI shader */
+    struct renderer_vertex_program_s *currentVertexProgram; /* original +0xd4 */
 } glstate_t;
 
 #define RENDERER_NORETURN_IMPORT __attribute__((noreturn))
@@ -605,9 +608,8 @@ typedef struct refimport_s {
     void (*FS_WriteFile)(const char *filename, const void *buffer,
                          int32_t size);
     qboolean (*FS_FileExists)(const char *filename); /* original +0x60 */
-    int32_t (*FS_FOpenFileRead)(const char *filename,
-                                int32_t *fileHandle,
-                                qboolean uniqueFile); /* original +0x64 */
+    int32_t (*FS_FOpenFileByMode)(const char *qpath, int32_t *fileHandle,
+                                  fsMode_t mode); /* original +0x64 */
     void (*FS_FCloseFile)(int32_t fileHandle);       /* original +0x68 */
     int32_t (*FS_Read)(void *buffer, int32_t size,
                        int32_t fileHandle);           /* original +0x6c */
@@ -810,7 +812,7 @@ RENDERER_ASSERT_I386_IMPORT_SLOT(FS_ListFiles, 21);
 RENDERER_ASSERT_I386_IMPORT_SLOT(FS_FreeFileList, 22);
 RENDERER_ASSERT_I386_IMPORT_SLOT(FS_WriteFile, 23);
 RENDERER_ASSERT_I386_IMPORT_SLOT(FS_FileExists, 24);
-RENDERER_ASSERT_I386_IMPORT_SLOT(FS_FOpenFileRead, 25);
+RENDERER_ASSERT_I386_IMPORT_SLOT(FS_FOpenFileByMode, 25);
 RENDERER_ASSERT_I386_IMPORT_SLOT(FS_FCloseFile, 26);
 RENDERER_ASSERT_I386_IMPORT_SLOT(FS_Read, 27);
 RENDERER_ASSERT_I386_IMPORT_SLOT(FS_Write, 28);
@@ -1356,7 +1358,11 @@ _Static_assert(offsetof(glstate_t, normalizeTarget) == 0xcc,
                "i386 GL-state normalization target moved");
 _Static_assert(sizeof(((glstate_t *)0)->normalizeTarget) == 0x04,
                "i386 GL-state normalization-target extent changed");
-_Static_assert(sizeof(glstate_t) == 0xd0,
+_Static_assert(offsetof(glstate_t, currentFragmentShader) == 0xd0,
+               "i386 GL-state current fragment shader moved");
+_Static_assert(offsetof(glstate_t, currentVertexProgram) == 0xd4,
+               "i386 GL-state current vertex program moved");
+_Static_assert(sizeof(glstate_t) == 0xd8,
                "original i386 GL-state size changed");
 _Static_assert(_Alignof(glconfig_t) == 0x04,
                "i386 renderer GL-config alignment changed");

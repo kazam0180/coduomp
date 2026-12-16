@@ -15,6 +15,7 @@
 #include "renderer/renderer_api.h"
 
 #include "qcommon/q_string.h"
+#include "compat/crt/format_compat.h"
 
 #include <setjmp.h>
 #include <stdlib.h>
@@ -75,7 +76,7 @@ void Com_ErrorCleanup(void)
     case ERR_DROP:
     case ERR_DISCONNECT:
         Com_Printf(
-            "\n********************\nERROR: %s\n********************\n",
+            "********************\nERROR: %s\n********************\n",
             com_errorMessage);
         if (com_errorCode == ERR_DROP &&
             (dedicated == NULL || dedicated->integer == 0)) {
@@ -143,10 +144,13 @@ _Noreturn void Com_Error(errorParm_t errorCode, const char *format, ...)
 
     Com_ClearTempMemory();
 
-    /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
+    /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use.
+     * The retail body formats with the CRT vsprintf (0x0043a09a); the shared
+     * adapter keeps its floating conversions within the bounded message. */
     va_start(args, format);
-    (void)vsnprintf(com_errorMessage, sizeof(com_errorMessage), format, args);
+    (void)coduo_crt_vsnprintf(com_errorMessage, sizeof(com_errorMessage) - 1, format, args);
     va_end(args);
+    com_errorMessage[sizeof(com_errorMessage) - 1] = '\0';
     Q_strncpyz(originalMessage, com_errorMessage, sizeof(originalMessage));
 
     if (errorCode == ERR_SCRIPT ||
@@ -221,9 +225,9 @@ _Noreturn void Com_Error(errorParm_t errorCode, const char *format, ...)
     }
 
     CL_Shutdown();
-    SV_Shutdown(va("EXE_SERVER_FATAL_CRASHED\x15 %s",
+    SV_Shutdown(va("EXE_SERVER_FATAL_CRASHED\x15 \x14%s",
                    originalMessage));
-    Hunk_Clear();
+    Hunk_ClearToStart();
     Com_Close();
     Sys_Error("%s", com_errorMessage);
 }

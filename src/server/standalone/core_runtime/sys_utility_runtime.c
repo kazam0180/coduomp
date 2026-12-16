@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "compat/coduo_fp_conversion.h"
+#include "compat/coduo_native_x87.h"
 #include "core_runtime_private.h"
 
 #define SYS_BYTE_SWAP_32(value) \
@@ -55,52 +57,14 @@ void FUN_080cb276(void)
 
 void Sys_SnapVector(vec3_t vector)
 {
-#if SYS_HAS_X87_INLINE_ASM
-    __asm__ __volatile__("fnstcw %0"
-                         : "=m"(sys_snapVectorSavedFpuControlWord)
-                         :
-                         : "memory");
-    __asm__ __volatile__("fldcw %0"
-                         :
-                         : "m"(sys_snapVectorFpuControlWord)
-                         : "memory");
-
-    __asm__ __volatile__(
-        "flds %0\n\t"
-        "fistpl %0\n\t"
-        "fildl %0\n\t"
-        "fstps %0"
-        : "+m"(vector[0])
-        :
-        : "memory");
-    __asm__ __volatile__(
-        "flds %0\n\t"
-        "fistpl %0\n\t"
-        "fildl %0\n\t"
-        "fstps %0"
-        : "+m"(vector[1])
-        :
-        : "memory");
-    __asm__ __volatile__(
-        "flds %0\n\t"
-        "fistpl %0\n\t"
-        "fildl %0\n\t"
-        "fstps %0"
-        : "+m"(vector[2])
-        :
-        : "memory");
-
-    __asm__ __volatile__("fldcw %0"
-                         :
-                         : "m"(sys_snapVectorSavedFpuControlWord)
-                         : "memory");
-#elif defined(CODUO_ENGINE_ALLOW_NON_X87_FLOAT)
-    vector[0] = (float)(int32_t)rintf(vector[0]);
-    vector[1] = (float)(int32_t)rintf(vector[1]);
-    vector[2] = (float)(int32_t)rintf(vector[2]);
-#else
-#error "Sys_SnapVector requires x87 inline assembly for original behavior"
-#endif
+    /* Retail CoDUOMP.exe 0x0046e070..0x0046e0b4: each lane is FLD m32; FISTP
+     * m32 under the process round-to-nearest control word, then FILD/FSTP.
+     * The Windows body does not load a control word of its own. A NaN or
+     * out-of-range lane stores the masked integer indefinite (INT32_MIN), so
+     * it snaps to -2147483648.0f on every host. */
+    vector[0] = (float)coduo_fp_round_to_i32_f32(vector[0]);
+    vector[1] = (float)coduo_fp_round_to_i32_f32(vector[1]);
+    vector[2] = (float)coduo_fp_round_to_i32_f32(vector[2]);
 }
 
 void Sys_SnapVectorWithControlWord(vec3_t vector, uint16_t controlWord)

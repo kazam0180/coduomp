@@ -1,5 +1,7 @@
+#include "compat/crt/scan_compat.h"
 #include "compat/crt/sqrt_compat.h"
 #include "cgame.h"
+#include "qcommon/cgame_syscall_types.h"
 #include "../renderer/renderer_gpu_profile.h"
 #include "widescreen_2d_compat.h"
 
@@ -90,7 +92,7 @@ static const float cl_mouseMsecToSeconds = CL_MSEC_TO_SECONDS;
 /* Source: CoDUOMP.exe 0x0040b680..0x0040b6fc.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_0040b680_0040b6fd.mcode.
  * Name and accumulator semantics: exact same-module Mac symbol CL_KeyState. */
-long double CL_KeyState(clKeyButton_t *button)
+WIDE_FLOAT CL_KeyState(clKeyButton_t *button)
 {
     int32_t elapsedMsec =
         button->accumulatedMsec;
@@ -110,7 +112,7 @@ long double CL_KeyState(clKeyButton_t *button)
 
     /* The fraction stays live through the caller's angle or movement scale;
      * there is no binary32 return boundary before those operations. */
-    const long double fraction = (long double)elapsedMsec / cl_commandFrameMsec;
+    const WIDE_FLOAT fraction = (WIDE_FLOAT)elapsedMsec / cl_commandFrameMsec;
     if (fraction < 0.0f)
         return 0.0f;
     if (fraction > 1.0f)
@@ -123,7 +125,7 @@ long double CL_KeyState(clKeyButton_t *button)
  * Name and input mapping: exact same-module Mac symbol CL_AdjustAngles. */
 void CL_AdjustAngles(void)
 {
-    long double speed = (long double)cls.frameTime;
+    WIDE_FLOAT speed = (WIDE_FLOAT)cls.frameTime;
     if (in_speed.active != qfalse)
         speed *= cl_anglespeedkey->value;
     const float frameAngleSpeed = (float)(speed * CL_MSEC_TO_SECONDS);
@@ -375,7 +377,7 @@ void CL_JoystickMove(usercmd_t *command)
     /* Explicit float objects retain the original conversion boundaries even
      * when the compiler keeps excess precision across a cast. */
     const volatile float frameTime = (float)cls.frameTime;
-    long double angleSpeed = frameTime;
+    WIDE_FLOAT angleSpeed = frameTime;
     if (in_speed.active != qfalse)
         angleSpeed *= cl_anglespeedkey->value;
     const float frameAngleSpeed = (float)(angleSpeed * CL_MSEC_TO_SECONDS);
@@ -385,7 +387,7 @@ void CL_JoystickMove(usercmd_t *command)
     if (in_strafe.active == qfalse) {
         const volatile float axis = (float)cl.inputState.joystickAxis[0];
         cl.inputState.viewAngles[1] +=
-            (long double)axis * cl_yawspeed->value * frameAngleSpeed;
+            (WIDE_FLOAT)axis * cl_yawspeed->value * frameAngleSpeed;
     } else {
         command->rightmove =
             ClampChar(
@@ -396,7 +398,7 @@ void CL_JoystickMove(usercmd_t *command)
     if (in_mlooking != qfalse) {
         const volatile float axis = (float)cl.inputState.joystickAxis[1];
         cl.inputState.viewAngles[0] +=
-            (long double)axis * cl_pitchspeed->value * frameAngleSpeed;
+            (WIDE_FLOAT)axis * cl_pitchspeed->value * frameAngleSpeed;
     } else {
         command->forwardmove =
             ClampChar(
@@ -463,10 +465,10 @@ void CL_MouseMove(usercmd_t *command)
      * is stored as float before division, and acceleration is stored only
      * after adding the base sensitivity. */
     const float mouseLength = (float)coduomp_crt_sqrtl(
-        (long double)mouseX * mouseX + (long double)mouseY * mouseY);
+        (WIDE_FLOAT)mouseX * mouseX + (WIDE_FLOAT)mouseY * mouseY);
     const float mouseRate = mouseLength / (float)cl_commandFrameMsec;
     const float acceleratedSensitivity = (float)(
-        (long double)mouseRate * cl_mouseAccel->value + sensitivity->value);
+        (WIDE_FLOAT)mouseRate * cl_mouseAccel->value + sensitivity->value);
     const float effectiveSensitivity =
         cl.inputState.userCmdSensitivityScale *
         acceleratedSensitivity;
@@ -500,13 +502,13 @@ void CL_MouseMove(usercmd_t *command)
         command->rightmove =
             ClampChar(
                 (int32_t)command->rightmove +
-                coduo_fp_to_i32_extended((long double)mouseX * m_side->value));
+                coduo_fp_to_i32_extended((WIDE_FLOAT)mouseX * m_side->value));
     } else {
         float yawDelta = mouseX * m_yaw->value;
         if (cl.inputState.shellshockMouseMaxYawSpeed !=
             0.0f) {
             const float maximumYawDelta = (float)(
-                (long double)(float)cl_commandFrameMsec *
+                (WIDE_FLOAT)(float)cl_commandFrameMsec *
                 cl.inputState.shellshockMouseMaxYawSpeed *
                 cl_mouseMsecToSeconds);
             /* Apply the upper bound before the lower bound, including when
@@ -526,7 +528,7 @@ void CL_MouseMove(usercmd_t *command)
         if (cl.inputState.shellshockMouseMaxPitchSpeed !=
             0.0f) {
             const float maximumPitchDelta = (float)(
-                (long double)(float)cl_commandFrameMsec *
+                (WIDE_FLOAT)(float)cl_commandFrameMsec *
                 cl.inputState.shellshockMouseMaxPitchSpeed *
                 cl_mouseMsecToSeconds);
             /* Retain the same upper-then-lower order as the yaw limit. */
@@ -540,7 +542,7 @@ void CL_MouseMove(usercmd_t *command)
         command->forwardmove =
             ClampChar(
                 (int32_t)command->forwardmove -
-                coduo_fp_to_i32_extended((long double)mouseY * m_forward->value));
+                coduo_fp_to_i32_extended((WIDE_FLOAT)mouseY * m_forward->value));
     }
 }
 
@@ -574,11 +576,161 @@ void CL_FinishMove(usercmd_t *command)
          * encoded angle at a command-angle boundary. */
         command->angles[axis] =
             coduo_fp_to_i32_extended(
-                ((long double)cl.inputState.userCmdAimValues[axis] +
-                 (long double)cl.inputState.viewAngles[axis]) *
-                (long double)CL_ANGLE_TO_SHORT_SCALE) &
+                ((WIDE_FLOAT)cl.inputState.userCmdAimValues[axis] +
+                 (WIDE_FLOAT)cl.inputState.viewAngles[axis]) *
+                (WIDE_FLOAT)CL_ANGLE_TO_SHORT_SCALE) &
             (int32_t)UINT16_MAX;
     }
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: wheel pulses are client-owned input, never part
+ * of the recovered clientActive_t ABI. Original uo_game_mp_x86.dll RVA
+ * 0x1a906..0x1a931 cycles on rising attack/melee edges, independently of text
+ * command flood protection. Keep an intervening release command per pulse. */
+enum { CODUOMP_SPEC_WHEEL_QUEUE = 32, CODUOMP_SPEC_CAN_CYCLE = 0x100000 };
+static uint8_t coduomp_spectator_wheel_buttons[CODUOMP_SPEC_WHEEL_QUEUE];
+static unsigned coduomp_spectator_wheel_head;
+static unsigned coduomp_spectator_wheel_count;
+static qboolean coduomp_spectator_wheel_release;
+static uint8_t coduomp_spectator_wheel_previous_buttons;
+static uint8_t coduomp_spectator_wheel_previous_controls;
+static int coduomp_spectator_auto_count;
+static int coduomp_spectator_auto_target;
+static uint8_t coduomp_spectator_auto_button;
+static struct {
+    int number;
+    uint8_t buttons;
+} coduomp_spectator_auto_history[CODUO_USERCMD_BACKUP_COUNT];
+
+/* NOT_FROM_ORIGINAL_SOURCE: discard transient wheel input at connection,
+ * focus and game-state boundaries; it must never become a gameplay attack. */
+void coduomp_reset_spectator_wheel(void)
+{
+    coduomp_spectator_auto_count = 0;
+    coduomp_spectator_wheel_head = 0;
+    coduomp_spectator_wheel_count = 0;
+    coduomp_spectator_wheel_release = qfalse;
+    coduomp_spectator_wheel_previous_buttons = 0;
+    coduomp_spectator_wheel_previous_controls = 0;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: command numbers restart with the connection. */
+void coduomp_reset_spectator_input_history(void)
+{
+    coduomp_reset_spectator_wheel();
+    memset(coduomp_spectator_auto_history, 0, sizeof(coduomp_spectator_auto_history));
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: accept local wheel commands only in a live,
+ * controllable spectator view, not demos, menus, killcams or player mode. */
+static qboolean coduomp_spectator_wheel_allowed(void)
+{
+    return cls.state == CA_ACTIVE && cl.snap.valid && !clc.demoPlayback && cls.keyCatchers == 0 &&
+           (cl.snap.snapFlags & SNAPFLAG_NOT_ACTIVE) == 0 &&
+           (cl.snap.ps.playerStateFlags & CODUOMP_SPEC_CAN_CYCLE) != 0 &&
+           (cl.snap.ps.playerStateFlags & PSF_ACTIVE_PLAYER) == 0 &&
+           cl.snap.ps.pmType != PM_TYPE_INTERMISSION;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: keep automatic pulses distinguishable from manual
+ * controls without changing usercmd layout or any server-visible protocol. */
+intptr_t coduomp_spectator_input(int operation, int value, int count, int target)
+{
+    switch (operation) {
+    case CODUOMP_SPEC_INPUT_CANCEL:
+        coduomp_spectator_auto_count = 0;
+        return 0;
+    case CODUOMP_SPEC_INPUT_PENDING:
+        return coduomp_spectator_auto_count;
+    case CODUOMP_SPEC_INPUT_BUTTONS: {
+        unsigned slot = (uint32_t)value & (CODUO_USERCMD_BACKUP_COUNT - 1);
+        return coduomp_spectator_auto_history[slot].number == value
+            ? coduomp_spectator_auto_history[slot].buttons : 0;
+    }
+    case CODUOMP_SPEC_INPUT_QUEUE:
+        if (!coduomp_spectator_wheel_allowed() || coduomp_spectator_wheel_count ||
+            coduomp_spectator_auto_count || count <= 0 || count > CODUOMP_SPEC_WHEEL_QUEUE ||
+            (uint32_t)target >= MAX_CLIENTS) return 0;
+        if ((cl.snap.ps.playerStateFlags & PSF_FOLLOWING) && cl.snap.ps.psClientNum == target) return 0;
+        coduomp_spectator_auto_count = count;
+        coduomp_spectator_auto_target = target;
+        coduomp_spectator_auto_button = value ? PM_BUTTON_FIRE : PM_BUTTON_MELEE;
+        return count;
+    default:
+        return 0;
+    }
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: preserve wheel directions in order, bounded to
+ * the input ring's short burst capacity rather than an unbounded backlog. */
+static void coduomp_queue_spectator_wheel(uint8_t button)
+{
+    if (!coduomp_spectator_wheel_allowed()) {
+        coduomp_reset_spectator_wheel();
+        return;
+    }
+    coduomp_spectator_auto_count = 0;
+    if (coduomp_spectator_wheel_count == CODUOMP_SPEC_WHEEL_QUEUE) return;
+    unsigned tail = (coduomp_spectator_wheel_head + coduomp_spectator_wheel_count) % CODUOMP_SPEC_WHEEL_QUEUE;
+    coduomp_spectator_wheel_buttons[tail] = button;
+    ++coduomp_spectator_wheel_count;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: local-only command for a forward wheel step. */
+void coduomp_spectator_wheel_next_f(void)
+{
+    coduomp_queue_spectator_wheel(PM_BUTTON_FIRE);
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: local-only command for a backward wheel step. */
+void coduomp_spectator_wheel_previous_f(void)
+{
+    coduomp_queue_spectator_wheel(PM_BUTTON_MELEE);
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: emit ordinary spectator button edges without
+ * changing real held-key state. Physical attack/melee and stop-follow input
+ * take priority, so a pending wheel pulse cannot immediately undo a stop. */
+static void coduomp_apply_spectator_wheel(usercmd_t *command)
+{
+    unsigned slot = (uint32_t)cl.cmdNumber & (CODUO_USERCMD_BACKUP_COUNT - 1);
+    coduomp_spectator_auto_history[slot].number = cl.cmdNumber;
+    coduomp_spectator_auto_history[slot].buttons = 0;
+    if ((cl.snap.ps.playerStateFlags & PSF_FOLLOWING) && cl.snap.ps.psClientNum == coduomp_spectator_auto_target)
+        coduomp_spectator_auto_count = 0;
+    if (!coduomp_spectator_wheel_allowed()) {
+        coduomp_reset_spectator_wheel();
+        return;
+    }
+    qboolean stopFollowing = ((command->buttons ^ coduomp_spectator_wheel_previous_controls) & PM_BUTTON_ADS) != 0;
+    coduomp_spectator_wheel_previous_controls = command->buttons;
+    if (stopFollowing || (command->buttons & (PM_BUTTON_FIRE | PM_BUTTON_MELEE | PM_BUTTON_UI_CAPTURE))) {
+        coduomp_reset_spectator_wheel();
+        coduomp_spectator_wheel_previous_controls = command->buttons;
+        coduomp_spectator_wheel_previous_buttons = command->buttons & (PM_BUTTON_FIRE | PM_BUTTON_MELEE);
+        return;
+    }
+    if (coduomp_spectator_wheel_release || (coduomp_spectator_wheel_count == 0 && coduomp_spectator_auto_count == 0)) {
+        coduomp_spectator_wheel_release = qfalse;
+        coduomp_spectator_wheel_previous_buttons = 0;
+        return;
+    }
+    qboolean automatic = coduomp_spectator_wheel_count == 0;
+    uint8_t button = automatic ? coduomp_spectator_auto_button : coduomp_spectator_wheel_buttons[coduomp_spectator_wheel_head];
+    if (coduomp_spectator_wheel_previous_buttons & button) {
+        coduomp_spectator_wheel_previous_buttons = 0;
+        return;
+    }
+    command->buttons |= button;
+    coduomp_spectator_wheel_previous_buttons = button;
+    if (automatic) {
+        coduomp_spectator_auto_history[slot].buttons = button;
+        --coduomp_spectator_auto_count;
+    } else {
+        coduomp_spectator_wheel_head = (coduomp_spectator_wheel_head + 1) % CODUOMP_SPEC_WHEEL_QUEUE;
+        --coduomp_spectator_wheel_count;
+    }
+    coduomp_spectator_wheel_release = qtrue;
 }
 
 /* Source: CoDUOMP.exe 0x0040c900..0x0040cac2.
@@ -615,11 +767,11 @@ usercmd_t CL_CreateCmd(void)
     }
 
     /* Compare the unrounded difference before storing a clamped pitch. */
-    if ((long double)cl.inputState.viewAngles[0] - oldPitch >
+    if ((WIDE_FLOAT)cl.inputState.viewAngles[0] - oldPitch >
         CL_VIEW_PITCH_LIMIT) {
         cl.inputState.viewAngles[0] =
             oldPitch + CL_VIEW_PITCH_LIMIT;
-    } else if ((long double)oldPitch -
+    } else if ((WIDE_FLOAT)oldPitch -
                    cl.inputState.viewAngles[0] >
                CL_VIEW_PITCH_LIMIT) {
         cl.inputState.viewAngles[0] =
@@ -627,6 +779,8 @@ usercmd_t CL_CreateCmd(void)
     }
 
     CL_FinishMove(&command);
+    /* NOT_FROM_ORIGINAL_SOURCE: wheel steps share the existing usercmd input path. */
+    coduomp_apply_spectator_wheel(&command);
 
     if (cl_debugMove->integer == 1) {
         SCR_DebugGraph(
@@ -742,8 +896,10 @@ void CL_CheckTimeout(void)
     const int32_t elapsed = (int32_t)(
         (uint32_t)cls.realTime -
         (uint32_t)clc.lastPacketTime);
-    if ((float)elapsed >
-        cl_timeout->value *
+    /* Retail compares the exact elapsed time with the unstored x87 product
+     * (0x004133d3..0x004133df). */
+    if ((WIDE_FLOAT)elapsed >
+        (WIDE_FLOAT)cl_timeout->value *
             (float)CL_MILLISECONDS_PER_SECOND) {
         cl.timeoutCount = (int32_t)(
             (uint32_t)cl.timeoutCount + 1u);
@@ -986,7 +1142,7 @@ void CL_WritePacket(void)
 
     if (commandCount >= 1) {
         if (cl_showSend->integer != 0)
-            Com_Printf("(%i) ", commandCount);
+            Com_Printf("(%i)", commandCount);
 
         const qboolean useDelta =
             cl_nodelta->integer == 0 &&
@@ -1137,14 +1293,18 @@ void CL_Frame(int32_t msec, int32_t realMsec)
             } else {
                 Cmd_ExecuteString("screenshotjpeg silent\n");
             }
-
-            msec = (int32_t)(
-                (CL_AVIDEMO_MSEC_PER_SECOND /
-                 fabsf((float)cl_avidemo->integer)) *
-                com_timescale->value);
-            if (msec == 0)
-                msec = CL_AVIDEMO_MIN_FRAME_MSEC;
         }
+
+        /* The fixed frame time applies whenever avidemo is on, including
+         * frames that take no screenshot. */
+        /* The quotient and timescale product stay on the x87 stack until
+         * the _ftol truncation (0x00413963..0x00413976). */
+        msec = coduo_fp_to_i32_extended(
+            ((WIDE_FLOAT)CL_AVIDEMO_MSEC_PER_SECOND /
+             fabsl((WIDE_FLOAT)cl_avidemo->integer)) *
+            com_timescale->value);
+        if (msec == 0)
+            msec = CL_AVIDEMO_MIN_FRAME_MSEC;
     }
 
     /* NOT_FROM_ORIGINAL_SOURCE: demo speed control scales only playback; it
@@ -1195,7 +1355,7 @@ int32_t CL_ScaledMilliseconds(void)
 {
     const int32_t milliseconds = (int32_t)Sys_Milliseconds();
     return coduo_fp_to_i32_extended(
-        (long double)milliseconds * (long double)com_timescale->value);
+        (WIDE_FLOAT)milliseconds * (WIDE_FLOAT)com_timescale->value);
 }
 
 /* Source: CoDUOMP.exe 0x00405510..0x00405524.
@@ -1259,7 +1419,7 @@ void CL_UpdateColorInternal(const char *cvarName, vec4_t color)
     }
 
     if (value[0] != '\0') {
-        (void)sscanf(value, "%f %f %f", &color[0], &color[1], &color[2]);
+        (void)coduo_compat_scan_vec3(value, color);
     } else {
         color[0] = 1.0f;
         color[1] = 1.0f;

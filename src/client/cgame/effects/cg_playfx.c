@@ -11,7 +11,7 @@
 // randomization. Its out-of-range diagnostic string
 //   "ERROR: CG_PlayFx called with invalid effect id %i\n"  (0x30077150)
 // names it directly, and its body is the effect-play tail shared with the culling
-// variant at 0x30021a30 (same cg_effectDefs table, same 0xe7/0xe8 play traps, same
+// variant at 0x30021a30 (same cgs.effectDefs table, same 0xe7/0xe8 play traps, same
 // error string).
 //
 // Register-argument ABI (proven at the call sites in 0x30022810): the effect
@@ -26,7 +26,7 @@
 //   30022728 JLE  0x30022763         -> if (fxId <= 0) goto invalid  (signed)
 //   3002272a CMP  EAX,0x50
 //   3002272d JGE  0x30022763         -> if (fxId >= 80) goto invalid (signed)
-//   3002272f MOV  EAX,[EAX*4+table]  -> handle = cg_effectDefs[fxId]
+//   3002272f MOV  EAX,[EAX*4+table]  -> handle = cgs.effectDefs[fxId]
 //   30022736 ADD  EDX,0x208          -> origin = &self->lerpOrigin
 //   3002273c TEST ECX,ECX
 //   3002273e JZ   0x30022752         -> if (dir == NULL) origin-only path
@@ -45,16 +45,18 @@ void CG_PlayFx(centity_t *self, const vec_t *dir)
         return;
     }
 
-    uint32_t handle = cg_effectDefs[fxId];
+    uint32_t handle = cgs.effectDefs[fxId];
 
     if (dir != NULL) {
-        cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                      coduo_int32_from_bits(handle),
-                      (intptr_t)self->lerpOrigin,
-                      (intptr_t)dir);
+        trap_FX_PlayEffectID(coduo_int32_from_bits(handle), self->lerpOrigin, dir);
     } else {
-        cgame_syscall(CG_PLAY_EFFECT_ORIGIN,
-                      coduo_int32_from_bits(handle),
-                      (intptr_t)self->lerpOrigin);
+        trap_PlayEffectOrigin(coduo_int32_from_bits(handle), self->lerpOrigin);
     }
+}
+
+/* 0x30022710 (Mac symbol CG_RewindFx): rewind the effect system's clock. The
+ * original keeps this wrapper although nothing calls it. */
+void CG_RewindFx(int32_t time)
+{
+    trap_FX_RewindTime(time);
 }

@@ -6,15 +6,15 @@
 // no anim-table walk. This is a pure x87 float rotation of a 2D quad followed by a
 // single cgame 2D-poly draw syscall). The name CG_DrawRotatedPic (0x3001cb60) was
 // already established in the corpus by its callers (e.g. CG_DrawSpinningPic
-// 0x3002f910 feeds cg_hudSpinAngle as `angle`); this reconstruction proves the
+// 0x3002f910 feeds cg.hudSpinAngle as `angle`); this reconstruction proves the
 // byte-level signature and body match that decl.
 //
 // Behavior (all proven against the .mcode instruction stream):
 //   * Scale the four screen args by the cgs screen-scale globals, alternating X/Y:
-//       X0 = cgs_screenXScale * x   ([0x30447aa4], [ESP+0x48])
-//       Y1 = cgs_screenYScale * y   ([0x30447aa8], [ESP+0x4c])
-//       X2 = cgs_screenXScale * w   ([0x30447aa4], [ESP+0x50])
-//       Y3 = cgs_screenYScale * h   ([0x30447aa8], [ESP+0x54])
+//       X0 = cgs.screenXScale * x   ([0x30447aa4], [ESP+0x48])
+//       Y1 = cgs.screenYScale * y   ([0x30447aa8], [ESP+0x4c])
+//       X2 = cgs.screenXScale * w   ([0x30447aa4], [ESP+0x50])
+//       Y3 = cgs.screenYScale * h   ([0x30447aa8], [ESP+0x54])
 //     (this binary defines screenXScale = vidWidth/480, screenYScale = vidHeight/640,
 //      swapped vs stock CoD/Q3 — see globals.h; this code just consumes them.)
 //   * Convert `angle` (degrees, [ESP+0x58]) to radians as two separate single-
@@ -45,7 +45,7 @@
 // 0x30031d2e (six PUSHes). The function cleans its own frame + syscall pushes
 // (ADD ESP,0x54) and does a bare RET; void return.
 
-#include "client/cgame/globals.h"          /* cgs_screenXScale/YScale, cgame_syscall, cg_rotatedPicShaderParams */
+#include "client/cgame/globals.h"          /* cgs.screenXScale/YScale, cgame_syscall, cg_rotatedPicShaderParams */
 #include "client/cgame/client_recovered.h" /* CG_R_DRAW_ROTATED_QUAD, CG_DrawRotatedPic decl */
 
 #include "compat/coduo_native_x87.h"
@@ -61,15 +61,15 @@
 void CG_DrawRotatedPic(float x, float y, float w, float h, float angle, int32_t hShader)
 {
     /* Screen-scaled top-left (X0,Y1) and dimensions (X2,Y3). */
-    float X0 = cgs_screenXScale * x;
-    float Y1 = cgs_screenYScale * y;
-    float X2 = cgs_screenXScale * w;
-    float Y3 = cgs_screenYScale * h;
+    float X0 = cgs.screenXScale * x;
+    float Y1 = cgs.screenYScale * y;
+    float X2 = cgs.screenXScale * w;
+    float Y3 = cgs.screenYScale * h;
 
     /* angle (degrees) -> radians, split as the machine code does. */
     float angleRad = (float)(
-        (long double)angle * (long double)CG_PI_F *
-        (long double)CG_INV_180_F);
+        (WIDE_FLOAT)angle * (WIDE_FLOAT)CG_PI_F *
+        (WIDE_FLOAT)CG_INV_180_F);
 
     /* One hardware FSINCOS on Intel/AMD. The adapter commits cosine first and
      * sine second, matching 0x3001cbc4..0x3001cbd0; ARM64 emulation is outside
@@ -86,7 +86,7 @@ void CG_DrawRotatedPic(float x, float y, float w, float h, float angle, int32_t 
      *     place (FMUL s), so it must NOT be rounded here (long double).
      *   hh (0x3001cbde FMUL 0.5; 0x3001cbe8 FSTP DWORD [0x50]) IS rounded.
      */
-    long double hw = 0.5f * (long double)X2;   /* 0x3007bce8 = 0.5f; kept in st(0) */
+    WIDE_FLOAT hw = 0.5f * (WIDE_FLOAT)X2;   /* 0x3007bce8 = 0.5f; kept in st(0) */
     float hh = 0.5f * Y3;                      /* 0x3001cbe8 FSTP DWORD [0x50] */
     float cx = X0 + hw;                        /* 0x3001cbf2 FSTP DWORD [0xc]  */
     float cy = hh + Y1;                        /* 0x3001cbfe FSTP DWORD [0x10] */
@@ -97,8 +97,8 @@ void CG_DrawRotatedPic(float x, float y, float w, float h, float angle, int32_t 
      * every vertex below and stay 80-bit.
      */
     float cx_hw = c * hw;              /* 0x3001cc07 FSTP DWORD [0x14] */
-    long double sx_hw = hw * s;        /* 0x3001cc0b FMUL [0x58] -- no store */
-    long double sx_hh = hh * s;        /* 0x3001cc13 FMUL [0x58] -- no store */
+    WIDE_FLOAT sx_hw = hw * s;        /* 0x3001cc0b FMUL [0x58] -- no store */
+    WIDE_FLOAT sx_hh = hh * s;        /* 0x3001cc13 FMUL [0x58] -- no store */
     float cx_hh = hh * c;              /* 0x3001cc1e FSTP DWORD [0x20] */
 
     /*
@@ -113,9 +113,9 @@ void CG_DrawRotatedPic(float x, float y, float w, float h, float angle, int32_t 
     float verts[8];
     float t0      = cx - cx_hw * 1.0f;      /* 0x3007bce0 = 1.0f  */
     float negCxHh = -1.0f * cx_hh;          /* 0x3001cc54 FSTP DWORD [0x50] */
-    long double t1raw = cx_hw + cx;
+    WIDE_FLOAT t1raw = cx_hw + cx;
     float t1      = (float)t1raw;           /* 0x3001cc78 FST DWORD [0x54] */
-    long double negSxHhRaw = -1.0f * sx_hh;
+    WIDE_FLOAT negSxHhRaw = -1.0f * sx_hh;
     float negSxHh = (float)negSxHhRaw;      /* 0x3001cc60 FST DWORD [0x4c] */
     /* sx_hw is rounded into slot [0x50] only at 0x3001cc94 (FXCH; FSTP DWORD),
      * i.e. AFTER v0.x/v1.x have consumed it unrounded; v2.x/v3.x reload it. */
@@ -128,11 +128,10 @@ void CG_DrawRotatedPic(float x, float y, float w, float h, float angle, int32_t 
     verts[4] = t1 - sxHwR;                          /* v2.x  [0x34] 0x3001cca4 */
     verts[5] = (cx_hh + sx_hh) + cy;                /* v2.y  [0x38] 0x3001ccb6 */
     verts[6] = t0 - sxHwR;                          /* v3.x  [0x3c] 0x3001ccd1 */
-    verts[7] = (cx_hh + negSxHh) + cy;              /* v3.y  [0x40] 0x3001cce1 */
+    /* 0x3001ccd5..0x3001cce1: the cx_hh + negSxHh sum stays on the x87 stack
+     * into the cy add; only the final value is stored. */
+    verts[7] = (float)(((WIDE_FLOAT)cx_hh + (WIDE_FLOAT)negSxHh) + (WIDE_FLOAT)cy); /* v3.y  [0x40] */
 
     /* cgame_syscall(76, &verts[0], cg_rotatedPicShaderParams, hShader). */
-    cgame_syscall(CG_R_DRAW_ROTATED_QUAD,
-                  (intptr_t)&verts[0],
-                  (intptr_t)cg_rotatedPicShaderParams,
-                  hShader);
+    trap_R_DrawRotatedQuad(&verts[0], cg_rotatedPicShaderParams, hShader);
 }

@@ -1368,7 +1368,8 @@ void CL_StopRecord_f(void)
 void CL_DemoFilename(int32_t number, char *fileName)
 {
     if (number < 0 || number > CL_DEMO_MAX_AUTONAME_NUMBER) {
-        Com_sprintf(fileName, CL_DEMO_FILENAME_CAPACITY, "demo9999");
+        /* The out-of-range name keeps the retail ".tga" suffix. */
+        Com_sprintf(fileName, CL_DEMO_FILENAME_CAPACITY, "demo9999.tga");
         return;
     }
 
@@ -1594,9 +1595,12 @@ void CL_ReadDemoMessage(void)
         return;
     }
 
-    /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
+    /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use.
+     * Retail rejects lengths above the message capacity with this exact
+     * ERR_DROP text (0x00410102..0x0041010f, .rdata 0x00594a00); negative
+     * lengths take the same path. */
     if (message.cursize < 0 || message.cursize > message.maxsize) {
-        Com_Error(ERR_DROP, "\x15" "CL_ReadDemoMessage: invalid demo message length %i", message.cursize);
+        Com_Error(ERR_DROP, "\x15" "CL_ReadDemoMessage: demoMsglen > MAX_MSGLEN");
         return;
     }
 
@@ -1608,7 +1612,7 @@ void CL_ReadDemoMessage(void)
     }
 
     clc.lastPacketTime = cls.realTime;
-    message.bit = 0;
+    message.readcount = 0;
     clc.reliableAcknowledge = MSG_ReadLong(&message);
     if (clc.reliableAcknowledge <
         clc.reliableSequence - CODUO_RELIABLE_COMMAND_COUNT) {
@@ -1675,7 +1679,7 @@ static void coduomp_demo_activate_cached_mod(
 {
     coduomp_client_mark_server_mod();
     CL_ShutdownAll();
-    Hunk_ClearToStart();
+    Hunk_Clear();
     if (coduomp_server_namespace_activate_cached(serverName) == qfalse) {
         Com_Error(ERR_DROP, "Could not activate Server Cache for %s", serverName);
     }
@@ -1750,7 +1754,7 @@ static void coduomp_demo_activate_ordinary_mod(const char *modPath)
 {
     coduomp_client_mark_server_mod();
     CL_ShutdownAll();
-    Hunk_ClearToStart();
+    Hunk_Clear();
     Cvar_Set("fs_game", modPath);
     FS_PureServerSetLoadedPaks("", "");
     FS_PureServerSetReferencedPaks("", "");

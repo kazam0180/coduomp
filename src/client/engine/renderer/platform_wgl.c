@@ -98,6 +98,28 @@ void GLW_BuildPFD(renderer_pixel_format_descriptor_t *descriptor,
     *descriptor = preferred;
 }
 
+/* Source: CoDUOMP.exe 0x004f3c30..0x004f3c6e.
+ * Name: Quake III GLW_StartDriverAndSetMode, identified by its GLW_SetMode
+ * call and its two warning strings. Retail also inlines this body into its
+ * only caller, GLW_LoadOpenGL 0x004f65d0; a result other than the two
+ * failure codes reports success. */
+qboolean GLW_StartDriverAndSetMode(const char *driverName, int32_t mode,
+                                   int32_t colorBits, int32_t windowMode)
+{
+    switch (GLW_SetMode(driverName, mode, colorBits, windowMode)) {
+    case R_MODE_SET_FULLSCREEN_UNAVAILABLE:
+        ri.Printf(R_PRINT_ALL,
+                  "...WARNING: fullscreen unavailable in this mode\n");
+        return qfalse;
+    case R_MODE_SET_INVALID:
+        ri.Printf(R_PRINT_ALL,
+                  "...WARNING: could not set the given mode (%d)\n", mode);
+        return qfalse;
+    default:
+        return qtrue;
+    }
+}
+
 /* Source: CoDUOMP.exe 0x004f3c70..0x004f3f90.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004f3c70_004f3f91.mcode.
  * Name: the function identifies itself in its diagnostic strings. The local
@@ -207,7 +229,7 @@ static qboolean coduomp_glw_display_mode_available_compat(int32_t width,
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004f4780_004f4807.mcode and the jump
  * table at 0x004f4808. Provisional role name: every recognized value is a
  * ChangeDisplaySettings result and the sole caller passes that API result. */
-void GLW_PrintDisplayChangeError(int32_t result)
+void PrintCDSError(int32_t result)
 {
     switch (result) {
     case R_DISPLAY_CHANGE_BAD_PARAMETER:
@@ -884,9 +906,8 @@ void GLimp_Extensions(void)
             glConfig.maxActiveTextures > r_maxActiveTextures->integer) {
             glConfig.maxActiveTextures = r_maxActiveTextures->integer;
         }
-        ri.Printf(R_PRINT_ALL,
-                  "...using OpenGL 1.3 multitexture with %i max textures\n",
-                  glConfig.maxActiveTextures);
+        /* The shipped message prints no texture count. */
+        ri.Printf(R_PRINT_ALL, "...using OpenGL 1.3 multitexture\n");
     } else if (GLW_HasExtension(glConfig.extensionsString,
                                 "GL_ARB_multitexture") != qfalse) {
         GLIMP_LOAD_GL(renderer_gl_active_texture_arb_func_t,
@@ -1054,7 +1075,7 @@ void GLimp_Extensions(void)
     } else if (r_nv_vertex_array_range->integer == 0 ||
                glConfig.vertexBufferObjectAvailable != qfalse) {
         ri.Printf(R_PRINT_ALL,
-                  "...ignoring GL_NV_vertex_array_range\n");
+                  "...ignoring GL_NV_vertex_array_range");
     } else {
         GLIMP_LOAD_GL(renderer_gl_void_func_t,
                       FlushVertexArrayRangeNV,
@@ -1285,7 +1306,7 @@ qboolean GLW_CheckOSVersion(void)
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004f65d0_004f66ba.mcode.
  * Role name: initializes the named QGL driver, then applies the current
  * fullscreen, mode, and color-depth cvars. */
-qboolean GLW_StartDriverAndSetMode(const char *driverName)
+qboolean GLW_LoadOpenGL(const char *driverName)
 {
     char normalizedDriver[MAX_STRING_CHARS];
 
@@ -1298,12 +1319,12 @@ qboolean GLW_StartDriverAndSetMode(const char *driverName)
             (char)coduo_crt_tolower((unsigned char)*character);
     }
 
-    const renderer_mode_set_result_t modeResult =
-        GLW_SetMode(driverName, r_mode->integer,
-                    r_colorbits->integer,
-                    r_fullscreen->integer);
-    switch (modeResult) {
-    case R_MODE_SET_SUCCESS:
+    /* The mode argument is read before GLW_SetMode, which may lower r_mode;
+     * the invalid-mode warning reports the requested value (0x004f664e,
+     * 0x004f6663). */
+    if (GLW_StartDriverAndSetMode(driverName, r_mode->integer,
+                                  r_colorbits->integer,
+                                  r_fullscreen->integer) != qfalse) {
         if (QGL_Init(normalizedDriver) == qfalse ||
             GLW_InitDriver(r_colorbits->integer) == qfalse) {
             QGL_Shutdown();
@@ -1311,17 +1332,6 @@ qboolean GLW_StartDriverAndSetMode(const char *driverName)
             return qfalse;
         }
         return qtrue;
-    case R_MODE_SET_FULLSCREEN_UNAVAILABLE:
-        ri.Printf(
-            R_PRINT_ALL,
-            "...WARNING: fullscreen unavailable in this mode\n");
-        break;
-    case R_MODE_SET_INVALID:
-        ri.Printf(
-            R_PRINT_ALL,
-            "...WARNING: could not set the given mode (%d)\n",
-            r_mode->integer);
-        break;
     }
 
     CoduoSDL_DestroyOpenGLWindow();
@@ -1347,7 +1357,7 @@ qboolean GLW_TryFallbackMode(int32_t mode,
         resolutionName);
     ri.Cvar_Set("r_mode", modeText);
     (void)ri.Cvar_Get("r_mode", "3", CVAR_LATCH);
-    return GLW_StartDriverAndSetMode("opengl32");
+    return GLW_LoadOpenGL("opengl32");
 }
 
 /* Source: CoDUOMP.exe 0x004f6850..0x004f6912.
@@ -1355,9 +1365,9 @@ qboolean GLW_TryFallbackMode(int32_t mode,
  * Role name: tries the configured display settings, then removes an explicit
  * refresh constraint and walks the original descending resolution fallback
  * list before issuing the fatal load error. */
-qboolean GLW_LoadOpenGL(void)
+qboolean GLW_StartOpenGL(void)
 {
-    if (GLW_StartDriverAndSetMode("opengl32") != qfalse)
+    if (GLW_LoadOpenGL("opengl32") != qfalse)
         return qtrue;
 
     if (r_displayRefresh->integer != 0) {
@@ -1367,7 +1377,7 @@ qboolean GLW_LoadOpenGL(void)
         ri.Cvar_Set("r_displayRefresh", "0");
         (void)ri.Cvar_Get(
             "r_displayRefresh", "0", CVAR_LATCH);
-        if (GLW_StartDriverAndSetMode("opengl32") != qfalse)
+        if (GLW_LoadOpenGL("opengl32") != qfalse)
             return qtrue;
     }
 
@@ -1428,10 +1438,18 @@ void GLW_ApplyRendererAutoConfig(void)
     }
 
     while ((token = Com_Parse(&parseCursor))[0] != '\0') {
-        const size_t rendererPrefixLength = strlen(token);
-        if (rendererPrefixLength > bestRendererPrefixLength &&
-            Q_stricmpn(glConfig.rendererString, token,
-                       (int32_t)rendererPrefixLength) == 0) {
+        /* 0x004f6aa1..0x004f6ad4 folds the renderer byte zero-extended and
+         * the table byte sign-extended through C-locale tolower, so bytes
+         * 0x80..0xff never match. */
+        size_t rendererPrefixLength = 0;
+        while (glConfig.rendererString != NULL &&
+               token[rendererPrefixLength] != '\0' &&
+               coduo_crt_tolower((int8_t)token[rendererPrefixLength]) ==
+                   coduo_crt_tolower((uint8_t)glConfig.rendererString[rendererPrefixLength])) {
+            ++rendererPrefixLength;
+        }
+        if (token[rendererPrefixLength] == '\0' &&
+            rendererPrefixLength > bestRendererPrefixLength) {
             bestRendererPrefixLength = rendererPrefixLength;
 
             for (int32_t cvarIndex = 0; cvarIndex < cvarCount; ++cvarIndex) {
@@ -1485,7 +1503,7 @@ void GLimp_Init(void)
 
     r_allowSoftwareGL = ri.Cvar_Get(
         "r_allowSoftwareGL", "0", CVAR_LATCH);
-    (void)GLW_LoadOpenGL();
+    (void)GLW_StartOpenGL();
 
     glConfig.vendorString =
         (const char *)qglGetString(GL_VENDOR);

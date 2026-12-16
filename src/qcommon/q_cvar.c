@@ -6,6 +6,7 @@
 #include "compat/coduo_ctype_compat.h"
 #include "compat/coduo_fp_conversion.h"
 #include "compat/crt/format_compat.h"
+#include "compat/crt/msvc_compat.h"
 #include "com_parse.h"
 #include "com_sprintf.h"
 #include "info.h"
@@ -43,6 +44,13 @@ cvar_t *sv_console_lockout;                 /* CoDUOMP.exe 0x00982794 */
 cvar_t *sv_cheats;                          /* CoDUOMP.exe 0x00982798 */
 cvar_t *cvar_vars;
 uint32_t cvar_modifiedFlags;
+
+/* NOT_FROM_ORIGINAL_SOURCE: this observer setting has no network or cvar
+ * reporting representation, even if a caller adds public info flags. */
+static qboolean coduomp_cvar_is_local_observer_setting(const char *name)
+{
+    return name != NULL && Q_stricmp(name, "cg_spectatorXray") == 0;
+}
 
 /*
  * Sources: CoDUOMP.exe 0x0043e140..0x0043e173 and coduo_lnxded's
@@ -198,9 +206,11 @@ cvar_t *Cvar_Get(const char *name, const char *defaultValue,
     cvar->integer = coduo_compat_atoi(cvar->string);
     cvar->resetString = CopyStringInternal(defaultValue);
 
+    /* The Windows client orders the list with the C-locale _stricmp, which
+     * folds letters to lower case before comparing. */
     cvar_t **sortedLink = &cvar_vars;
     while (*sortedLink != NULL &&
-           Q_stricmp(cvar->name, (*sortedLink)->name) >= 0) {
+           coduo_crt_stricmp(cvar->name, (*sortedLink)->name) >= 0) {
         sortedLink = &(*sortedLink)->next;
     }
     cvar->next = *sortedLink;
@@ -220,9 +230,13 @@ cvar_t *Cvar_Get(const char *name, const char *defaultValue,
  * the ordinary path preserves the restart latch behavior. */
 cvar_t *Cvar_Set2(const char *name, const char *value, qboolean force)
 {
-    Com_PrintMessage(
-        CVAR_SET_PRINT_CHANNEL_DEVELOPER,
-        va("      cvar set %s %s\n", name, value));
+    /* NOT_FROM_ORIGINAL_SOURCE: automatic cvar diagnostics omit local
+     * observer state as well as the explicit reporting interfaces. */
+    if (!coduomp_cvar_is_local_observer_setting(name)) {
+        Com_PrintMessage(
+            CVAR_SET_PRINT_CHANNEL_DEVELOPER,
+            va("      cvar set %s %s\n", name, value));
+    }
 
     if (Cvar_ValidateString(name) == qfalse) {
         /* NOT_FROM_ORIGINAL_SOURCE: keep the invalid name as formatter data. */
@@ -389,16 +403,20 @@ void Cvar_Toggle_f(void)
     }
 
     const char *const name = Cmd_Argv(1);
+    /* NOT_FROM_ORIGINAL_SOURCE: local console toggles read the owner value,
+     * while public cvar queries omit observer-only settings. */
+    const cvar_t *const localObserver = coduomp_cvar_is_local_observer_setting(name)
+        ? Cvar_FindVar(name) : NULL;
     if (argumentCount == 2) {
         const int32_t toggledValue =
             coduo_fp_to_i32_extended(
-                (long double)Cvar_VariableValue(name)) == 0;
+                (WIDE_FLOAT)(localObserver != NULL ? localObserver->value : Cvar_VariableValue(name))) == 0;
         (void)Cvar_Set2(
             name, va("%i", toggledValue), qfalse);
         return;
     }
 
-    const char *const currentValue = Cvar_VariableString(name);
+    const char *const currentValue = localObserver != NULL ? localObserver->string : Cvar_VariableString(name);
     for (int32_t argumentIndex = 2;
          argumentIndex < argumentCount - 1;
          ++argumentIndex) {
@@ -496,6 +514,9 @@ void Cvar_List_f(void)
     for (cvar_t *cvar = cvar_vars;
          cvar != NULL;
          cvar = cvar->next) {
+        /* NOT_FROM_ORIGINAL_SOURCE: omit the local observer control. */
+        if (coduomp_cvar_is_local_observer_setting(cvar->name))
+            continue;
         if (match == NULL ||
             Com_Filter(match, cvar->name, qfalse) != qfalse) {
             Com_Printf(
@@ -543,6 +564,12 @@ qboolean Cvar_NextExport(const char **name, const char **string,
     else
         cvarExportCursor = cvarExportCursor->next;
 
+    /* NOT_FROM_ORIGINAL_SOURCE: local observer controls are not exported. */
+    while (cvarExportCursor != NULL &&
+           coduomp_cvar_is_local_observer_setting(cvarExportCursor->name)) {
+        cvarExportCursor = cvarExportCursor->next;
+    }
+
     if (cvarExportCursor == NULL)
         return qfalse;
 
@@ -563,6 +590,9 @@ char *PbCvarValidate(char *buffer)
     for (cvar_t *cvar = cvar_vars;
          cvar != NULL;
          cvar = cvar->next) {
+        /* NOT_FROM_ORIGINAL_SOURCE: omit the local observer control. */
+        if (coduomp_cvar_is_local_observer_setting(cvar->name))
+            continue;
         const float parsedValue = (float)coduo_compat_atof(cvar->string);
         const int32_t parsedInteger = coduo_compat_atoi(cvar->string);
         if (parsedValue != cvar->value ||
@@ -589,7 +619,7 @@ void Cvar_SetValue(const char *name, float value)
 {
     char text[32];
     const int32_t integerValue =
-        coduo_fp_to_i32_extended((long double)value);
+        coduo_fp_to_i32_extended((WIDE_FLOAT)value);
 
     if (value == (float)integerValue)
         Com_sprintf(text, sizeof(text), "%i", integerValue);
@@ -605,7 +635,7 @@ void Cvar_SetValue(const char *name, float value)
 float Cvar_VariableValue(const char *name)
 {
     const cvar_t *const cvar = Cvar_FindVar(name);
-    return cvar != NULL ? cvar->value : 0.0f;
+    return cvar != NULL && !coduomp_cvar_is_local_observer_setting(name) ? cvar->value : 0.0f;
 }
 
 /* Source: CoDUOMP.exe 0x0043e1c0..0x0043e1d1.
@@ -614,7 +644,7 @@ float Cvar_VariableValue(const char *name)
 int32_t Cvar_VariableIntegerValue(const char *name)
 {
     const cvar_t *const cvar = Cvar_FindVar(name);
-    return cvar != NULL ? cvar->integer : 0;
+    return cvar != NULL && !coduomp_cvar_is_local_observer_setting(name) ? cvar->integer : 0;
 }
 
 /* Source: CoDUOMP.exe 0x0043e200..0x0043e226.
@@ -625,6 +655,13 @@ void Cvar_VariableStringBuffer(const char *name, char *buffer,
 {
     const cvar_t *const cvar = Cvar_FindVar(name);
 
+    /* NOT_FROM_ORIGINAL_SOURCE: generic script/string queries cannot report
+     * the local setting; the owner reads its registered VM mirror instead. */
+    if (coduomp_cvar_is_local_observer_setting(name)) {
+        if (bufferLength > 0)
+            buffer[0] = '\0';
+        return;
+    }
     if (cvar == NULL) {
         buffer[0] = '\0';
         return;
@@ -742,6 +779,13 @@ qboolean Com_SaveCvarsToBuffer(const char *const *cvarNames,
     size_t remaining = bufferSize;
 
     for (int32_t index = 0; index < cvarCount; ++index) {
+        /* NOT_FROM_ORIGINAL_SOURCE: omit requested observer-control exports. */
+        if (coduomp_cvar_is_local_observer_setting(cvarNames[index])) {
+            /* A request containing only omitted names still returns an empty string. */
+            if (remaining != 0)
+                cursor[0] = '\0';
+            continue;
+        }
         const cvar_t *const cvar = Cvar_FindVar(cvarNames[index]);
         const char *const value =
             cvar != NULL ? cvar->string : "";
@@ -807,6 +851,8 @@ qboolean Com_LoadCvarsFromBuffer(const char *const *cvarNames,
             found[index] = 1;
             ++foundCount;
         }
+        /* Tokens after a cvar's value are ignored up to the end of the line. */
+        Com_SkipRestOfLine(&buffer);
     }
 
     Com_EndParseSession();
@@ -830,7 +876,8 @@ qboolean Com_LoadCvarsFromBuffer(const char *const *cvarNames,
 const char *Cvar_VariableString(const char *name)
 {
     const cvar_t *const cvar = Cvar_FindVar(name);
-    return cvar != NULL ? cvar->string : "";
+    /* NOT_FROM_ORIGINAL_SOURCE: string-query reporting omits observer state. */
+    return cvar != NULL && !coduomp_cvar_is_local_observer_setting(name) ? cvar->string : "";
 }
 
 /* Source: CoDUOMP.exe 0x0043e2d0..0x0043e353.
@@ -872,6 +919,9 @@ void Cvar_SetConfigstringValues(int32_t base, int32_t count,
     for (cvar_t *cvar = cvar_vars;
          cvar != NULL;
          cvar = cvar->next) {
+        /* NOT_FROM_ORIGINAL_SOURCE: omit the local observer control. */
+        if (coduomp_cvar_is_local_observer_setting(cvar->name))
+            continue;
         if ((cvar->flags & flags) != 0) {
             SV_SetConfigValueForKey(base, count,
                                     cvar->name, cvar->string);
@@ -888,6 +938,9 @@ const char *Cvar_InfoString(uint32_t flags)
     for (cvar_t *cvar = cvar_vars;
          cvar != NULL;
          cvar = cvar->next) {
+        /* NOT_FROM_ORIGINAL_SOURCE: omit the local observer control. */
+        if (coduomp_cvar_is_local_observer_setting(cvar->name))
+            continue;
         if ((cvar->flags & flags) != 0) {
             Info_SetValueForKey(
                 cvarInfoString, cvar->name, cvar->string);
@@ -905,6 +958,9 @@ const char *Cvar_InfoString_Big(uint32_t flags)
     for (cvar_t *cvar = cvar_vars;
          cvar != NULL;
          cvar = cvar->next) {
+        /* NOT_FROM_ORIGINAL_SOURCE: omit the local observer control. */
+        if (coduomp_cvar_is_local_observer_setting(cvar->name))
+            continue;
         if ((cvar->flags & flags) != 0) {
             Info_SetValueForKey_Big(
                 cvarBigInfoString, cvar->name, cvar->string);
@@ -1002,6 +1058,9 @@ void Cvar_DumpToChannel(int32_t channel)
     for (cvar_t *cvar = cvar_vars;
          cvar != NULL;
          cvar = cvar->next) {
+        /* NOT_FROM_ORIGINAL_SOURCE: omit the local observer control. */
+        if (coduomp_cvar_is_local_observer_setting(cvar->name))
+            continue;
         if (match == NULL ||
             Com_Filter(match, cvar->name, qfalse) != qfalse) {
             if (cvar->latchedString != NULL) {
@@ -1029,7 +1088,7 @@ void Cvar_DumpToChannel(int32_t channel)
     Com_PrintMessage(
         channel,
         "=============================== END CVAR DUMP "
-        "====================================\n");
+        "=====================================\n");
 }
 
 /* Source: CoDUOMP.exe 0x0043ec60..0x0043ece7, recovered from the executable

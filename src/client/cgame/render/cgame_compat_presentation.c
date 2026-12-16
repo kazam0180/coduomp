@@ -13,6 +13,9 @@
  * retail cvar table. */
 static vmCvar_t cgameCompatAspectMode;
 
+/* NOT_FROM_ORIGINAL_SOURCE: local-only observer presentation control. */
+static vmCvar_t coduompSpectatorXray;
+
 /* NOT_FROM_ORIGINAL_SOURCE_STORAGE_FILE: opt-out for the server/mod HUD
  * element edge snap.  Zero pins every hudElem to the centered 640 canvas,
  * which renders exactly like the letterboxed 4:3 composition. */
@@ -91,6 +94,7 @@ void cgame_compat_reset_presentation_state(void)
  * the recovered retail cvar-table shape or its original objects. */
 void cgame_compat_register_presentation_cvars(void)
 {
+    trap_Cvar_Register(&coduompSpectatorXray, "cg_spectatorXray", "0", CVAR_NONE);
     trap_Cvar_Register(&cgameCompatAspectMode, "r_aspectMode", "0",
                        CVAR_ARCHIVE | CVAR_LATCH);
     trap_Cvar_Register(&cgameCompatWideHudElems, "cg_wideHudElems", "1",
@@ -105,6 +109,7 @@ void cgame_compat_register_presentation_cvars(void)
  * original table-driven cvar update. */
 void cgame_compat_update_presentation_cvars(void)
 {
+    cgame_syscall(CG_CVAR_UPDATE, (intptr_t)&coduompSpectatorXray);
     cgame_syscall(CG_CVAR_UPDATE, (intptr_t)&cgameCompatAspectMode);
     cgame_syscall(CG_CVAR_UPDATE, (intptr_t)&cgameCompatWideHudElems);
     cgame_syscall(CG_CVAR_UPDATE, (intptr_t)&cgameCompatDrawFpsMode);
@@ -174,10 +179,10 @@ float cgame_compat_hud_text_width_scale(void)
 {
     if (cgame_compat_resolved_hud_presentation() != CGAME_COMPAT_HUD_PRESENTATION_PROPORTIONAL_TEXT ||
         cgameCompatAspectMode.integer != CODUOMP_ASPECT_MODE_WIDESCREEN ||
-        cgs_glconfig.vidWidth <= 0 || cgs_glconfig.vidHeight <= 0)
+        cgs.glconfig.vidWidth <= 0 || cgs.glconfig.vidHeight <= 0)
         return 1.0f;
 
-    return ((float)cgs_glconfig.vidHeight / 480.0f) / ((float)cgs_glconfig.vidWidth / 640.0f);
+    return ((float)cgs.glconfig.vidHeight / 480.0f) / ((float)cgs.glconfig.vidWidth / 640.0f);
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: publish the resolved stretch state to the engine,
@@ -240,38 +245,38 @@ void cgame_compat_tile_clear(void)
 void cgame_compat_configure_screen_scales(void)
 {
     const float stockXScale = (float)(
-        (long double)cgs_glconfig.vidWidth * (long double)(1.0f / 640.0f));
+        (WIDE_FLOAT)cgs.glconfig.vidWidth * (WIDE_FLOAT)(1.0f / 640.0f));
     const float stockYScale = (float)(
-        (long double)cgs_glconfig.vidHeight * (long double)(1.0f / 480.0f));
+        (WIDE_FLOAT)cgs.glconfig.vidHeight * (WIDE_FLOAT)(1.0f / 480.0f));
 
-    cgs_screenYScale = stockYScale;
+    cgs.screenYScale = stockYScale;
     if (cgame_compat_uses_classic_aspect() == qfalse &&
         cgame_compat_uses_stretched_hud() == qfalse &&
-        cgs_glconfig.vidWidth > 0 && cgs_glconfig.vidHeight > 0 &&
-        (int64_t)cgs_glconfig.vidWidth * 3 >
-            (int64_t)cgs_glconfig.vidHeight * 4) {
-        cgs_screenXScale = stockYScale;
+        cgs.glconfig.vidWidth > 0 && cgs.glconfig.vidHeight > 0 &&
+        (int64_t)cgs.glconfig.vidWidth * 3 >
+            (int64_t)cgs.glconfig.vidHeight * 4) {
+        cgs.screenXScale = stockYScale;
     } else {
-        cgs_screenXScale = stockXScale;
+        cgs.screenXScale = stockXScale;
     }
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: open cgame menus mix two stock drawing interfaces:
- * pictures/fills pre-scale through cgs_screenXScale, while text remains in
+ * pictures/fills pre-scale through cgs.screenXScale, while text remains in
  * virtual coordinates until the renderer applies its 640x480 transform. Keep
  * the picture side on the same height-derived scale for the duration of one
  * open-menu composition. This is a single canvas projection for all stock and
  * mod menus; it does not classify menu names or individual assets. */
 float cgame_compat_begin_open_menu_canvas(void)
 {
-    const float previousXScale = cgs_screenXScale;
+    const float previousXScale = cgs.screenXScale;
 
     if (cgame_compat_uses_classic_aspect() == qfalse &&
         cgame_compat_uses_stretched_hud() == qfalse &&
-        cgs_glconfig.vidWidth > 0 && cgs_glconfig.vidHeight > 0 &&
-        (int64_t)cgs_glconfig.vidWidth * 3 >
-            (int64_t)cgs_glconfig.vidHeight * 4) {
-        cgs_screenXScale = cgs_screenYScale;
+        cgs.glconfig.vidWidth > 0 && cgs.glconfig.vidHeight > 0 &&
+        (int64_t)cgs.glconfig.vidWidth * 3 >
+            (int64_t)cgs.glconfig.vidHeight * 4) {
+        cgs.screenXScale = cgs.screenYScale;
     }
 
     return previousXScale;
@@ -280,7 +285,7 @@ float cgame_compat_begin_open_menu_canvas(void)
 /* NOT_FROM_ORIGINAL_SOURCE: close the temporary open-menu canvas projection. */
 void cgame_compat_end_open_menu_canvas(float previousXScale)
 {
-    cgs_screenXScale = previousXScale;
+    cgs.screenXScale = previousXScale;
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: returns the width of one native-widescreen side
@@ -291,14 +296,14 @@ static float cgame_compat_virtual_side_width(void)
 {
     if (cgame_compat_uses_classic_aspect() != qfalse ||
         cgame_compat_uses_stretched_hud() != qfalse ||
-        cgs_glconfig.vidWidth <= 0 || cgs_glconfig.vidHeight <= 0 ||
-        (int64_t)cgs_glconfig.vidWidth * 3 <=
-            (int64_t)cgs_glconfig.vidHeight * 4) {
+        cgs.glconfig.vidWidth <= 0 || cgs.glconfig.vidHeight <= 0 ||
+        (int64_t)cgs.glconfig.vidWidth * 3 <=
+            (int64_t)cgs.glconfig.vidHeight * 4) {
         return 0.0f;
     }
 
-    return ((float)cgs_glconfig.vidWidth /
-                ((float)cgs_glconfig.vidHeight / 480.0f) -
+    return ((float)cgs.glconfig.vidWidth /
+                ((float)cgs.glconfig.vidHeight / 480.0f) -
             640.0f) * 0.5f;
 }
 
@@ -540,7 +545,7 @@ float cgame_compat_right_hud_virtual_offset(void)
  * isolates the physical-pixel exception at its draw boundary. */
 static float cgame_compat_physical_overlay_input_x(float x)
 {
-    return x - cgame_compat_virtual_side_width() * cgs_screenYScale;
+    return x - cgame_compat_virtual_side_width() * cgs.screenYScale;
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: physical-pixel stretch-pic submission for weapon
@@ -564,8 +569,8 @@ void cgame_compat_fill_native_screen_effect(const float color[4])
     trap_R_SetColor(color);
     cgame_compat_draw_physical_stretch_pic(
         0.0f, 0.0f,
-        (float)cgs_glconfig.vidWidth, (float)cgs_glconfig.vidHeight,
-        0.0f, 0.0f, 0.0f, 1.0f, cgs_media_whiteShader);
+        (float)cgs.glconfig.vidWidth, (float)cgs.glconfig.vidHeight,
+        0.0f, 0.0f, 0.0f, 1.0f, cgs.media.whiteShader);
     trap_R_SetColor(NULL);
 }
 
@@ -599,7 +604,7 @@ void cgame_compat_expand_native_server_hud_shader(
 void cgame_compat_draw_optical_letterbox(float alpha)
 {
     const float sideWidth =
-        cgame_compat_virtual_side_width() * cgs_screenYScale;
+        cgame_compat_virtual_side_width() * cgs.screenYScale;
     vec4_t black = { 0.0f, 0.0f, 0.0f, alpha };
     vec4_t white = { 1.0f, 1.0f, 1.0f, alpha };
 
@@ -608,12 +613,12 @@ void cgame_compat_draw_optical_letterbox(float alpha)
 
     trap_R_SetColor(black);
     cgame_compat_draw_physical_stretch_pic(
-        0.0f, 0.0f, sideWidth, (float)cgs_glconfig.vidHeight,
-        0.0f, 0.0f, 0.0f, 0.0f, cgs_media_whiteShader);
+        0.0f, 0.0f, sideWidth, (float)cgs.glconfig.vidHeight,
+        0.0f, 0.0f, 0.0f, 0.0f, cgs.media.whiteShader);
     cgame_compat_draw_physical_stretch_pic(
-        (float)cgs_glconfig.vidWidth - sideWidth, 0.0f,
-        sideWidth, (float)cgs_glconfig.vidHeight,
-        0.0f, 0.0f, 0.0f, 0.0f, cgs_media_whiteShader);
+        (float)cgs.glconfig.vidWidth - sideWidth, 0.0f,
+        sideWidth, (float)cgs.glconfig.vidHeight,
+        0.0f, 0.0f, 0.0f, 0.0f, cgs.media.whiteShader);
     trap_R_SetColor(white);
 }
 
@@ -624,15 +629,15 @@ void cgame_compat_draw_optical_letterbox(float alpha)
  * composition owns the complete fitted canvas, so its improved endpoint is
  * the canvas edge. Narrow and classic presentations retain the recovered
  * endpoint. */
-long double cgame_compat_optical_canvas_right(long double stockViewRight)
+WIDE_FLOAT cgame_compat_optical_canvas_right(WIDE_FLOAT stockViewRight)
 {
     const float sideWidth =
-        cgame_compat_virtual_side_width() * cgs_screenYScale;
+        cgame_compat_virtual_side_width() * cgs.screenYScale;
 
     if (sideWidth <= 0.0f)
         return stockViewRight;
 
-    return (long double)cgs_glconfig.vidWidth - (long double)sideWidth;
+    return (WIDE_FLOAT)cgs.glconfig.vidWidth - (WIDE_FLOAT)sideWidth;
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: clip one stock optical-overlay primitive to the
@@ -644,9 +649,9 @@ void cgame_compat_draw_letterboxed_optical_pic(
     float s1, float t1, float s2, float t2, int32_t shaderHandle)
 {
     const float sideWidth =
-        cgame_compat_virtual_side_width() * cgs_screenYScale;
+        cgame_compat_virtual_side_width() * cgs.screenYScale;
     const float safeLeft = sideWidth;
-    const float safeRight = (float)cgs_glconfig.vidWidth - sideWidth;
+    const float safeRight = (float)cgs.glconfig.vidWidth - sideWidth;
     const float originalLeft = x;
     const float originalRight = x + width;
     const float originalS1 = s1;
@@ -695,25 +700,90 @@ void cgame_compat_draw_physical_quad_pic(
  * canvas; convert the direct horizontal view angle so the reticle cross stays
  * square. Narrow, classic, and Fit Screen presentations return the live angle
  * unchanged. */
-long double cgame_compat_spread_fov_x(void)
+WIDE_FLOAT cgame_compat_spread_fov_x(void)
 {
-    const long double classicAspect = 4.0L / 3.0L;
-    long double aspect;
-    long double halfAngle;
-    long double tangent;
+    const WIDE_FLOAT classicAspect = 4.0L / 3.0L;
+    WIDE_FLOAT aspect;
+    WIDE_FLOAT halfAngle;
+    WIDE_FLOAT tangent;
 
     if (cgameCompatAspectMode.integer != CODUOMP_ASPECT_MODE_WIDESCREEN ||
-        cg_refdef.width <= 0 || cg_refdef.height <= 0) {
-        return cg_refdef.fov_x;
+        cg.refdef.width <= 0 || cg.refdef.height <= 0) {
+        return cg.refdef.fov_x;
     }
 
-    aspect = (long double)cg_refdef.width / (long double)cg_refdef.height;
+    aspect = (WIDE_FLOAT)cg.refdef.width / (WIDE_FLOAT)cg.refdef.height;
     if (aspect <= classicAspect)
-        return cg_refdef.fov_x;
+        return cg.refdef.fov_x;
 
-    halfAngle = (long double)cg_refdef.fov_x * (long double)DEG_TO_HALF_RAD;
+    halfAngle = (WIDE_FLOAT)cg.refdef.fov_x * (WIDE_FLOAT)DEG_TO_HALF_RAD;
     tangent = coduo_x87_tanl(halfAngle);
     return coduo_x87_atan2l(
                tangent * classicAspect / aspect, 1.0L) *
-           (long double)HALF_RAD_TO_DEG;
+           (WIDE_FLOAT)HALF_RAD_TO_DEG;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: convert a CG_CalcCrosshairPosition horizontal
+ * offset to the active picture canvas. The recovered projection normalizes
+ * tan(fov_x / 2) to 320 virtual units and every consumer multiplies the result
+ * by cgs.screenXScale, which lands on the world view only while that scale
+ * spans refdef.width across 640 units. The native widescreen canvas uses the
+ * height-derived scale, which would draw the ADS overlay and reticles short of
+ * the weapon's aim direction by 4:3 / aspect; rescale by
+ * refdef.width / (640 * screenXScale) instead. The vertical axis already spans
+ * refdef.height across 480 units. Other presentations return the offset
+ * unchanged. */
+float cgame_compat_projected_canvas_x(float projectedX)
+{
+    if (cgame_compat_virtual_side_width() <= 0.0f || cg.refdef.width <= 0 ||
+        !(cgs.screenXScale > 0.0f)) {
+        return projectedX;
+    }
+
+    return (float)((WIDE_FLOAT)projectedX * (WIDE_FLOAT)cg.refdef.width /
+                   (640.0L * (WIDE_FLOAT)cgs.screenXScale));
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: the connection's own client identity decides
+ * eligibility; a followed player's team or death state must never grant it. */
+qboolean coduomp_spectator_xray_active(void)
+{
+    if (coduompSpectatorXray.integer == 0 || cg.snap == NULL ||
+        (cg.snap->snapFlags & SNAPFLAG_NOT_ACTIVE) != 0 ||
+        (uint32_t)cg.clientNum >= MAX_CLIENTS ||
+        (cg.snap->ps.playerStateFlags & PSF_ACTIVE_PLAYER) != 0 ||
+        cg.snap->ps.pmType == PM_TYPE_INTERMISSION) {
+        return qfalse;
+    }
+    const clientInfo_t *local = &bgs.clientinfo[cg.clientNum];
+    return local->infoValid && local->team == TEAM_SPECTATOR &&
+        (cg.snap->ps.pmType == PM_TYPE_SPECTATOR ||
+         (cg.snap->ps.playerStateFlags & PSF_FOLLOWING) != 0);
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: friendliness is relative to the current followed
+ * player, never the spectator's own team. Free spectators, FFA players and
+ * unavailable roster entries have no friendly team to publish to the renderer. */
+qboolean coduomp_xray_player_is_friendly(const clientInfo_t *player)
+{
+    if (cg.snap == NULL || (cg.snap->ps.playerStateFlags & PSF_FOLLOWING) == 0 ||
+        (uint32_t)cg.snap->ps.psClientNum >= MAX_CLIENTS || !player->infoValid)
+        return qfalse;
+    const clientInfo_t *followed = &bgs.clientinfo[cg.snap->ps.psClientNum];
+    return followed->infoValid &&
+        (followed->team == TEAM_AXIS || followed->team == TEAM_ALLIES) &&
+        player->team == followed->team;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: identify the active observer overlay on the HUD. */
+void coduomp_draw_spectator_xray(void)
+{
+    if (!coduomp_spectator_xray_active())
+        return;
+    const float color[4] = {1.0f, 0.25f, 0.65f, 1.0f};
+    const float x = 16.0f, y = 375.0f, scale = 0.20833333f;
+    enum { CODUOMP_XRAY_TEXT_STYLE = 3 };
+    trap_R_Text_Paint(CG_FloatBits(x), CG_FloatBits(y), 0,
+        CG_FloatBits(scale), (intptr_t)color,
+        (intptr_t)"X-ray hidden/visible: enemy pink/purple; friendly neon blue/blue", 0, 0, CODUOMP_XRAY_TEXT_STYLE);
 }

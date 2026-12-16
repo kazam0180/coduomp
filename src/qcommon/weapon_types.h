@@ -278,7 +278,7 @@ typedef struct weaponInfo_s {
                                * first byte is non-zero (gate at 0x30043c9f), enters the
                                * ADS-overlay/reticle registration + loading-screen path. Adopted
                                * from server weaponInfo_s::reticleSide (+0x10c). NOTE: server
-                               * names +0x108 "reticleCenter"; CG_DrawWeaponIcon3D consumes the
+                               * names +0x108 "reticleCenter"; CG_DrawTurretCrossHair consumes the
                                * registered center-reticle material from the matching cgame slot. */
     int32_t reticleCenterSize; /* +0x110 */
     int32_t reticleSideSize;   /* +0x114 */
@@ -463,21 +463,21 @@ typedef struct weaponInfo_s {
                                * weaponInfo_s::moveSpeedScale (+0x26c). */
     float adsSensitivity;    /* +0x270: server weaponInfo_s::adsSensitivity */
     float adsZoomFov;         /* +0x274, weapon key "adsZoomFov" (alias "turret_fov"): the fully
-                               * zoomed aim-down-sight field of view (degrees). CG_CalcFov
+                               * zoomed aim-down-sight field of view (degrees). CG_GetViewFov
                                * (0x3003ffc0) blends the clamped base FOV toward this while the
                                * player aims down the sight. Matches server
                                * weaponInfo_s::adsZoomFov (+0x274). */
     float adsZoomInFrac;      /* +0x278, weapon key "adsZoomInFrac": fraction of the full ADS
-                               * lerp spent easing INTO the zoomed overlay. CG_CalcAdsOverlayFrac
+                               * lerp spent easing INTO the zoomed overlay. CG_GetWeapReticleZoom
                                * (0x30019520) maps adsFraction through this while the player is
                                * zooming in. Matches server weaponInfo_s::adsZoomInFrac (+0x278). */
     float adsZoomOutFrac;     /* +0x27c, weapon key "adsZoomOutFrac": fraction of the full ADS
                                * lerp spent easing OUT of the zoomed overlay. Used by
-                               * CG_CalcAdsOverlayFrac when the player is zooming out. Matches
+                               * CG_GetWeapReticleZoom when the player is zooming out. Matches
                                * server weaponInfo_s::adsZoomOutFrac (+0x27c). */
     const char *adsOverlayShader; /* +0x280, weapon key "adsOverlayShader": name of the ADS
                                * scope/overlay shader, or "" when the weapon has none.
-                               * CG_CalcAdsOverlayFrac tests adsOverlayShader[0] != 0 as the
+                               * CG_GetWeapReticleZoom tests adsOverlayShader[0] != 0 as the
                                * "this weapon has an ADS overlay" gate. Matches server
                                * weaponInfo_s::adsOverlayShader (+0x280). */
     int32_t adsOverlayReticle; /* +0x284, weapon key "adsOverlayReticle": overlay-reticle enum
@@ -690,7 +690,7 @@ typedef struct weaponInfo_s {
                                * altWeaponName (+0x368) by BG_SetupAltWeaponIndexes (0x30010c30),
                                * which also zeroes it for every entry before the resolve pass.
                                * Consumed by
-                               * CG_SelectWeaponIndex (0x30047390): a selection request equal
+                               * CG_FinishWeaponChange (0x30047390): a selection request equal
                                * to bg_weaponInfos[current]->altWeapon is treated as an
                                * alt-weapon re-selection. Matches the server
                                * weaponInfo_s::altWeapon (+0x36c,
@@ -769,7 +769,7 @@ typedef struct weaponInfo_s {
                                * centering acceleration (deg/s^2 scale) applied to the ADS
                                * view-kick offset. CG_UpdateViewKick (0x3003f9f0) selects this
                                * field over hipViewKickCenterSpeed when the predicted player's
-                               * adsFraction (cg_predictedPlayerState.adsFraction) is >= 0.5, then
+                               * adsFraction (cg.predictedPlayerState.adsFraction) is >= 0.5, then
                                * multiplies it by the signed restoring direction and dt to
                                * integrate the view-kick velocity. Read as FMUL float [EAX+0x404]
                                * at 0x3003fa8d. Matches server weaponInfo_s::adsViewKickCenterSpeed

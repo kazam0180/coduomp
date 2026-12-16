@@ -80,13 +80,13 @@ void CG_DrawTeamBackground(int32_t team, float x, float y, float width, float he
     /* Preserve the retail evaluation order: height, width, y, then x. Each
      * x87 product is rounded once by its FSTP float argument slot. */
     float scaledHeight = (float)(
-        (long double)cgs_screenYScale * (long double)height);
+        (WIDE_FLOAT)cgs.screenYScale * (WIDE_FLOAT)height);
     float scaledWidth = (float)(
-        (long double)cgs_screenXScale * (long double)width);
+        (WIDE_FLOAT)cgs.screenXScale * (WIDE_FLOAT)width);
     float scaledY = (float)(
-        (long double)cgs_screenYScale * (long double)y);
+        (WIDE_FLOAT)cgs.screenYScale * (WIDE_FLOAT)y);
     float scaledX = (float)(
-        (long double)cgs_screenXScale * (long double)x);
+        (WIDE_FLOAT)cgs.screenXScale * (WIDE_FLOAT)x);
 
     trap_R_DrawStretchPic(CG_FloatBits(scaledX),
                           CG_FloatBits(scaledY),
@@ -96,7 +96,7 @@ void CG_DrawTeamBackground(int32_t team, float x, float y, float width, float he
                           CG_FloatBits(0.0f),
                           CG_FloatBits(1.0f),
                           CG_FloatBits(1.0f),
-                          cgs_media_hudColorBar);
+                          cgs.media.hudColorBar);
 
     trap_R_SetColor((const float *)0);
 }

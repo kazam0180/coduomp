@@ -7,7 +7,7 @@
 // (0 => the model could not be loaded). This is a thin trap wrapper with an
 // inline "pump the loading screen while precaching" body:
 //
-//   * If a client snapshot is already installed (cg_snap != NULL), OR a
+//   * If a client snapshot is already installed (cg.snap != NULL), OR a
 //     synchronous redraw is already in progress (cg_updateScreenActive != 0),
 //     it skips straight to the registration trap. During normal play the
 //     precache work is done, so this is the fast path.
@@ -71,7 +71,7 @@ qhandle_t CG_RegisterModel(const char *name, int category)
 {
     /* ---- Loading-screen pump: only while connecting (no snapshot) and not
      *      already redrawing. Otherwise jump straight to the registration. ---- */
-    if (cg_snap == NULL /* 0x3003d951 */ && cg_updateScreenActive == 0 /* 0x3003d95e */) {
+    if (cg.snap == NULL /* 0x3003d951 */ && cg_updateScreenActive == 0 /* 0x3003d95e */) {
         char hunkUsageStr[64];               /* [ESP+0x14], CvarVariableStringBuffer dst */
         const char *serverInfo;
         const char *mapName;
@@ -100,12 +100,12 @@ qhandle_t CG_RegisterModel(const char *name, int category)
 
         /*
          * Resolve the map name from config string 0 (CS_SERVERINFO):
-         *   info = &cg_gameState.stringData[cg_gameState.stringOffsets[0]]
+         *   info = &cgs.gameState.stringData[cgs.gameState.stringOffsets[0]]
          *   mapName = Info_ValueForKey(info, "mapname")   (ECX=info, EBX=key)
          * If present and non-empty, register "levelshots/<map>.tga"; otherwise
          * fall back to "menu/art/unknownmap".
          */
-        serverInfo = &cg_gameState.stringData[cg_gameState.stringOffsets[0]]; /* 0x3003d9ca..0x3003d9d2 */
+        serverInfo = &cgs.gameState.stringData[cgs.gameState.stringOffsets[0]]; /* 0x3003d9ca..0x3003d9d2 */
         mapName = Info_ValueForKey(serverInfo, "mapname");                  /* 0x3003d9dd CALL Info_ValueForKey */
 
         levelShotShader = 0;
@@ -132,10 +132,10 @@ qhandle_t CG_RegisterModel(const char *name, int category)
          * trap_R_DrawStretchPic forwards its slots as raw 32-bit float words.
          */
         {
-            float h = cgs_screenYScale * 480.0f;       /* 0x3003da38 FMUL 480.0 (0x3007c148) */
-            float w = cgs_screenXScale * 640.0f;       /* 0x3003da5d FMUL 640.0 (0x3007bf34) */
-            float y = cgs_screenYScale * 0.0f;         /* 0x3003da6d FMUL 0.0 (0x3007bcec) */
-            float x = cgs_screenXScale * 0.0f;         /* 0x3003da7d FMUL 0.0 (0x3007bcec) */
+            float h = cgs.screenYScale * 480.0f;       /* 0x3003da38 FMUL 480.0 (0x3007c148) */
+            float w = cgs.screenXScale * 640.0f;       /* 0x3003da5d FMUL 640.0 (0x3007bf34) */
+            float y = cgs.screenYScale * 0.0f;         /* 0x3003da6d FMUL 0.0 (0x3007bcec) */
+            float x = cgs.screenXScale * 0.0f;         /* 0x3003da7d FMUL 0.0 (0x3007bcec) */
             trap_R_DrawStretchPic(CG_FloatBits(x), CG_FloatBits(y),
                                   CG_FloatBits(w), CG_FloatBits(h),
                                   CG_FloatBits(0.0f), CG_FloatBits(0.0f),   /* s1, t1 = 0,0 */
@@ -164,13 +164,13 @@ qhandle_t CG_RegisterModel(const char *name, int category)
         loadFraction = 0.8f;
 
         if (expectedHunkUsage > 0) {                   /* 0x3003dab2 TEST + 0x3003dada JLE */
-            int32_t currentHunkUsage = (int32_t)cgame_syscall(CG_HUNK_USED);  /* 0x3003dadc trap(0x3f) */
+            int32_t currentHunkUsage = (int32_t)trap_Hunk_Used();  /* 0x3003dadc trap(0x3f) */
             /* Both integers are loaded with FILD and divided in x87 extended
              * precision.  0x3003daf3 stores the rounded drawing argument but
              * leaves the quotient live for the following comparison. */
-            long double loadFractionWide =
-                (long double)currentHunkUsage /
-                (long double)expectedHunkUsage;
+            WIDE_FLOAT loadFractionWide =
+                (WIDE_FLOAT)currentHunkUsage /
+                (WIDE_FLOAT)expectedHunkUsage;
             loadFraction = (float)loadFractionWide;    /* 0x3003daf3 FST */
             if (loadFractionWide > 1.0L) {             /* 0x3003daf6 FCOMP 1.0 */
                 loadFraction = 1.0f;                   /* 0x3003db03 store 0x3f800000 */

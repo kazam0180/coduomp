@@ -5,6 +5,7 @@
 #include "../math/vector_math.h"
 #include "../platform/crt_boundary.h"
 #include "../surface_types.h"
+#include "compat/coduo_native_x87.h"
 #include "compat/crt/atof_compat.h"
 #include "compat/crt/qsort_compat.h"
 
@@ -23,6 +24,8 @@ enum {
     R_INTERNAL_SHADER_TEXCOORD_COMPONENTS = 2,
     R_MAX_TEXTURE_MODIFIERS = 4,
     R_SHADER_TOKEN_COMPARE_LIMIT = 99999,
+    /* constantColor channels compared under the colour generator. */
+    SHADER_CONSTANT_COLOR_RGB_COUNT = 3,
     R_PARSE_IMAGE_COLOR_SOURCE_FLAG = 0x10,
     R_PARSE_IMAGE_LIGHTMAP_SOURCE_FLAG = 0x20,
     R_PARSE_IMAGE_16_BIT_COLOR_DEPTH = 16,
@@ -1368,7 +1371,7 @@ qboolean MergableShader(shader_t *shader)
             }
 
             if (image == tr.whiteImage &&
-                bundle->numImageAnimations > 1) {
+                bundle->numImageAnimations <= 1) {
                 continue;
             }
 
@@ -1489,8 +1492,8 @@ int32_t CompareTexEnvCombineArgs(
 /* Source: CoDUOMP.exe 0x004f73c0..0x004f746c.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004f73c0_004f746c.mcode.
  * Name: exact same-module Mac symbol CompareTexEnvCombine. The original first
- * compares the typed-pointer distance; all recovered consumers use only its
- * zero/nonzero result. */
+ * compares the typed-pointer distance; through CompareTextureBundles the
+ * result reaches the shader-merge qsort, where only its sign matters. */
 int32_t CompareTexEnvCombine(const shader_texture_combine_t *first,
                              const shader_texture_combine_t *second)
 {
@@ -1531,15 +1534,29 @@ int32_t CompareTexEnvCombine(const shader_texture_combine_t *first,
 int32_t CompareNvTexShaders(const shader_texture_shader_t *first,
                             const shader_texture_shader_t *second)
 {
-    if (first == NULL)
-        return second == NULL ? 0 : 1;
-    if (second == NULL)
-        return -1;
+    /* Records order by address (a missing record first); one shared record
+     * compares its fields in declaration order by difference. */
+    if (first == NULL || second == NULL)
+        return first == second ? 0 : first == NULL ? -1 : 1;
 
-    const ptrdiff_t pointerDistance = second - first;
+    const ptrdiff_t pointerDistance = first - second;
     if (pointerDistance != 0)
         return (int32_t)pointerDistance;
-    return memcmp(first, second, sizeof(*first));
+    if (first->operation != second->operation)
+        return (int32_t)(first->operation - second->operation);
+    if (first->previousTextureInput != second->previousTextureInput)
+        return (int32_t)(first->previousTextureInput -
+                         second->previousTextureInput);
+    if (first->dotProductMapping != second->dotProductMapping)
+        return (int32_t)(first->dotProductMapping -
+                         second->dotProductMapping);
+    for (int32_t mode = 0; mode < 4; ++mode) {
+        if (first->parameters.cullModes[mode] !=
+            second->parameters.cullModes[mode])
+            return (int32_t)(first->parameters.cullModes[mode] -
+                             second->parameters.cullModes[mode]);
+    }
+    return 0;
 }
 
 /* Source: CoDUOMP.exe 0x004f74d0..0x004f7502.
@@ -1549,12 +1566,11 @@ int32_t CompareNvRegisterCombiners(
     const renderer_register_combiners_t *first,
     const renderer_register_combiners_t *second)
 {
-    if (first == NULL)
-        return second == NULL ? 0 : 1;
-    if (second == NULL)
-        return -1;
+    /* Records order by address (a missing record first). */
+    if (first == NULL || second == NULL)
+        return first == second ? 0 : first == NULL ? -1 : 1;
 
-    const ptrdiff_t pointerDistance = second - first;
+    const ptrdiff_t pointerDistance = first - second;
     if (pointerDistance != 0)
         return (int32_t)pointerDistance;
     return memcmp(first, second, sizeof(*first));
@@ -1586,23 +1602,36 @@ int32_t CompareWaveForms(const waveForm_t *first,
  *
  * The designated image pair permits one image substitution at animation frame
  * zero. Every later frame must retain pointer identity. The original returns
- * typed pointer distances for pointer mismatches; its sole consumer tests only
- * zero/nonzero, which is represented portably here by 1. */
+ * typed pointer distances for pointer mismatches. Mismatches return the signed record order, field difference, or byte
+ * comparison sign: the result orders the qsort in
+ * R_MergeShadersForImageSheets, so its sign must be consistent. */
+/* NOT_FROM_ORIGINAL_SOURCE: portable sign of the Windows typed-record
+ * distance; a missing record orders first. */
+static int32_t coduomp_record_order(const void *first, const void *second)
+{
+    if (first == second)
+        return 0;
+    return (uintptr_t)first < (uintptr_t)second ? -1 : 1;
+}
+
 int32_t CompareTextureBundles(
     const textureBundle_t *first,
     const textureBundle_t *second,
     const image_t *firstEquivalentImage,
     const image_t *secondEquivalentImage)
 {
+    const int32_t imageOrder =
+        coduomp_record_order(first->image[0], second->image[0]);
+
     if (first->image[0] != second->image[0]) {
         if (first->image[0] != firstEquivalentImage ||
             second->image[0] != secondEquivalentImage) {
-            return 1;
+            return imageOrder;
         }
     }
 
     if (first->image[0] == NULL || second->image[0] == NULL)
-        return first->image[0] == second->image[0] ? 0 : 1;
+        return imageOrder;
 
     if (first->numImageAnimations > 1 ||
         second->numImageAnimations > 1) {
@@ -1618,18 +1647,21 @@ int32_t CompareTextureBundles(
                        ? -1
                        : 1;
         }
+        /* The Windows client loads the second bundle's frame one once and
+         * compares every later frame of the first bundle against it; this
+         * appears to be an original-source slip and is kept as shipped. */
         for (int32_t imageIndex = 1;
              imageIndex < first->numImageAnimations;
              ++imageIndex) {
-            if (first->image[imageIndex] !=
-                second->image[imageIndex]) {
-                return 1;
-            }
+            const int32_t frameOrder =
+                coduomp_record_order(first->image[imageIndex], second->image[1]);
+            if (frameOrder != 0)
+                return frameOrder;
         }
     }
 
     if (first->waterMap != second->waterMap)
-        return 1;
+        return coduomp_record_order(first->waterMap, second->waterMap);
     if (first->texCoordComponentCount !=
         second->texCoordComponentCount) {
         return first->texCoordComponentCount -
@@ -1644,11 +1676,12 @@ int32_t CompareTextureBundles(
                (int32_t)second->tcGen;
 
     if (first->tcGen != TCGEN_TEXTURE) {
-        if (first->tcGen == TCGEN_VECTOR &&
-            memcmp(first->tcGenVectors,
-                   second->tcGenVectors,
-                   sizeof(first->tcGenVectors)) != 0) {
-            return 1;
+        if (first->tcGen == TCGEN_VECTOR) {
+            const int32_t vectorComparison =
+                memcmp(first->tcGenVectors, second->tcGenVectors,
+                       sizeof(first->tcGenVectors));
+            if (vectorComparison != 0)
+                return vectorComparison;
         }
 
         if (first->numTexMods != second->numTexMods)
@@ -1657,16 +1690,17 @@ int32_t CompareTextureBundles(
         for (int32_t texModIndex = 0;
              texModIndex < first->numTexMods;
              ++texModIndex) {
-            if (memcmp(&first->texMods[texModIndex],
+            const int32_t texModComparison =
+                memcmp(&first->texMods[texModIndex],
                        &second->texMods[texModIndex],
-                       sizeof(first->texMods[texModIndex])) != 0) {
-                return 1;
-            }
+                       sizeof(first->texMods[texModIndex]));
+            if (texModComparison != 0)
+                return texModComparison;
         }
 
         const int32_t textureShaderComparison =
-            CompareNvTexShaders(second->textureShader,
-                                first->textureShader);
+            CompareNvTexShaders(first->textureShader,
+                                second->textureShader);
         if (textureShaderComparison != 0)
             return textureShaderComparison;
     }
@@ -1764,7 +1798,9 @@ int32_t CompareMergableShaders(const shader_t *left,
 
         if (leftStage->rgbGen == CGEN_WAVEFORM ||
             leftStage->rgbGen == CGEN_CONSTANT) {
-            for (int32_t component = 0; component < 4; ++component) {
+            /* The colour generator gates the three colour channels; the alpha
+             * channel is compared under the alpha generator below. */
+            for (int32_t component = 0; component < SHADER_CONSTANT_COLOR_RGB_COUNT; ++component) {
                 if (leftStage->constantColor[component] !=
                     rightStage->constantColor[component]) {
                     return (int32_t)leftStage->constantColor[component] -
@@ -1808,7 +1844,8 @@ qboolean MatchShaderToken(char **text, const char *expected,
                           const char *functionName)
 {
     const char *token = Com_Parse(text);
-    if (strcmp(token, expected) == 0)
+    /* Shader keywords match without regard to case. */
+    if (coduo_crt_stricmp(token, expected) == 0)
         return qtrue;
 
     ri.Printf(
@@ -1825,7 +1862,8 @@ qboolean MatchShaderTokenOnLine(char **text, const char *expected,
                                 const char *functionName)
 {
     const char *token = Com_ParseOnLine(text);
-    if (strcmp(token, expected) == 0)
+    /* Shader keywords match without regard to case. */
+    if (coduo_crt_stricmp(token, expected) == 0)
         return qtrue;
 
     ri.Printf(
@@ -2017,13 +2055,16 @@ missing_parameter:
 
 /* Source: CoDUOMP.exe 0x004f8070..0x004f8099.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004f8070_004f8099.mcode.
- * Name: exact same-module Mac symbol MaxWaveFormDeformation. */
-float MaxWaveFormDeformation(const waveForm_t *waveform)
+ * Name: exact same-module Mac symbol MaxWaveFormDeformation. Retail keeps
+ * |base - amplitude| on the x87 stack, stores |amplitude + base| as a double
+ * for the comparison, and returns the selected value unrounded
+ * (0x004f8073..0x004f8092). */
+WIDE_FLOAT MaxWaveFormDeformation(const waveForm_t *waveform)
 {
-    const float negativePeak =
-        fabsf(waveform->base - waveform->amplitude);
-    const float positivePeak =
-        fabsf(waveform->base + waveform->amplitude);
+    const WIDE_FLOAT negativePeak =
+        fabsl((WIDE_FLOAT)waveform->base - waveform->amplitude);
+    const double positivePeak =
+        (double)fabsl((WIDE_FLOAT)waveform->amplitude + waveform->base);
     return negativePeak > positivePeak ? negativePeak : positivePeak;
 }
 
@@ -2149,9 +2190,9 @@ void ParseDeform(char **text)
             return;
         }
 
+        /* Retail 0x00500846 converts the spread token with no empty check: a
+         * missing value takes the illegal-div warning and the default spread. */
         token = Com_ParseOnLine(text);
-        if (token[0] == '\0')
-            goto missing_deform_parameter;
         if (coduo_compat_atof(token) != 0.0) {
             deform->deformationSpread = (float)(1.0f / coduo_compat_atof(token));
         } else {
@@ -2222,23 +2263,23 @@ void ParseDeform(char **text)
         }
 
         ParseWaveForm(text, &deform->deformationWave);
-        const float maximumDeformation =
+        const WIDE_FLOAT maximumDeformation =
             MaxWaveFormDeformation(&deform->deformationWave);
-        const long double moveLengthRaw = sqrtl(
-            ((long double)deform->moveVector[0] *
-                 (long double)deform->moveVector[0] +
-             (long double)deform->moveVector[1] *
-                 (long double)deform->moveVector[1]) +
-            (long double)deform->moveVector[2] *
-                (long double)deform->moveVector[2]);
+        const WIDE_FLOAT moveLengthRaw = sqrtl(
+            ((WIDE_FLOAT)deform->moveVector[0] *
+                 (WIDE_FLOAT)deform->moveVector[0] +
+             (WIDE_FLOAT)deform->moveVector[1] *
+                 (WIDE_FLOAT)deform->moveVector[1]) +
+            (WIDE_FLOAT)deform->moveVector[2] *
+                (WIDE_FLOAT)deform->moveVector[2]);
         const float moveLength = (float)moveLengthRaw;
 
         /* 0x00500a68 stores the vector length to a float spill while the
          * bounds expansion multiplies the retained square root. */
         (void)moveLength;
         rendererParsedShader.boundsExpansion = (float)(
-            (long double)maximumDeformation * moveLengthRaw +
-            (long double)rendererParsedShader.boundsExpansion);
+            (WIDE_FLOAT)maximumDeformation * moveLengthRaw +
+            (WIDE_FLOAT)rendererParsedShader.boundsExpansion);
         deform->deformation = DEFORM_MOVE;
     } else {
         ri.Printf(
@@ -2487,6 +2528,9 @@ void ParseTexMod(shaderStage_t *stage, int32_t bundleIndex, char **text)
             ++bundle->numTexMods;
             return;
         }
+        /* A cube-map image accepts only the cube-map modes; anything else
+         * takes the unknown-mode warning (0x004f814a jne 0x004f85cc). */
+        goto unknown_texmod;
     }
 
     if (Q_stricmpn(token, "swap", R_SHADER_TOKEN_COMPARE_LIMIT) == 0) {
@@ -2498,8 +2542,10 @@ void ParseTexMod(shaderStage_t *stage, int32_t bundleIndex, char **text)
     if (Q_stricmpn(token, "turb", R_SHADER_TOKEN_COMPARE_LIMIT) == 0) {
         token = Com_ParseOnLine(text);
         if (token[0] == '\0') {
+            /* The missing base reports the parms message (0x004f81e5); the
+             * later parameters share the turb message (0x004f8218). */
             ri.Printf(R_PRINT_WARNING,
-                      "WARNING: missing tcMod turb in shader '%s'\n",
+                      "WARNING: missing tcMod turb parms in shader '%s'\n",
                       rendererParsedShader.name);
             return;
         }
@@ -2649,6 +2695,7 @@ void ParseTexMod(shaderStage_t *stage, int32_t bundleIndex, char **text)
         return;
     }
 
+unknown_texmod:
     ri.Printf(R_PRINT_WARNING,
               "WARNING: unknown or invalid tcMod '%s' in shader '%s'\n",
               token, rendererParsedShader.name);
@@ -2657,7 +2704,7 @@ void ParseTexMod(shaderStage_t *stage, int32_t bundleIndex, char **text)
 
 missing_turb_parameters:
     ri.Printf(R_PRINT_WARNING,
-              "WARNING: missing tcMod turb parms in shader '%s'\n",
+              "WARNING: missing tcMod turb in shader '%s'\n",
               rendererParsedShader.name);
     return;
 
@@ -3213,7 +3260,9 @@ qboolean ParseImage(
         if (Q_stricmp(imageName, "heightToNormal") == 0) {
             imageFlags |= IMAGE_FLAG_HEIGHT_TO_NORMAL;
             heightScale = (float)coduo_compat_atof(Com_ParseOnLine(text));
-            if (heightScale == 1.0f) {
+            /* Retail 0x004f9b59 compares with 0.0f: a missing or zero scale
+             * returns the token and defaults to 1.0. */
+            if (heightScale == 0.0f) {
                 Com_UngetToken();
                 heightScale = 1.0f;
             }
@@ -3323,7 +3372,7 @@ qboolean ParseImage(
         }
 
         imageName = Com_ParseOnLine(text);
-        if (Q_stricmp(imageName, ",") == 0)
+        if (Q_stricmp(imageName, "+") == 0)
             imageName = Com_ParseOnLine(text);
         else
             imageName = "";
@@ -3552,11 +3601,12 @@ qboolean ParseNVCullParm(
     shader_texture_shader_t *textureShader =
         stage->bundle[bundleIndex].textureShader;
 
-    if (strcmp(token, "LESS_THAN_ZERO") == 0) {
+    /* 0x004fa2f3 and 0x004fa323 match both keywords with _stricmp. */
+    if (coduo_crt_stricmp(token, "LESS_THAN_ZERO") == 0) {
         textureShader->parameters.cullModes[parameterIndex] = GL_LESS;
         return qtrue;
     }
-    if (strcmp(token, "GEQUAL_TO_ZERO") == 0) {
+    if (coduo_crt_stricmp(token, "GEQUAL_TO_ZERO") == 0) {
         textureShader->parameters.cullModes[parameterIndex] = GL_GEQUAL;
         return qtrue;
     }
@@ -3631,21 +3681,12 @@ qboolean ParseNVTextureInput(
                     GL_DOT_PRODUCT_DIFFUSE_CUBE_MAP_NV) {
                 break;
             }
-            if (bundleIndex >= 2) {
-                shader_texture_shader_t *twoBundlesBack =
-                    stage->bundle[bundleIndex - 2].textureShader;
-                if (twoBundlesBack != NULL &&
-                    twoBundlesBack->operation == GL_DOT_PRODUCT_NV) {
-                    break;
-                }
-            }
-
             ri.Printf(
                 R_PRINT_WARNING,
                 "WARNING: bundle %i (from 0) must use "
                 "'nvTexShader dot3' or "
                 "'nvTexShader dot3_diffuse_cubemap' in shader %s\n",
-                bundleIndex - 2, rendererParsedShader.name);
+                bundleIndex - 1, rendererParsedShader.name);
             return qfalse;
 
         default:
@@ -3658,16 +3699,36 @@ qboolean ParseNVTextureInput(
         }
     }
 
+    /* The reflect operations also need dot3 two bundles back, whichever of
+     * dot3 or dot3_diffuse_cubemap the previous bundle uses. */
+    if (textureShader->operation == GL_DOT_PRODUCT_REFLECT_CUBE_MAP_NV ||
+        textureShader->operation ==
+            GL_DOT_PRODUCT_CONST_EYE_REFLECT_CUBE_MAP_NV) {
+        const shader_texture_shader_t *twoBundlesBack =
+            bundleIndex >= 2 ? stage->bundle[bundleIndex - 2].textureShader
+                             : NULL;
+        if (twoBundlesBack == NULL ||
+            twoBundlesBack->operation != GL_DOT_PRODUCT_NV) {
+            ri.Printf(
+                R_PRINT_WARNING,
+                "WARNING: bundle %i (from 0) must use "
+                "'nvTexShader dot3' in shader %s\n",
+                bundleIndex - 2, rendererParsedShader.name);
+            return qfalse;
+        }
+    }
+
     token = Com_ParseOnLine(text);
     if (allowExpandMapping != qfalse) {
         textureShader->dotProductMapping = GL_UNSIGNED_IDENTITY_NV;
-        if (strcmp(token, "expand") == 0) {
+        /* 0x004fa504 matches "expand" with _stricmp. */
+        if (coduo_crt_stricmp(token, "expand") == 0) {
             textureShader->dotProductMapping = GL_EXPAND_NORMAL_NV;
             token = Com_ParseOnLine(text);
         }
     }
 
-    if (strncmp(token, "tex", 3) == 0 &&
+    if (coduo_crt_strnicmp(token, "tex", 3) == 0 &&
         isdigit((unsigned char)token[3]) != 0 &&
         token[3] - '0' < bundleIndex &&
         token[4] == '\0') {
@@ -3786,20 +3847,21 @@ qboolean ParseNVTexShader(
     }
 
     /* The original is this ordered, unrolled comparison/argument-dispatch
-     * chain; it has no operation-definition table. */
+     * chain; it has no operation-definition table. Every operation name is
+     * matched with _stricmp (24 calls in 0x004fa6f0..0x004fab4d). */
 #define NV_MATCH_0(name_, operation_) \
-    if (strcmp(operationName, (name_)) == 0) { \
+    if (coduo_crt_stricmp(operationName, (name_)) == 0) { \
         textureShader->operation = (operation_); \
         return ParseNVTexShaderArgs(stage, text, bundleIndex, 0, NULL); \
     }
 #define NV_MATCH_1(name_, operation_, argument_) \
-    if (strcmp(operationName, (name_)) == 0) { \
+    if (coduo_crt_stricmp(operationName, (name_)) == 0) { \
         const nv_texture_shader_argument_type_t argumentTypes[] = { argument_ }; \
         textureShader->operation = (operation_); \
         return ParseNVTexShaderArgs(stage, text, bundleIndex, 1, argumentTypes); \
     }
 #define NV_MATCH_4(name_, operation_, a_, b_, c_, d_) \
-    if (strcmp(operationName, (name_)) == 0) { \
+    if (coduo_crt_stricmp(operationName, (name_)) == 0) { \
         const nv_texture_shader_argument_type_t argumentTypes[] = { a_, b_, c_, d_ }; \
         textureShader->operation = (operation_); \
         return ParseNVTexShaderArgs(stage, text, bundleIndex, 4, argumentTypes); \
@@ -3899,17 +3961,17 @@ qboolean ParseNVRC_ConstColor(
 
     for (int32_t component = 0; component < 4; ++component) {
         token = Com_Parse(text);
-        const long double componentRaw = (long double)coduo_compat_atof(token);
+        const WIDE_FLOAT componentRaw = (WIDE_FLOAT)coduo_compat_atof(token);
         constantColors[constantIndex][component] = (float)componentRaw;
 
         /* The original accepts any nonzero atof result and also accepts a
-         * zero result whose token begins alphabetically. This deliberately
-         * preserves that permissive legacy test rather than substituting a
-         * stricter modern number parser. */
+         * zero result whose token begins with a decimal digit. This
+         * deliberately preserves that permissive legacy test rather than
+         * substituting a stricter modern number parser. */
         /* 0x004fac3d stores the float component but compares the retained
          * atof result with zero. */
         if (componentRaw == 0.0L &&
-            coduo_crt_isalpha(
+            coduo_crt_isdigit(
                 (int32_t)(int8_t)(uint8_t)token[0]) == 0) {
             ri.Printf(
                 R_PRINT_WARNING,
@@ -4274,7 +4336,8 @@ qboolean ParseNVRC_GeneralMappedRegister(
         return qfalse;
     }
 
-    if (ParseNVRC_FinalRegister(
+    /* General-combiner inputs read only the ordinary registers. */
+    if (ParseNVRC_ReadRegister(
             text, &input->input, &input->componentUsage,
             defaultComponentUsage) == qfalse) {
         return qfalse;
@@ -5284,8 +5347,8 @@ qboolean ParseATIFS_ConstDefs(
 
     for (int32_t component = 0; component < 4; ++component) {
         const char *token = Com_Parse(text);
-        const long double componentRaw =
-            (long double)coduo_compat_atof(token);
+        const WIDE_FLOAT componentRaw =
+            (WIDE_FLOAT)coduo_compat_atof(token);
         definition->value[component] = (float)componentRaw;
 
         /* 0x004fcafd stores the rounded float but retains the atof result on
@@ -5771,7 +5834,9 @@ qboolean ParseATIFS_FunctionArgs(
                 argument->modifier =
                     GL_2X_BIT_ATI | GL_COMP_BIT_ATI;
             } else {
-                Com_UngetToken();
+                /* Retail 0x004fd87f..0x004fd894 does not push this token
+                 * back: an original-source defect that consumes the
+                 * argument separator after a bare "2". */
                 argument->source = GL_ONE;
                 argument->modifier = GL_2X_BIT_ATI;
             }
@@ -5791,7 +5856,10 @@ qboolean ParseATIFS_FunctionArgs(
                         GL_2X_BIT_ATI | GL_COMP_BIT_ATI |
                         GL_NEGATE_BIT_ATI;
                 } else {
-                    Com_UngetToken();
+                    /* Retail 0x004fd93b..0x004fd996 calls ParseATIFS_ArgReg
+                     * without pushing this token back (unlike "2 - arg"):
+                     * an original-source defect that consumes the register
+                     * token of "1 - arg". */
                     if (ParseATIFS_ArgReg(text, argument) == qfalse)
                         return qfalse;
 
@@ -6523,7 +6591,7 @@ qboolean ParseStageRequirementsOperand(
         cvar_t *cvar;
 
         token = Com_ParseOnLine(text);
-        if (coduo_crt_isalnum((unsigned char)token[0]) == 0 &&
+        if (coduo_crt_isalpha((unsigned char)token[0]) == 0 &&
             token[0] != '_') {
             return qfalse;
         }
@@ -6621,33 +6689,36 @@ void UpdateRequiresCondition(
 
     /* 0x004f9462..0x004f9473 stores atof's result as float, but _ftol
      * consumes the retained x87 return value. */
-    const long double literalValueRaw =
-        (long double)coduo_compat_atof(literalOperand->value);
+    const WIDE_FLOAT literalValueRaw =
+        (WIDE_FLOAT)coduo_compat_atof(literalOperand->value);
     literalValue = (float)literalValueRaw;
     if (!isfinite(literalValueRaw) ||
-        literalValueRaw < -2147483648.0L ||
-        literalValueRaw >= 2147483648.0L) {
+        literalValueRaw <= (WIDE_FLOAT)INT32_MIN - 1.0L ||
+        literalValueRaw >= (WIDE_FLOAT)INT32_MAX + 1.0L) {
         return;
     }
     integerValue = (int32_t)literalValueRaw;
-    if ((float)integerValue != literalValue)
+    /* The truncated integer is compared exactly with the stored float. */
+    if ((WIDE_FLOAT)integerValue != (WIDE_FLOAT)literalValue)
         return;
 
     if (dependencyOperand->dependency !=
         SHADER_REQUIREMENT_MAX_TEXTURE_UNITS_ARB) {
-        const qboolean literalIsOne = literalValue == 1.0f;
+        /* The literal is tested against zero: a nonzero literal under ==, or a
+         * zero literal under !=, names the dependency. */
+        const qboolean literalIsZero = literalValue == 0.0f;
         const qboolean dependencyIsNegated =
             (dependencyOperand->leadingNotCount & 1) != 0;
         qboolean recordDependency = qfalse;
 
         if (operatorKind == SHADER_REQUIREMENT_NOT_EQUAL) {
             recordDependency = dependencyIsNegated
-                                   ? !literalIsOne
-                                   : literalIsOne;
+                                   ? !literalIsZero
+                                   : literalIsZero;
         } else if (operatorKind == SHADER_REQUIREMENT_EQUAL) {
             recordDependency = dependencyIsNegated
-                                   ? literalIsOne
-                                   : !literalIsOne;
+                                   ? literalIsZero
+                                   : !literalIsZero;
         }
 
         if (recordDependency != qfalse) {
@@ -7057,7 +7128,7 @@ qboolean ParseStage(
                     return qfalse;
                 }
                 imageName = Com_ParseOnLine(text);
-                if (Q_stricmp(imageName, ",") == 0)
+                if (Q_stricmp(imageName, "+") == 0)
                     imageName = Com_ParseOnLine(text);
                 else
                     imageName = "";
@@ -7388,11 +7459,13 @@ qboolean ParseStage(
                     color[1] *= tr.identityLight;
                     color[2] *= tr.identityLight;
                 }
+                /* Each unrounded product reaches _ftol2; its low byte is
+                 * stored (0x004ff626..0x004ff666). */
                 for (int32_t component = 0;
                      component < 3; ++component) {
                     stage->constantColor[component] =
-                        (uint8_t)(int32_t)(255.0f *
-                                          color[component]);
+                        (uint8_t)coduo_fp_to_i32_extended(
+                            255.0f * (WIDE_FLOAT)color[component]);
                 }
                 stage->rgbGen = CGEN_CONSTANT;
             } else if (Q_stricmp(token, "identity") == 0) {
@@ -7463,13 +7536,16 @@ qboolean ParseStage(
                 ParseWaveForm(text, &stage->alphaWave);
                 stage->alphaGen = AGEN_WAVEFORM;
             } else if (Q_stricmp(token, "const") == 0) {
+                /* Both constant alphas share one binary64 product and
+                 * _ftol2 low byte (0x004ff720..0x004ff733,
+                 * 0x004ff760..0x004ff76b). */
                 stage->constantColor[3] =
-                    (uint8_t)(int32_t)(
+                    (uint8_t)coduo_fp_to_i32_f64(
                         255.0 * coduo_compat_atof(Com_ParseOnLine(text)));
                 stage->alphaGen = AGEN_CONSTANT;
             } else if (Q_stricmp(token, "constLighting") == 0) {
                 stage->constantColor[3] =
-                    (uint8_t)(int32_t)(
+                    (uint8_t)coduo_fp_to_i32_f64(
                         255.0 * tr.identityLight *
                         coduo_compat_atof(Com_ParseOnLine(text)));
                 stage->alphaGen = AGEN_CONSTANT;
@@ -7752,7 +7828,7 @@ qboolean ParseStage(
                     ri.Printf(
                         R_PRINT_WARNING,
                         "WARNING: shader '%s' has %i or more "
-                        "bundle without suitable 'requires "
+                        "bundles without suitable 'requires "
                         "GL_MAX_TEXTURE_UNITS_ARB\n",
                         rendererParsedShader.name,
                         bundleIndex + 1);
@@ -8005,33 +8081,37 @@ qboolean ParseShader(char **text, qboolean allowTextureName,
 
         if (Q_stricmpn(token, "q3map_sun",
                        R_SHADER_TOKEN_COMPARE_LIMIT) == 0) {
-            float intensity;
+            WIDE_FLOAT intensity;
             float azimuth;
-            float elevation;
-            float elevationCosine;
+            WIDE_FLOAT elevation;
+            WIDE_FLOAT elevationCosine;
 
             tr.sunLight[0] = (float)coduo_compat_atof(Com_ParseOnLine(text));
             tr.sunLight[1] = (float)coduo_compat_atof(Com_ParseOnLine(text));
             tr.sunLight[2] = (float)coduo_compat_atof(Com_ParseOnLine(text));
             (void)VectorNormalize(tr.sunLight);
 
-            intensity = (float)coduo_compat_atof(Com_ParseOnLine(text));
-            tr.sunLight[0] *= intensity;
-            tr.sunLight[1] *= intensity;
-            tr.sunLight[2] *= intensity;
+            /* The parsed intensity and elevation stay at their parsed double
+             * value on the x87 stack; only the scaled light lanes, the
+             * azimuth and the three direction lanes are stored to binary32.
+             * FCOS/FSIN take the extended operands directly. */
+            intensity = coduo_compat_atof(Com_ParseOnLine(text));
+            tr.sunLight[0] = (float)(tr.sunLight[0] * intensity);
+            tr.sunLight[1] = (float)(tr.sunLight[1] * intensity);
+            tr.sunLight[2] = (float)(tr.sunLight[2] * intensity);
 
-            azimuth =
-                (float)coduo_compat_atof(Com_ParseOnLine(text)) *
-                degreesToRadians;
+            azimuth = (float)(
+                (WIDE_FLOAT)coduo_compat_atof(Com_ParseOnLine(text)) *
+                degreesToRadians);
             elevation =
-                (float)coduo_compat_atof(Com_ParseOnLine(text)) *
+                (WIDE_FLOAT)coduo_compat_atof(Com_ParseOnLine(text)) *
                 degreesToRadians;
-            elevationCosine = cosf(elevation);
+            elevationCosine = coduo_x87_cosl(elevation);
             tr.sunDirection[0] =
-                cosf(azimuth) * elevationCosine;
+                (float)(coduo_x87_cosl(azimuth) * elevationCosine);
             tr.sunDirection[1] =
-                sinf(azimuth) * elevationCosine;
-            tr.sunDirection[2] = sinf(elevation);
+                (float)(coduo_x87_sinl(azimuth) * elevationCosine);
+            tr.sunDirection[2] = (float)coduo_x87_sinl(elevation);
             continue;
         }
 
@@ -8530,16 +8610,18 @@ qboolean CollapseMultitexture(void)
         &rendererParsedShaderStages[1];
     int32_t bundleCounts[2];
     const shader_multitexture_collapse_rule_t *rule = NULL;
-    const uint32_t ignoredStageFlags =
-        (SHADER_STAGE_TEXCOORD_ARRAY0 << 1) - 1;
+    /* Stages collapse only when their state bits agree apart from the
+     * blend functions and depth mask. */
+    const uint32_t ignoredStateBits =
+        GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_DEPTHMASK_TRUE;
 
     if (qglActiveTextureARB == NULL ||
         (firstStage->flags & SHADER_STAGE_ACTIVE) == 0 ||
         (secondStage->flags & SHADER_STAGE_ACTIVE) == 0) {
         return qfalse;
     }
-    if (((firstStage->flags ^ secondStage->flags) &
-         ~ignoredStageFlags) != 0) {
+    if (((firstStage->stateBits ^ secondStage->stateBits) &
+         ~ignoredStateBits) != 0) {
         return qfalse;
     }
 
@@ -8961,7 +9043,7 @@ next_stage:
     if (rendererParsedShader.lightmapIndex >= 0 &&
         hasLightmapStage == qfalse) {
         ri.Printf(
-            R_PRINT_ALL,
+            R_PRINT_DEVELOPER,
             "WARNING: shader '%s' has lightmap but no lightmap stage!\n",
             rendererParsedShader.name);
         rendererParsedShader.lightmapIndex = -1;

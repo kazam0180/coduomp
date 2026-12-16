@@ -1,6 +1,7 @@
 #include "generic_parser.hpp"
 
 #include "qcommon/q_shared_types.h"
+#include "compat/crt/msvc_compat.h"
 #include "../system_fatal.h"
 
 #include <cstring>
@@ -259,19 +260,19 @@ void CGPObject::SetNext(CGPObject *object)
 }
 
 /* Source: CoDUOMP.exe 0x004b2cd0..0x004b2cd3. */
-CGPObject *CGPObject::GetSortedNext() const
+CGPObject *CGPObject::GetInOrderNext() const
 {
     return sortedNext;
 }
 
 /* Source: CoDUOMP.exe 0x004b2ce0..0x004b2ce3. */
-void CGPObject::SetSortedNext(CGPObject *object)
+void CGPObject::SetInOrderNext(CGPObject *object)
 {
     sortedNext = object;
 }
 
 /* Source: CoDUOMP.exe 0x004b2cf0..0x004b2cf3. */
-void CGPObject::SetSortedPrevious(CGPObject *object)
+void CGPObject::SetInOrderPrevious(CGPObject *object)
 {
     sortedPrevious = object;
 }
@@ -307,8 +308,9 @@ CGPValue::~CGPValue()
 }
 
 /* Source: CoDUOMP.exe 0x004b3190..0x004b32d2. Exact original method name is
- * not present in the Mac traceback table; Clone is its proven role. */
-CGPValue *CGPValue::Clone(CTextPool **activePool)
+ * not present in the Mac traceback table; Duplicate is the GenericParser2
+ * family name for this copy operation. */
+CGPValue *CGPValue::Duplicate(CTextPool **activePool)
 {
     const char *copiedName = name;
     if (activePool != nullptr) {
@@ -357,12 +359,12 @@ void CGPValue::AddValue(const char *value, CTextPool **activePool)
 
     if (values == nullptr) {
         values = entry;
-        values->SetSortedNext(entry);
+        values->SetInOrderNext(entry);
         return;
     }
 
-    values->GetSortedNext()->SetNext(entry);
-    values->SetSortedNext(entry);
+    values->GetInOrderNext()->SetNext(entry);
+    values->SetInOrderNext(entry);
 }
 
 /* Source: CoDUOMP.exe 0x004b33b0..0x004b341d.
@@ -397,8 +399,9 @@ bool CGPValue::Write(CTextPool **activePool, int32_t indentLevel)
         (*activePool)->AllocText("\t", false, activePool);
     }
     AppendQuotedText(name, activePool);
-    (*activePool)->AllocText("\r\n", false, activePool);
 
+    /* CoDUOMP.exe 0x004b349d..0x004b34e2: a single value follows the name on
+     * the same line; only the list form starts a new line (0x004b352f). */
     if (values->next == nullptr) {
         (*activePool)->AllocText("\t\t", false, activePool);
         AppendQuotedText(values->name, activePool);
@@ -406,6 +409,7 @@ bool CGPValue::Write(CTextPool **activePool, int32_t indentLevel)
         return true;
     }
 
+    (*activePool)->AllocText("\r\n", false, activePool);
     for (int32_t indent = 0; indent < indentLevel; ++indent) {
         (*activePool)->AllocText("\t", false, activePool);
     }
@@ -502,8 +506,9 @@ void CGPGroup::SetWriteable(bool value)
 }
 
 /* Source: CoDUOMP.exe 0x004b3780..0x004b3859. Exact original method name is
- * not present in the Mac traceback table; Clone is its proven role. */
-CGPGroup *CGPGroup::Clone(CTextPool **activePool)
+ * not present in the Mac traceback table; Duplicate is the GenericParser2
+ * family name for this copy operation. */
+CGPGroup *CGPGroup::Duplicate(CTextPool **activePool)
 {
     const char *copiedName = name;
     if (activePool != nullptr) {
@@ -515,12 +520,12 @@ CGPGroup *CGPGroup::Clone(CTextPool **activePool)
     for (CGPGroup *group = static_cast<CGPGroup *>(subGroups);
          group != nullptr;
          group = static_cast<CGPGroup *>(group->next)) {
-        copy->AddGroup(group->Clone(activePool));
+        copy->AddGroup(group->Duplicate(activePool));
     }
     for (CGPValue *pair = static_cast<CGPValue *>(pairs);
          pair != nullptr;
          pair = static_cast<CGPValue *>(pair->next)) {
-        copy->AddPair(pair->Clone(activePool));
+        copy->AddPair(pair->Duplicate(activePool));
     }
     return copy;
 }
@@ -542,18 +547,19 @@ void CGPGroup::SortObject(CGPObject *object, CGPObject **first,
     CGPObject *previous = nullptr;
     CGPObject *current = *sortedFirst;
     while (current != nullptr) {
-        if (std::strcmp(object->name, current->name) < 0) {
-            current->SetSortedPrevious(object);
-            object->SetSortedNext(current);
+        /* CoDUOMP.exe 0x004b3896 orders names with case-insensitive _stricmp. */
+        if (coduo_crt_stricmp(object->name, current->name) < 0) {
+            current->SetInOrderPrevious(object);
+            object->SetInOrderNext(current);
             break;
         }
         previous = current;
-        current = current->GetSortedNext();
+        current = current->GetInOrderNext();
     }
 
     if (previous != nullptr) {
-        previous->SetSortedNext(object);
-        object->SetSortedPrevious(previous);
+        previous->SetInOrderNext(object);
+        object->SetInOrderPrevious(previous);
     } else {
         *sortedFirst = object;
     }
@@ -612,13 +618,14 @@ CGPGroup *CGPGroup::AddGroup(CGPGroup *group)
 }
 
 /* Source: CoDUOMP.exe 0x004b3a60..0x004b3a86. Exact Mac leaf symbol is absent;
- * the insertion-order subgroup lookup and strcmp operands prove this role. */
+ * the insertion-order subgroup lookup and its case-insensitive _stricmp call
+ * (0x004b3a6c) prove this role. */
 CGPGroup *CGPGroup::FindSubGroup(const char *groupName)
 {
     for (CGPGroup *group = static_cast<CGPGroup *>(subGroups);
          group != nullptr;
          group = static_cast<CGPGroup *>(group->next)) {
-        if (std::strcmp(groupName, group->name) == 0) {
+        if (coduo_crt_stricmp(groupName, group->name) == 0) {
             return group;
         }
     }
@@ -702,13 +709,14 @@ bool CGPGroup::Write(CTextPool **activePool, int32_t indentLevel)
 }
 
 /* Source: CoDUOMP.exe 0x004b3cf0..0x004b3d16. Exact Mac leaf symbol is absent;
- * the insertion-order pair lookup and strcmp operands prove this role. */
+ * the insertion-order pair lookup and its case-insensitive _stricmp call
+ * (0x004b3cfc) prove this role. */
 CGPValue *CGPGroup::FindPair(const char *key)
 {
     for (CGPValue *pair = static_cast<CGPValue *>(pairs);
          pair != nullptr;
          pair = static_cast<CGPValue *>(pair->next)) {
-        if (std::strcmp(key, pair->name) == 0) {
+        if (coduo_crt_stricmp(pair->name, key) == 0) {
             return pair;
         }
     }

@@ -1,3 +1,4 @@
+#include "compat/crt/floor_compat.h"
 #include "q_math.h"
 
 #include <math.h>
@@ -22,7 +23,7 @@
 float FloatRoundNearest(float value)
 {
     const double floorArgument =
-        (double)((long double)value + (long double)0.5f);
+        (double)((WIDE_FLOAT)value + (WIDE_FLOAT)0.5f);
 
-    return (float)floor(floorArgument);
+    return (float)coduomp_crt_floor(floorArgument);
 }

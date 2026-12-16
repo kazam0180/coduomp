@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 
+#include "compat/coduo_fp_conversion.h"
 #include "q_shared.h"
 
 #include <limits.h>
@@ -53,15 +54,16 @@ char *Sys_DateTimeStamp(void)
     return sysDateTimeStamp;
 }
 
+/* Source: CoDUOMP.exe 0x0046e060..0x0046e06f, recovered from the executable
+ * gap between Sys_DateTimeStamp and Sys_SnapVector.
+ * Exact source name is unavailable: there are no direct callers and no Mac
+ * counterpart. The role name states the complete proven behavior: load one
+ * float, FISTP it under the active rounding mode, and return the signed dword.
+ * Masked x87 invalid conversions produce INT32_MIN. The active mode is the
+ * process round-to-nearest default, reproduced portably on every host. */
 int32_t Sys_RoundFloatToInt(float value)
 {
-    const double rounded = rint((double)value);
-
-    if (!(rounded >= (double)INT32_MIN &&
-          rounded <= (double)INT32_MAX)) {
-        return INT32_MIN;
-    }
-    return (int32_t)rounded;
+    return coduo_fp_round_to_i32_f32(value);
 }
 
 void Sys_SnapVector(vec3_t vector)

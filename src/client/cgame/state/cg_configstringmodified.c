@@ -1,6 +1,7 @@
 #include "../client_recovered.h"
 #include "../globals.h"
 #include "qcommon/qcommon_limits.h"
+#include "compat/crt/scan_compat.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -28,65 +29,70 @@ void CG_ConfigStringModified(void)
 
     trap_Argv(1, g_textScratchBuffer, (int32_t)sizeof(g_textScratchBuffer));
     index = coduo_crt_atoi(g_textScratchBuffer);
-    cgame_syscall(CG_GET_GAME_STATE, (intptr_t)cg_gameState.stringOffsets);
+    trap_GetGameState(&cgs.gameState);
 
     if (index < 0 || index >= MAX_CONFIGSTRINGS) {
-        Com_ErrorMessage("CG_ConfigString: bad index: %i", index);
+        CG_Error("CG_ConfigString: bad index: %i", index);
     }
-    value = &cg_gameState.stringData[cg_gameState.stringOffsets[index]];
+    value = &cgs.gameState.stringData[cgs.gameState.stringOffsets[index]];
 
     if (index == CS_ITEMS) {
         CG_RegisterItems();
     } else if (index == CS_AMBIENT) {
-        CG_ConfigString3Modified();
+        CG_StartAmbient();
     } else if (index == CS_SERVERINFO) {
         CG_ParseServerinfo();
     } else if (index >= CS_CONFIGVALUE_NAMES &&
                index < CS_CONFIGVALUE_VALUES + CS_CONFIGVALUE_COUNT) {
-        CG_SetConfigValues();
+        CG_ParseWolfinfo();
     } else if (index == CS_TEAM_SCORE_AXIS) {
-        cg_hudStat5Value = coduo_crt_atoi(value);
+        cgs.scores1 = coduo_crt_atoi(value);
     } else if (index == CS_TEAM_SCORE_ALLIES) {
-        cg_hudStat6Value = coduo_crt_atoi(value);
+        cgs.scores2 = coduo_crt_atoi(value);
     } else if (index == CS_HUD_STAT_14) {
-        cg_hudStat14Value = coduo_crt_atoi(value);
+        cgs.levelStartTime = coduo_crt_atoi(value);
     } else if (index == CS_VOTE_TIME) {
-        cg_voteTime = coduo_crt_atoi(value);
-        if (cg_voteTime != 0) {
-            cg_voteTime = coduo_int32_from_bits(
-                (uint32_t)cg_voteTime +
+        cgs.voteTime = coduo_crt_atoi(value);
+        if (cgs.voteTime != 0) {
+            cgs.voteTime = coduo_int32_from_bits(
+                (uint32_t)cgs.voteTime +
                 (uint32_t)cgame_syscall(CG_MILLISECONDS));
         }
-        cg_voteModified = qtrue;
+        cgs.voteModified = qtrue;
     } else if (index == CS_VOTE_YES) {
-        cg_voteYes = coduo_crt_atoi(value);
-        cg_voteModified = qtrue;
+        cgs.voteYes = coduo_crt_atoi(value);
+        cgs.voteModified = qtrue;
     } else if (index == CS_VOTE_NO) {
-        cg_voteNo = coduo_crt_atoi(value);
-        cg_voteModified = qtrue;
+        cgs.voteNo = coduo_crt_atoi(value);
+        cgs.voteModified = qtrue;
     } else if (index == CS_VOTE_STRING) {
-        const char *display = CG_TranslateMessage(value, "vote string");
-        strncpy(cg_voteString, display, CG_HUD_TEXT_CAPACITY);
-        cg_voteString[CG_HUD_TEXT_CAPACITY] = '\0';
+        /* Localized directly through CG_SE_LOCALIZE_MESSAGE (push 0x39 at 0x3003908e), with
+         * no CG_TranslateMessage key-binding substitution. */
+        const char *display = (const char *)(intptr_t)cgame_syscall(
+            CG_SE_LOCALIZE_MESSAGE, (intptr_t)value, (intptr_t)"vote string");
+        strncpy(cgs.voteString, display, CG_HUD_TEXT_CAPACITY);
+        cgs.voteString[CG_HUD_TEXT_CAPACITY] = '\0';
     } else if (index == CS_TIMEOUT_TIME) {
-        cg_timeoutEndTime = coduo_crt_atoi(value);
-        if (cg_timeoutEndTime != 0) {
-            cg_timeoutEndTime = coduo_int32_from_bits(
-                (uint32_t)cg_timeoutEndTime +
+        cgs.timeoutEndTime = coduo_crt_atoi(value);
+        if (cgs.timeoutEndTime != 0) {
+            cgs.timeoutEndTime = coduo_int32_from_bits(
+                (uint32_t)cgs.timeoutEndTime +
                 (uint32_t)cgame_syscall(CG_MILLISECONDS));
         }
-        cg_timeoutActive = 0;
+        cgs.timeoutActive = 0;
     } else if (index == CS_TIMEOUT_STRING) {
-        const char *display = CG_TranslateMessage(value, "timeout string");
-        strncpy(cg_timeoutString, display, CG_HUD_TEXT_CAPACITY);
-        cg_timeoutString[CG_HUD_TEXT_CAPACITY] = '\0';
+        /* Localized directly through CG_SE_LOCALIZE_MESSAGE (push 0x39 at 0x30039126), with
+         * no CG_TranslateMessage key-binding substitution. */
+        const char *display = (const char *)(intptr_t)cgame_syscall(
+            CG_SE_LOCALIZE_MESSAGE, (intptr_t)value, (intptr_t)"timeout string");
+        strncpy(cgs.timeoutString, display, CG_HUD_TEXT_CAPACITY);
+        cgs.timeoutString[CG_HUD_TEXT_CAPACITY] = '\0';
     } else if (index == CS_FOGVARS) {
         CG_ParseFog();
     } else if (index >= CS_MODELS && index < CS_SOUNDS) {
-        cg_gameModels[index - CS_MODELS] = CG_RegisterModel(value, 7);
+        cgs.gameModels[index - CS_MODELS] = CG_RegisterModel(value, 7);
     } else if (index >= CS_EFFECTS && index < CS_FX) {
-        cg_effectDefs[index - CS_EFFECTS] =
-            (uint32_t)cgame_syscall(CG_FX_REGISTER_EFFECT, (intptr_t)value);
+        cgs.effectDefs[index - CS_EFFECTS] = (uint32_t)trap_FX_RegisterEffect(value);
     } else if (index >= CS_SHELLSHOCKS &&
                index < CS_SHELLSHOCKS + CS_SHELLSHOCKS_COUNT) {
         shellshock_t *params;
@@ -95,21 +101,23 @@ void CG_ConfigStringModified(void)
             return;
         }
         params = index == CS_SHELLSHOCKS
-                     ? &cg_consoleShellShock
-                     : &cg_shellShocks[index - CS_SHELLSHOCKS - 1];
+                     ? &cgs.shellshocks[0]
+                     : &cgs.shellshocks[index - CS_SHELLSHOCKS];
         CG_SetShellShockParams(params);
     } else if (index >= CS_SCRIPTMENUS &&
                index < CS_SCRIPTMENUS + CS_SCRIPTMENUS_COUNT) {
-        CG_RegisterConfigStringMenu(index);
+        CG_PrecacheScriptMenu(index);
     } else if (index >= CS_STATUS_ICONS && index < CS_HEAD_ICONS) {
         trap_R_RegisterShaderNoMip(CG_ConfigString(index), CG_ASSET_SORT_2D);
     } else if (index >= CS_HEAD_ICONS && index < CS_LOCATIONS) {
         CG_RegisterMaterial(CG_ConfigString(index), CG_ASSET_SORT_2D);
     } else if (index >= CS_SHADERS && index < CS_SHADERS + CS_SHADERS_COUNT) {
-        CG_RegisterConfigStringShader(index);
+        CG_RegisterServerShader(index);
     } else if (index == CS_CLIENT_STATE_11) {
         CG_ConfigString11Modified();
     } else if (index == CS_WIND) {
+        enum { CG_WIND_CONFIG_VALUE_COUNT = 4 };
+        float windValues[CG_WIND_CONFIG_VALUE_COUNT];
         vec3_t direction;
         float intensity;
         char buffer[BIG_INFO_STRING];
@@ -124,14 +132,20 @@ void CG_ConfigStringModified(void)
             return;
         }
         memcpy(buffer, windString, windStringLength + 1);
-        if (sscanf(buffer, "%f %f %f %f",
-                   &direction[0], &direction[1], &direction[2],
-                   &intensity) != 4) {
+        /* Windows cgame 0x39358: module CRT sscanf (0x3005bf24) with
+         * "%f %f %f %f" (0x3007a334). */
+        if (coduo_crt_scan_floats(buffer, windValues,
+                                  CG_WIND_CONFIG_VALUE_COUNT) !=
+            CG_WIND_CONFIG_VALUE_COUNT) {
             Com_Error(ERR_DROP,
                       "\x15" "CG_ConfigStringModified: invalid wind config "
                       "string");
             return;
         }
+        direction[0] = windValues[0];
+        direction[1] = windValues[1];
+        direction[2] = windValues[2];
+        intensity = windValues[3];
         trap_FX_SetWind(direction, intensity);
     }
 }

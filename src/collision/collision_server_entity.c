@@ -80,20 +80,20 @@ void SV_UnlinkEntity(sharedEntity_t *entity)
     svEntity_t *const serverEntity = SV_SvEntityForGentity(entity);
 
     entity->linked = qfalse;
-    SV_UnlinkEntityFromWorldSector(serverEntity);
+    CM_UnlinkEntity(serverEntity);
 }
 
-void SV_SnapVector(vec3_t vector)
+void SnapAngles(vec3_t vector)
 {
     for (int32_t axis = 0; axis < 3; ++axis) {
         const int32_t rounded = FastRound(vector[axis]);
 
         /* CoDUOMP.exe 0x00467021 keeps the difference and its square live
          * under the process PC=53 policy until the binary32 comparison. */
-        const long double difference =
-            (long double)rounded - (long double)vector[axis];
+        const WIDE_FLOAT difference =
+            (WIDE_FLOAT)rounded - (WIDE_FLOAT)vector[axis];
         if (difference * difference <
-            (long double)sv_snapVectorEpsilon) {
+            (WIDE_FLOAT)sv_snapVectorEpsilon) {
             vector[axis] = (float)rounded;
         }
     }
@@ -118,11 +118,11 @@ void SV_LinkEntity(sharedEntity_t *entity)
          * These three operation graphs contain only exact float/integer
          * widening and addition/subtraction before the conversion. */
         int32_t x = coduo_fp_to_i32_extended(
-            (long double)entity->maxs[0]);
+            (WIDE_FLOAT)entity->maxs[0]);
         int32_t zDown = coduo_fp_to_i32_extended(
-            1.0L - (long double)entity->mins[2]);
+            1.0L - (WIDE_FLOAT)entity->mins[2]);
         int32_t zUp = coduo_fp_to_i32_extended(
-            (long double)entity->maxs[2] + 32.0L);
+            (WIDE_FLOAT)entity->maxs[2] + 32.0L);
 
         if (x < SV_WORLD_SOLID_COMPONENT_MIN) {
             x = SV_WORLD_SOLID_COMPONENT_MIN;
@@ -145,7 +145,7 @@ void SV_LinkEntity(sharedEntity_t *entity)
             (zUp << SV_WORLD_SOLID_ZUP_SHIFT);
     }
 
-    SV_SnapVector(entity->currentAngles);
+    SnapAngles(entity->currentAngles);
 
     if (entity->bmodel == qfalse ||
         (entity->currentAngles[0] == 0.0f &&
@@ -179,7 +179,7 @@ void SV_LinkEntity(sharedEntity_t *entity)
         entity->absMin, entity->absMax, leafs,
         SV_WORLD_LINK_LEAF_COUNT, &lastLeaf);
     if (leafCount == 0) {
-        SV_UnlinkEntityFromWorldSector(serverEntity);
+        CM_UnlinkEntity(serverEntity);
         return;
     }
 
@@ -226,7 +226,7 @@ void SV_LinkEntity(sharedEntity_t *entity)
 
     entity->linked = qtrue;
     if (entity->contents == 0) {
-        SV_UnlinkEntityFromWorldSector(serverEntity);
+        CM_UnlinkEntity(serverEntity);
         return;
     }
 
@@ -256,10 +256,10 @@ void SV_LinkEntity(sharedEntity_t *entity)
             }
         }
 
-        SV_LinkEntityToWorldSector(serverEntity, linkMins, linkMaxs);
+        CM_LinkEntity(serverEntity, linkMins, linkMaxs);
         return;
     }
 
-    SV_LinkEntityToWorldSector(
+    CM_LinkEntity(
         serverEntity, entity->absMin, entity->absMax);
 }

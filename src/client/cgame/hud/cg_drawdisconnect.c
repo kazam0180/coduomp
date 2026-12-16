@@ -21,7 +21,7 @@
 // Stall gate (matches the id-Tech/CoD CG_DrawDisconnect logic):
 //   cmdNum       = trap_GetCurrentCmdNumber();          // trap 0x53
 //   trap_GetUserCmd(cmdNum - (CMD_BACKUP - 1), &cmd);   // trap 0x54; -0x7f
-//   if (cmd.commandTime <= cg_snap->ps.commandTime) return;  // JLE: cmd already covered
+//   if (cmd.commandTime <= cg.snap->ps.commandTime) return;  // JLE: cmd already covered
 //   if (cmd.commandTime >  cg.time)                return;  // JG : cmd is from the future
 // Only when the oldest still-buffered cmd sits strictly between the last applied
 // command time and now does the warning draw.
@@ -45,7 +45,7 @@ enum { CMD_BACKUP = 128 };
 
 /* cg.time blink mask: the net icon is shown only while this bit of the game clock is
  * clear, producing the ~2 Hz flash. (TEST AH,0x2 == cg.time & 0x200.) */
-#define CG_DISCONNECT_BLINK_MASK ((uint32_t)0x200)
+#define CG_DISCONNECT_BLINK_MASK 0x200
 
 /* Text metrics/draw constants proven from the .rdata immediates in this function. */
 enum {
@@ -68,23 +68,20 @@ void CG_DrawDisconnect(void)
 
     /* 0x30018a93..0x30018ab5: EAX = trap_GetCurrentCmdNumber(). */
     int32_t currentCmdNumber = coduo_int32_from_bits(
-        (uint32_t)cgame_syscall(CG_GET_CURRENT_CMD_NUMBER));
+        (uint32_t)trap_GetCurrentCmdNumber());
 
     /* 0x30018abb..0x30018ac6: fetch the oldest still-buffered usercmd into `cmd`.
      * The buffer's first dword is the cmd's commandTime. */
     usercmd_t cmd;
-    cgame_syscall(CG_GET_USER_CMD,
-                  coduo_int32_from_bits(
-                      (uint32_t)currentCmdNumber - (uint32_t)(CMD_BACKUP - 1)),
-                  (intptr_t)&cmd);
+    trap_GetUserCmd(coduo_int32_from_bits((uint32_t)currentCmdNumber - (uint32_t)(CMD_BACKUP - 1)), &cmd);
     int32_t cmdServerTime = cmd.commandTime; /* [ESP+0x30] = &cmd.commandTime */
 
     /* 0x30018acc..0x30018aea: draw only when the oldest buffered cmd is newer than the
      * last applied command time and not ahead of the current game clock. */
-    if (cmdServerTime <= cg_snap->ps.commandTime) {   /* JLE 0x30018bba */
+    if (cmdServerTime <= cg.snap->ps.commandTime) {   /* JLE 0x30018bba */
         return;
     }
-    if (cmdServerTime > coduo_int32_from_bits(cg_time)) {  /* JG  0x30018bba */
+    if (cmdServerTime > cg.time) {  /* JG  0x30018bba */
         return;
     }
 
@@ -126,7 +123,7 @@ void CG_DrawDisconnect(void)
                   CG_DISCONNECT_TEXT_STYLE);
 
     /* 0x30018b83..0x30018b8f: blink — hide the icon while cg.time bit 0x200 is set. */
-    if (cg_time & CG_DISCONNECT_BLINK_MASK) {         /* JNZ 0x30018bba */
+    if (cg.time & CG_DISCONNECT_BLINK_MASK) { /* JNZ 0x30018bba */
         return;
     }
 

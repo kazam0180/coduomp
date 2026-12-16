@@ -3,6 +3,7 @@
 #include "gl_api.h"
 #include "gl_state.h"
 #include "client/common/client_video_settings.h"
+#include "compat/coduo_fp_conversion.h"
 #include "compat/coduo_native_x87.h"
 
 #include <math.h>
@@ -504,8 +505,8 @@ const void *RB_StretchPicRotate(const stretch_pic_rotate_command_t *command)
     float radians;
     float sine;
     float cosine;
-    long double sineWidthRaw;
-    long double cosineWidthRaw;
+    WIDE_FLOAT sineWidthRaw;
+    WIDE_FLOAT cosineWidthRaw;
     float negativeSineHeight;
     float cosineHeight;
     int32_t baseVertex;
@@ -566,16 +567,17 @@ const void *RB_StretchPicRotate(const stretch_pic_rotate_command_t *command)
     centerX = command->x + halfWidth;
     centerY = command->y + halfHeight;
     /* Exact float32 constants at 0x005b9ca8 and 0x005b9da8. The original
-     * performs both multiplications before FSINCOS. */
-    radians = (command->angleDegrees * 3.1415927410125732f) *
-              0.0055555556900799274f;
+     * performs both multiplications on the x87 stack before the single
+     * float store at 0x004bff44 that feeds FSINCOS. */
+    radians = (float)(((WIDE_FLOAT)command->angleDegrees * 3.1415927410125732f) *
+                      0.0055555556900799274f);
     coduo_x87_sincosf(radians, &sine, &cosine);
     /* 0x4bff5e..0x4c0023 retains these products across all four vertex
      * constructions; only the left/lower intermediates are stored. */
     sineWidthRaw =
-        (long double)sine * (long double)halfWidth;
+        (WIDE_FLOAT)sine * (WIDE_FLOAT)halfWidth;
     cosineWidthRaw =
-        (long double)cosine * (long double)halfWidth;
+        (WIDE_FLOAT)cosine * (WIDE_FLOAT)halfWidth;
     /* 0x4bff75..0x4bff92: the FCHS lands on sine*halfHeight; the height
      * products pair as {-sin*hh, +cos*hh}. A prior pass swapped the sine and
      * cosine roles across both axes, which rendered every quad at 90-angle
@@ -586,32 +588,32 @@ const void *RB_StretchPicRotate(const stretch_pic_rotate_command_t *command)
     cosineHeight = cosine * halfHeight;
 
     xyzOffset = baseVertex * tess.vertexComponentCount;
-    const long double leftXRaw =
-        (long double)centerX - cosineWidthRaw;
+    const WIDE_FLOAT leftXRaw =
+        (WIDE_FLOAT)centerX - cosineWidthRaw;
     const float leftX = (float)leftXRaw;
-    const long double lowerYRaw =
-        (long double)centerY - sineWidthRaw;
+    const WIDE_FLOAT lowerYRaw =
+        (WIDE_FLOAT)centerY - sineWidthRaw;
     const float lowerY = (float)lowerYRaw;
     tess.xyz[xyzOffset + 0] = (float)(
-        leftXRaw - (long double)negativeSineHeight);
+        leftXRaw - (WIDE_FLOAT)negativeSineHeight);
     tess.xyz[xyzOffset + 1] = (float)(
-        lowerYRaw - (long double)cosineHeight);
+        lowerYRaw - (WIDE_FLOAT)cosineHeight);
     tess.xyz[xyzOffset + 2] = 0.0f;
     xyzOffset += 3;
     tess.xyz[xyzOffset + 0] = (float)(
-        (cosineWidthRaw + (long double)centerX) -
-        (long double)negativeSineHeight);
+        (cosineWidthRaw + (WIDE_FLOAT)centerX) -
+        (WIDE_FLOAT)negativeSineHeight);
     tess.xyz[xyzOffset + 1] = (float)(
-        ((long double)centerY + sineWidthRaw) -
-        (long double)cosineHeight);
+        ((WIDE_FLOAT)centerY + sineWidthRaw) -
+        (WIDE_FLOAT)cosineHeight);
     tess.xyz[xyzOffset + 2] = 0.0f;
     xyzOffset += 3;
     tess.xyz[xyzOffset + 0] = (float)(
-        ((long double)negativeSineHeight + cosineWidthRaw) +
-        (long double)centerX);
+        ((WIDE_FLOAT)negativeSineHeight + cosineWidthRaw) +
+        (WIDE_FLOAT)centerX);
     tess.xyz[xyzOffset + 1] = (float)(
-        ((long double)cosineHeight + sineWidthRaw) +
-        (long double)centerY);
+        ((WIDE_FLOAT)cosineHeight + sineWidthRaw) +
+        (WIDE_FLOAT)centerY);
     tess.xyz[xyzOffset + 2] = 0.0f;
     xyzOffset += 3;
     tess.xyz[xyzOffset + 0] =
@@ -714,8 +716,9 @@ void RB_UpdateColorInternal(const float color[4], uint8_t outColor[4])
         const float scaled = color[component] * 255.0f;
 
         /* The MSVC x87 sequence stores the float product, reloads it, adds
-         * this exact double bias, then uses FISTP under round-to-nearest. */
-        outColor[component] = (uint8_t)lrint(
+         * this exact double bias, then uses FISTP under round-to-nearest
+         * (0x004c0359..0x004c0367); the low byte of the result is stored. */
+        outColor[component] = (uint8_t)coduo_fp_round_to_i32_f64(
             (double)scaled + 9.31322574615478515625e-10);
     }
 }
@@ -805,6 +808,10 @@ int32_t RB_Text_PaintWithCursor(int32_t fontHandle, const char *text,
     float currentY = y;
     renderer_rgba8_t currentColor = originalColor;
     int32_t characterIndex = 0;
+    /* 0x004c044f: the glyph left offset starts at zero and is not reset by
+     * colour codes or line controls; the end-of-text cursor reuses the value
+     * left by the last drawn glyph (0x004c08da). */
+    float glyphLeftOffset = 0.0f;
 
     if (rendererMultibyteTextEnabled != qfalse) {
         asianScale = R_GetAsianScale(font, scale);
@@ -866,7 +873,9 @@ int32_t RB_Text_PaintWithCursor(int32_t fontHandle, const char *text,
                 RB_LookupColor(colorCode, &currentColor);
                 currentColor.components[3] = originalColor.components[3];
             }
-            ++characterIndex;
+            /* 0x004c05c6, 0x004c05e0, 0x004c0606..0x004c061a and 0x004c062c
+             * continue at the loop test (0x004c083e): colour codes and line
+             * controls do not advance the character index (0x004c0839). */
             continue;
         }
 
@@ -875,13 +884,11 @@ int32_t RB_Text_PaintWithCursor(int32_t fontHandle, const char *text,
             currentY += scale * font->lineHeight;
             if (rendererMultibyteTextEnabled != qfalse)
                 currentY += 4.0f;
-            ++characterIndex;
             continue;
         }
 
         if (character == '\r') {
             currentX = x;
-            ++characterIndex;
             continue;
         }
 
@@ -902,6 +909,7 @@ int32_t RB_Text_PaintWithCursor(int32_t fontHandle, const char *text,
             leftOffset +=
                 (fixedAdvance - characterScale * glyph->xSkip) * 0.5f;
         }
+        glyphLeftOffset = leftOffset;
 
         if (textStyle == R_TEXT_STYLE_SHADOWED ||
             textStyle == R_TEXT_STYLE_SHADOWED_MORE) {
@@ -924,15 +932,20 @@ int32_t RB_Text_PaintWithCursor(int32_t fontHandle, const char *text,
                           glyph->s, glyph->t, glyph->s2, glyph->t2,
                           &currentColor);
 
+        /* The blink phase is a signed millisecond count divided toward zero
+         * (0x004c07a0..0x004c07b2, 0x004c0879..0x004c088b). */
         if (characterIndex == cursorPosition &&
-            ((Sys_Milliseconds() / R_CURSOR_BLINK_INTERVAL_MSEC) & 1u) != 0) {
+            (((int32_t)Sys_Milliseconds() / R_CURSOR_BLINK_INTERVAL_MSEC) & 1) != 0) {
             glyphInfo_t *cursorGlyph = &font->glyphs[cursorCharacter];
 
+            /* 0x004c0721..0x004c0800: the cursor shares the glyph's
+             * left-adjusted x and is drawn at the unadjusted font scale
+             * (0x004c07db). */
             coduomp_rb_hud_text_char(x, cursorGlyph->glyph,
-                              currentX,
+                              currentX + leftOffset,
                               currentY - characterScale * cursorGlyph->top,
                               (float)cursorGlyph->imageWidth,
-                              (float)cursorGlyph->imageHeight, characterScale,
+                              (float)cursorGlyph->imageHeight, effectiveScale,
                               cursorGlyph->s, cursorGlyph->t,
                               cursorGlyph->s2, cursorGlyph->t2,
                               &currentColor);
@@ -946,11 +959,11 @@ int32_t RB_Text_PaintWithCursor(int32_t fontHandle, const char *text,
     }
 
     if (cursorPosition == textLength &&
-        ((Sys_Milliseconds() / R_CURSOR_BLINK_INTERVAL_MSEC) & 1u) != 0) {
+        (((int32_t)Sys_Milliseconds() / R_CURSOR_BLINK_INTERVAL_MSEC) & 1) != 0) {
         glyphInfo_t *cursorGlyph = &font->glyphs[cursorCharacter];
 
         coduomp_rb_hud_text_char(x, cursorGlyph->glyph,
-                          currentX,
+                          glyphLeftOffset + currentX,
                           currentY - effectiveScale * cursorGlyph->top,
                           (float)cursorGlyph->imageWidth,
                           (float)cursorGlyph->imageHeight, effectiveScale,

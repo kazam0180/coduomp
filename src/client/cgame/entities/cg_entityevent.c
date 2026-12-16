@@ -66,7 +66,7 @@
  * stack args (self, self, event, subFlag). */
 
 /* Mechanical globals referenced by role. cg_debugevents_vmCvar.integer gates the event trace;
- * cg_footsteps gates the surface step sounds; cg_clientNum is the local client
+ * cg_footsteps gates the surface step sounds; cg.predictedPlayerState.psClientNum is the local client
  * number; cg_eventDemoGate gates the voice-cvar paths; cg_eventNames[event] is the
  * event-name string table used by the trace/unknown diagnostics. The three
  * fire-mode gates block the local-player low-ammo prediction. Identities resolved
@@ -74,7 +74,6 @@
 /* cg_debugevents_vmCvar.integer is now a resolved extern in globals.h (was the mechanical
  * g_data_cmd_callvote_f_30456f8c); no local alias needed. */
 #define cg_footsteps       cg_footsteps_vmCvar.integer   /* nonzero: play step sounds */
-#define cg_clientNum       cg_predictedPlayerState.psClientNum   /* local client number */
 #define cg_eventDemoGate   cl_stanceTemp_vmCvar.integer   /* nonzero: suppress voice cvar */
 #define cg_fireGateTurretA cg_nopredict_vmCvar.integer
 #define cg_fireGateTurretB g_synchronousClients_vmCvar.integer
@@ -103,7 +102,7 @@ enum {
     CS_WEAPON_SOUND_BASE = 0x295,  /* eventParm + 661 -> config string (event 0xb1) */
     LOCAL_SOUND_ENTITY   = 0x3fe,  /* fixed entityNum for positional plays */
 
-    WEAPON_FIRE_FLAGS = 0xc0000,   /* cg_snap->ps.playerStateFlags bits gating fire tick */
+    WEAPON_FIRE_FLAGS = 0xc0000,   /* cg.snap->ps.playerStateFlags bits gating fire tick */
     EFLAGS_PROJECTILE_HIT_VEHICLE = 0x100000,
     EFLAGS_STEP_ALT = 0xc,         /* self->currentState.eType bits selecting event 0xd0 variant */
 
@@ -119,19 +118,19 @@ enum {
     PROJECTILE_EXPLOSION_SOUND_BANK_COUNT = PROJECTILE_EXPLOSION_NONE,
     CG_EVENT_SOUND_NONE = 8,
     CG_SHELL_FLASH_SOUND_COUNT =
-        sizeof(cg_shellFlashSounds) / sizeof(cg_shellFlashSounds[0]),
+        sizeof(cgs.media.shellFlashSounds) / sizeof(cgs.media.shellFlashSounds[0]),
     CG_BARRAGE_SOUND_COUNT =
-        sizeof(cg_barrageIncomingSounds) /
-        sizeof(cg_barrageIncomingSounds[0]),
+        sizeof(cgs.media.barrageIncomingSounds) /
+        sizeof(cgs.media.barrageIncomingSounds[0]),
 };
 
 #define CG_SURFACE_SOUND_COUNT \
-    (sizeof(cg_grenadeExplodeSurfaceSounds) / \
-     sizeof(cg_grenadeExplodeSurfaceSounds[0]))
+    (sizeof(cgs.media.grenadeExplodeSurfaceSounds) / \
+     sizeof(cgs.media.grenadeExplodeSurfaceSounds[0]))
 
 _Static_assert(CG_SURFACE_SOUND_COUNT ==
-                   sizeof(cg_grenadeBounceSurfaceSounds) /
-                       sizeof(cg_grenadeBounceSurfaceSounds[0]),
+                   sizeof(cgs.media.grenadeBounceSurfaceSounds) /
+                       sizeof(cgs.media.grenadeBounceSurfaceSounds[0]),
                "grenade surface sound rows differ in size");
 _Static_assert(CG_SURFACE_SOUND_COUNT <= CG_IMPACT_SURFACE_TYPES,
                "surface sound domain exceeds impact effect domain");
@@ -148,14 +147,14 @@ _Static_assert(CG_EVENT_SOUND_NONE == CG_SHELL_FLASH_SOUND_COUNT,
 static const char *(*const cg_projectileExplosionSurfaceSoundBanks
                     [PROJECTILE_EXPLOSION_SOUND_BANK_COUNT])
                    [CG_SURFACE_SOUND_COUNT] = {
-    [PROJECTILE_EXPLOSION_GRENADE] = &cg_grenadeExplodeSurfaceSounds,
-    [PROJECTILE_EXPLOSION_SMOKE] = &cg_unusedSurfaceSoundSet0,
-    [PROJECTILE_EXPLOSION_ROCKET] = &cg_rocketExplodeSurfaceSounds,
-    [PROJECTILE_EXPLOSION_MOLOTOV] = &cg_unusedSurfaceSoundSet1,
-    [PROJECTILE_EXPLOSION_ARTILLERY] = &cg_artilleryExplodeSurfaceSounds,
-    [PROJECTILE_EXPLOSION_MORTAR] = &cg_mortarExplodeSurfaceSounds,
-    [PROJECTILE_EXPLOSION_TANK] = &cg_tankExplodeSurfaceSounds,
-    [PROJECTILE_EXPLOSION_B17] = &cg_eventSurfaceSounds,
+    [PROJECTILE_EXPLOSION_GRENADE] = &cgs.media.grenadeExplodeSurfaceSounds,
+    [PROJECTILE_EXPLOSION_SMOKE] = &cgs.media.unusedSurfaceSoundSet0,
+    [PROJECTILE_EXPLOSION_ROCKET] = &cgs.media.rocketExplodeSurfaceSounds,
+    [PROJECTILE_EXPLOSION_MOLOTOV] = &cgs.media.unusedSurfaceSoundSet1,
+    [PROJECTILE_EXPLOSION_ARTILLERY] = &cgs.media.artilleryExplodeSurfaceSounds,
+    [PROJECTILE_EXPLOSION_MORTAR] = &cgs.media.mortarExplodeSurfaceSounds,
+    [PROJECTILE_EXPLOSION_TANK] = &cgs.media.tankExplodeSurfaceSounds,
+    [PROJECTILE_EXPLOSION_B17] = &cgs.media.eventSurfaceSounds,
 };
 
 void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentWeaponEffects)
@@ -229,36 +228,36 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
     if (event >= EV_STEP_A_LO && event < EV_STEP_A_HI) {          /* [1, 0x18) */
         if (cg_footsteps) {
             CG_PlayEntitySoundAliasByName(entNum, (const char *)(intptr_t)
-                                cg_stepRunSurfaceSounds[event - EV_STEP_A_LO]);
+                                cgs.media.stepRunSurfaceSounds[event - EV_STEP_A_LO]);
         }
-        CG_PlayEntitySoundAliasByName(entNum, cg_soundGearRattleRun);
+        CG_PlayEntitySoundAliasByName(entNum, cgs.media.soundGearRattleRun);
         return;
     }
 
     if (event >= EV_STEP_D_LO && event < EV_STEP_D_HI) {          /* [0x46, 0x5d) */
         if (cg_footsteps) {
             CG_PlayEntitySoundAliasByName(entNum, (const char *)(intptr_t)
-                                cg_stepSprintSurfaceSounds[event - EV_STEP_D_LO]);
+                                cgs.media.stepSprintSurfaceSounds[event - EV_STEP_D_LO]);
         }
-        CG_PlayEntitySoundAliasByName(entNum, cg_soundGearRattleSprint);
+        CG_PlayEntitySoundAliasByName(entNum, cgs.media.soundGearRattleSprint);
         return;
     }
 
     if (event >= EV_STEP_B_LO && event < EV_STEP_B_HI) {          /* [0x18, 0x2f) */
         if (cg_footsteps) {
             CG_PlayEntitySoundAliasByName(entNum, (const char *)(intptr_t)
-                                cg_stepWalkSurfaceSounds[event - EV_STEP_B_LO]);
+                                cgs.media.stepWalkSurfaceSounds[event - EV_STEP_B_LO]);
         }
-        CG_PlayEntitySoundAliasByName(entNum, cg_soundGearRattleWalk);
+        CG_PlayEntitySoundAliasByName(entNum, cgs.media.soundGearRattleWalk);
         return;
     }
 
     if (event >= EV_STEP_C_LO && event < EV_STEP_C_HI) {          /* [0x2f, 0x46) */
         if (cg_footsteps) {
             CG_PlayEntitySoundAliasByName(entNum, (const char *)(intptr_t)
-                                cg_stepProneSurfaceSounds[event - EV_STEP_C_LO]);
+                                cgs.media.stepProneSurfaceSounds[event - EV_STEP_C_LO]);
         }
-        CG_PlayEntitySoundAliasByName(entNum, cg_soundGearRattleWalk);
+        CG_PlayEntitySoundAliasByName(entNum, cgs.media.soundGearRattleWalk);
         return;
     }
 
@@ -267,16 +266,16 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
      * is UNREACHABLE: every event in [0x46, 0x5d) is consumed and returned by the
      * first D leg above (0x300228e8). The reference is preserved here in a comment
      * rather than as dead C. Its shifted base also resolves to
-     * cg_stepRunSurfaceSounds[event - EV_STEP_D_LO]. */
+     * cgs.media.stepRunSurfaceSounds[event - EV_STEP_D_LO]. */
 
     /* [0x5d, 0x74): bullet-flesh events. Play the flesh pool; then, only for the
      * local client, set the weapon-movement float state. */
     if (event >= EV_FLESH_LO && event < EV_FLESH_HI) {
         CG_PlayEntitySoundAliasByName(entNum, (const char *)(intptr_t)
-                            cg_shellFlashSurfaceSounds[event - EV_FLESH_LO]);
-        if (clientNum == (int)cg_clientNum) {
-            cg_impactViewKickTime = coduo_int32_from_bits(cg_time);
-            cg_impactViewKick = -(long double)eventParm; /* FILD raw; FCHS; FSTP (0x30022a0a..0x30022a1c): no pre-store round */
+                            cgs.media.landSurfaceSounds[event - EV_FLESH_LO]);
+        if (clientNum == cg.predictedPlayerState.psClientNum) {
+            cg.landTime = cg.time;
+            cg.landChange = -(WIDE_FLOAT)eventParm; /* FILD raw; FCHS; FSTP (0x30022a0a..0x30022a1c): no pre-store round */
         }
         return;
     }
@@ -286,9 +285,9 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
      * clamp its rounded result before stamping the kick state. */
     if (event >= EV_BODY_LO && event < EV_BODY_HI) {
         CG_PlayEntitySoundAliasByName(entNum, (const char *)(intptr_t)
-                            cg_shellFlashSurfaceSounds[event - EV_BODY_LO]);
-        CG_PlayEntitySoundAliasByName(entNum, cg_soundLandDamage);
-        if (clientNum == (int)cg_clientNum) {
+                            cgs.media.landSurfaceSounds[event - EV_BODY_LO]);
+        CG_PlayEntitySoundAliasByName(entNum, cgs.media.soundLandDamage);
+        if (clientNum == cg.predictedPlayerState.psClientNum) {
             /* envelope = (hi - lo) * eventParm * 0.01 + lo; FCOM against 12.0.
              * TEST AH,0x41 followed by JNP at 0x30022a97 skips the kick only for
              * less-than/equal; greater-than and unordered both continue. */
@@ -297,21 +296,21 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
              * remap -- runs in st0 with no float store until _ftol2 truncates it
              * (0x30022ab5). So envelope is long double (coduo_fp_to_i32_extended takes
              * long double) and eventParm is not (float)-cast. */
-            long double envelope =
-                ((long double)cg_envHi - (long double)cg_envLo) *
-                    ((long double)eventParm * (long double)0.01f) +
-                (long double)cg_envLo;
+            WIDE_FLOAT envelope =
+                ((WIDE_FLOAT)cg_envHi - (WIDE_FLOAT)cg_envLo) *
+                    ((WIDE_FLOAT)eventParm * (WIDE_FLOAT)0.01f) +
+                (WIDE_FLOAT)cg_envLo;
             /* TEST AH,0x41 / JNP skips only less-than and equal. An unordered
              * x87 result follows the remap/_ftol2 path alongside greater-than. */
-            if (!(envelope <= (long double)12.0f)) {
+            if (!(envelope <= (WIDE_FLOAT)12.0f)) {
                 int n;
                 /* (envelope - 12.0) * (1/26) + 1.0, then * 4.0; consts 0x3007c180,
                  * 0x3007bce0=1.0, 0x3007be40=4.0. */
                 envelope =
-                    ((envelope - (long double)12.0f) *
-                         (long double)(1.0f / 26.0f) +
-                     (long double)1.0f) *
-                    (long double)4.0f;
+                    ((envelope - (WIDE_FLOAT)12.0f) *
+                         (WIDE_FLOAT)(1.0f / 26.0f) +
+                     (WIDE_FLOAT)1.0f) *
+                    (WIDE_FLOAT)4.0f;
                 n = coduo_fp_to_i32_extended(envelope);
                 if (n > KICK_LOOP_MAX) {
                     eventParm = KICK_LOOP_MAX;
@@ -321,8 +320,8 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
                     }
                     eventParm = n;
                 }
-                cg_impactViewKickTime = coduo_int32_from_bits(cg_time);
-                cg_impactViewKick = -(long double)eventParm; /* FILD raw; FCHS; FSTP (0x30022ad5..0x30022ae5): no pre-store round */
+                cg.landTime = cg.time;
+                cg.landChange = -(WIDE_FLOAT)eventParm; /* FILD raw; FCHS; FSTP (0x30022ad5..0x30022ae5): no pre-store round */
             }
         }
         return;
@@ -334,23 +333,23 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
 
     if (event < EV_TABLE_LO || event >= EV_TABLE_HI) {
         /* 0x30022af9..0x30022afc JA -> 0x30023539: CALL 0x3002b300, the fatal
-         * Com_ErrorMessage (CG_ERROR trap) — NOT a benign print. */
-        Com_ErrorMessage("Unknown event: '%s'", cg_eventNames[event]);
+         * CG_Error (CG_ERROR trap) — NOT a benign print. */
+        CG_Error("Unknown event: '%s'", cg_eventNames[event]);
         return;
     }
 
     switch (event) {
 
     case EV_FOLIAGE_SOUND:  /* 0x8b, 0x30022b09 */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundMovementFoliage);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundMovementFoliage);
         return;
 
     case EV_FATIGUE_SOUND:  /* 0x8d, 0x30022b23 */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundSprintBreathLast);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundSprintBreathLast);
         return;
 
     case EV_FATIGUE_LAST_SOUND:  /* 0x8c, 0x30022b3c */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundFatigueBreath);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundFatigueBreath);
         return;
 
     /* 0x8e/0x8f/0x90 (0x30022b56/b92/bcd): taunt/voice. For a non-local client,
@@ -363,7 +362,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         const char *voice = (event == EV_STANCE_FORCE_STAND) ? "0"
                           : (event == EV_STANCE_FORCE_CROUCH) ? "1"
                                              : "2";
-        if (clientNum != (int)cg_clientNum) {
+        if (clientNum != cg.predictedPlayerState.psClientNum) {
             Com_DPrintf("Event %s just for client %i was sent to other clients\n",
                         cg_eventNames[event], clientNum);
             return;
@@ -378,62 +377,62 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
     /* 0x91 (0x30022c1f): weapon-changed / low-ammo warning. For a non-local client
      * this behaves as the 0x8e voice-diagnostic path (JNZ 0x30022b5e). */
     case EV_STEP_VIEW:
-        if (clientNum != (int)cg_clientNum) {
+        if (clientNum != cg.predictedPlayerState.psClientNum) {
             Com_DPrintf("Event %s just for client %i was sent to other clients\n",
                         cg_eventNames[event], clientNum);
             return;
         }
-        if (cg_demoPlayback != 0 || cg_fireGateTurretA != 0 || cg_fireGateTurretB != 0) {
+        if (cg.demoPlayback != 0 || cg_fireGateTurretA != 0 || cg_fireGateTurretB != 0) {
             return;
         }
         {
-            int32_t now = coduo_int32_from_bits(cg_time);
+            int32_t now = cg.time;
             int32_t sinceLast = coduo_int32_from_bits(
-                (uint32_t)now - (uint32_t)cg_weaponChangeViewOffsetTime);
+                (uint32_t)now - (uint32_t)cg.stepTime);
             /* base is never stored: both legs leave it in st (the product at
              * 0x30022c72..0x30022c82, or FLD 0.0f at 0x30022c8a) and it is added to
              * the raw-FILD (eventParm-128) straight out of st1 (0x30022c9f), with the
              * single FSTP at 0x30022ca1. So base is long double and neither integer
              * operand is (float)-cast (both are raw FILD: 0x30022c72 / 0x30022c9b). */
-            long double base;
+            WIDE_FLOAT base;
 
             if (sinceLast < 100) {
                 int32_t remaining = coduo_int32_from_bits(
                     100u - (uint32_t)sinceLast);
                 base =
-                    ((long double)remaining *
-                         (long double)cg_weaponChangeViewOffset) *
-                    (long double)0.01f * (long double)0.9f;
+                    ((WIDE_FLOAT)remaining *
+                         (WIDE_FLOAT)cg.stepChange) *
+                    (WIDE_FLOAT)0.01f * (WIDE_FLOAT)0.9f;
             } else {
-                base = (long double)0.0f;
+                base = (WIDE_FLOAT)0.0f;
                 /* 0x30022c8a: FLD [0x3007bcec] = 0.0f */
             }
 
             int32_t eventOffset = coduo_int32_from_bits(
                 (uint32_t)eventParm - 128u);
-            cg_weaponChangeViewOffset = (long double)eventOffset + base;
+            cg.stepChange = (WIDE_FLOAT)eventOffset + base;
 
             /* FCOMP 24.0; TEST AH,0x41; JNZ -> the >24.0 fall-through clamps DOWN to
              * 24.0 and returns; when <= 24.0 the code proceeds to the -16.0 clamp. */
-            if (cg_weaponChangeViewOffset > 24.0f) {
-                cg_weaponChangeViewOffset = 24.0f;   /* 0x41c00000 */
-                cg_weaponChangeViewOffsetTime = now;
+            if (cg.stepChange > 24.0f) {
+                cg.stepChange = 24.0f;   /* 0x41c00000 */
+                cg.stepTime = now;
                 return;
             }
             /* FCOMP -16.0; TEST AH,0x5; JP -> clamp UP to -16.0 when below it. */
-            if (cg_weaponChangeViewOffset < -16.0f) {
-                cg_weaponChangeViewOffset = -16.0f;  /* 0xc1800000 */
+            if (cg.stepChange < -16.0f) {
+                cg.stepChange = -16.0f;  /* 0xc1800000 */
             }
-            cg_weaponChangeViewOffsetTime = now;
+            cg.stepTime = now;
             return;
         }
 
     case EV_WATER_TOUCH:  /* 0x92, 0x30022cff */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundPlayerWaterIn);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.watrInSound);
         return;
 
     case EV_WATER_LEAVE:  /* 0x93, 0x30022d19 */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundPlayerWaterOut);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.watrOutSound);
         return;
 
     /* 0x94/0x95/0x96 (0x30022d32): weapon-fire foley from the item-indexed
@@ -454,8 +453,8 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         } else {
             CG_PlayEntitySoundAliasByName(self->currentState.number, rec->pickupSoundAlt);
         }
-        if ((cg_snap->ps.playerStateFlags & WEAPON_FIRE_FLAGS) != 0
-            && (uint32_t)self->currentState.number == (uint32_t)cg_snap->ps.psClientNum) {
+        if ((cg.snap->ps.playerStateFlags & WEAPON_FIRE_FLAGS) != 0
+            && (uint32_t)self->currentState.number == (uint32_t)cg.snap->ps.psClientNum) {
             CG_SetSelectedWeapon(wparm);
         }
         return;
@@ -468,8 +467,8 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         if (wparm < 1 || wparm >= 0x86) {
             return;
         }
-        if ((cg_snap->ps.playerStateFlags & WEAPON_FIRE_FLAGS) != 0
-            && (uint32_t)self->currentState.number == (uint32_t)cg_snap->ps.psClientNum) {
+        if ((cg.snap->ps.playerStateFlags & WEAPON_FIRE_FLAGS) != 0
+            && (uint32_t)self->currentState.number == (uint32_t)cg.snap->ps.psClientNum) {
             CG_SetSelectedWeapon(wparm);
         }
         return;
@@ -525,7 +524,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
      * share the local-player out-of-ammo-change tail described below. */
     /* 0x97 (0x30022e92) and 0xcb (0x30022eb7) share the use-check tail at 0x30022ed9.
      * 0x97: if the weapon descriptor has an alt-mode sound (desc+0x340 != 0) it
-     * plays NO sound; otherwise it plays the shared cg_soundOutOfAmmo. 0xcb: plays
+     * plays NO sound; otherwise it plays the shared cgs.media.soundOutOfAmmo. 0xcb: plays
      * the weapon's +0x10c sound when present. Both then, for the local player with
      * a fire flag set, call CG_OutOfAmmoChange. */
     case EV_NOAMMO:
@@ -533,7 +532,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         if (event == EV_NOAMMO) {
             const int32_t weaponIndex = self->currentState.weapon;
             /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
-            if (weaponIndex <= 0 || weaponIndex > bg_numWeapons ||
+            if (weaponIndex < 0 || weaponIndex > bg_numWeapons ||
                 (uint32_t)weaponIndex >= (uint32_t)MAX_WEAPONS ||
                 bg_weaponInfos[weaponIndex] == NULL) {
                 Com_Printf(
@@ -544,7 +543,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
             }
             weaponInfo_t *weaponInfo = bg_weaponInfos[weaponIndex];
             if (weaponInfo->clipRequired == 0) {
-                CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundOutOfAmmo);
+                CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundOutOfAmmo);
             }
         } else {
             cgWeaponInfo_t *w = &cg_weaponInfos[self->currentState.weapon];
@@ -552,8 +551,8 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
                 CG_PlayEntitySoundAliasByName(self->currentState.number, w->putawaySound);
             }
         }
-        if ((cg_snap->ps.playerStateFlags & WEAPON_FIRE_FLAGS) != 0
-            && (uint32_t)self->currentState.number == (uint32_t)cg_snap->ps.psClientNum) {
+        if ((cg.snap->ps.playerStateFlags & WEAPON_FIRE_FLAGS) != 0
+            && (uint32_t)self->currentState.number == (uint32_t)cg.snap->ps.psClientNum) {
             CG_OutOfAmmoChange();
         }
         return;
@@ -667,7 +666,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
     case EV_MELEE_SWIPE: {
         const int32_t weaponIndex = self->currentState.weapon;
         /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
-        if (weaponIndex <= 0 || weaponIndex > bg_numWeapons ||
+        if (weaponIndex < 0 || weaponIndex > bg_numWeapons ||
             (uint32_t)weaponIndex >= (uint32_t)MAX_WEAPONS ||
             bg_weaponInfos[weaponIndex] == NULL) {
             Com_Printf(
@@ -679,10 +678,10 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         weaponInfo_t *weaponInfo = bg_weaponInfos[weaponIndex];
         if (weaponInfo->ricochet == 0 &&
             weaponInfo->weaponType != WEAPTYPE_PROJECTILE) {
-            CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundMeleeSwingSmall);
+            CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundMeleeSwingSmall);
             return;
         }
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundMeleeSwingLarge);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundMeleeSwingLarge);
         return;
     }
 
@@ -691,13 +690,13 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
     case EV_MELEE_HIT: {
         vec3_t evOrigin;
         ByteToDir(coduo_int32_from_bits(self->currentState.eventParm), evOrigin);
-        CG_PlayEntitySoundAliasByName((int)self->currentState.vehicleEntityNum, cg_soundMeleeHit);
+        CG_PlayEntitySoundAliasByName((int)self->currentState.vehicleEntityNum, cgs.media.soundMeleeHit);
         return;
     }
 
     /* 0xb0 (0x30023172): weapon bullet/impact effect between the two origins. */
     case EV_BULLET_TRACER:
-        CG_SpawnTracerLine(self->currentState.effectEndOrigin, self->currentState.origin,
+        CG_SpawnTracer(self->currentState.effectEndOrigin, self->currentState.origin,
                            coduo_int32_from_bits(self->currentState.eventParm));
         return;
 
@@ -724,7 +723,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         const int32_t surfaceType = self->currentState.surfType;
 
         /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
-        if (weaponIndex <= 0 || weaponIndex > bg_numWeapons ||
+        if (weaponIndex < 0 || weaponIndex > bg_numWeapons ||
             (uint32_t)weaponIndex >= (uint32_t)MAX_WEAPONS ||
             bg_weaponInfos[weaponIndex] == NULL) {
             Com_Printf(
@@ -744,7 +743,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         ByteToDir(coduo_int32_from_bits(self->currentState.eventParm), evOrigin);
         weaponInfo_t *weaponInfo = bg_weaponInfos[weaponIndex];
         if (weaponInfo->cloth != 0) {
-            muzzle = cg_soundSatchelBounce;
+            muzzle = cgs.media.soundSatchelBounce;
         } else {
             if ((uint32_t)surfaceType >=
                 (uint32_t)CG_SURFACE_SOUND_COUNT) {
@@ -754,40 +753,37 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
                     surfaceType, event);
                 return;
             }
-            muzzle = cg_grenadeBounceSurfaceSounds[surfaceType];
+            muzzle = cgs.media.grenadeBounceSurfaceSounds[surfaceType];
         }
         CG_PlaySoundAliasByName(LOCAL_SOUND_ENTITY, &self->lerpOrigin, muzzle);
 
-        /* Row 12 of cg_impactEffects (0x3044c6f4 ==
-         * &cg_impactEffects[12][0]), indexed by surfType. */
+        /* Row 12 of cgs.media.impactEffects (0x3044c6f4 ==
+         * &cgs.media.impactEffects[12][0]), indexed by surfType. */
         flashHandle = (uint32_t)cgame_compat_read_target_i32_index(
-            &cg_impactEffects[0][0],
+            &cgs.media.impactEffects[0][0],
             coduo_int32_from_bits(12u * CG_IMPACT_SURFACE_TYPES +
                              (uint32_t)surfaceType));
         if (flashHandle == 0) {
             return;
         }
-        cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                      coduo_int32_from_bits(flashHandle),
-                      (intptr_t)&self->lerpOrigin,
-                      (intptr_t)evOrigin);
+        trap_FX_PlayEffectID(coduo_int32_from_bits(flashHandle), self->lerpOrigin, evOrigin);
         return;
     }
 
     case EV_GRENADE_SPOON:  /* 0xb6, 0x30023298 */
         CG_PlaySoundAliasByName(LOCAL_SOUND_ENTITY, &self->lerpOrigin,
-                                cg_soundUsGrenadeLever);
+                                cgs.media.soundUsGrenadeLever);
         return;
 
     /* 0xd0 (0x300232b4): flag-selected sound at &self->lerpOrigin. */
     case EV_OVERHEATING:
         if ((self->currentState.eType & EFLAGS_STEP_ALT) != 0) {
             CG_PlaySoundAliasByName(LOCAL_SOUND_ENTITY, &self->lerpOrigin,
-                                    cg_soundMgOverheatVehicle);
+                                    cgs.media.soundMgOverheatVehicle);
             return;
         }
         CG_PlaySoundAliasByName(LOCAL_SOUND_ENTITY, &self->lerpOrigin,
-                                cg_soundMgOverheat);
+                                cgs.media.soundMgOverheat);
         return;
 
     /* EV_PROJECTILE_LAUNCH (0xb7, 0x300232eb): eventParm-indexed sound
@@ -806,7 +802,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
                 p, event);
             return;
         }
-        name = cg_shellFlashSounds[p];
+        name = cgs.media.shellFlashSounds[p];
         if (name == NULL) {
             return;
         }
@@ -830,7 +826,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
                 p, event);
             return;
         }
-        name = cg_barrageIncomingSounds[p];
+        name = cgs.media.barrageIncomingSounds[p];
         if (name == NULL) {
             return;
         }
@@ -882,28 +878,23 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
              * CG_RESOLVE_TAG result to the adjacent second word. */
             sfx_bolt_info_t boltInfo;
             boltInfo.entityNum = self->currentState.number;
-            boltInfo.boneIndex = coduo_int32_from_bits((uint32_t)cgame_syscall(
-                CG_RESOLVE_TAG, self->currentState.number, (intptr_t)"g_body"));
+            boltInfo.boneIndex = trap_FX_GetBoneIndex(self->currentState.number, "g_body");
             if (boltInfo.boneIndex >= 0) {
-                /* Row 14 of cg_impactEffects
-                 * (0x3044c7b4 == &cg_impactEffects[14][0]) is the
+                /* Row 14 of cgs.media.impactEffects
+                 * (0x3044c7b4 == &cgs.media.impactEffects[14][0]) is the
                  * smoke_grenade_explode effect family, indexed by surface type. */
                 uint32_t handle =
                     (uint32_t)cgame_compat_read_target_i32_index(
-                        &cg_impactEffects[0][0],
+                        &cgs.media.impactEffects[0][0],
                         coduo_int32_from_bits(
                             14u * CG_IMPACT_SURFACE_TYPES +
                             (uint32_t)surfaceType));
-                cgame_syscall(CG_PLAY_EFFECT_ON_TAG,
-                              coduo_int32_from_bits(handle),
-                              (intptr_t)&self->lerpOrigin,
-                              0,
-                              (intptr_t)&boltInfo);
+                trap_FX_PlayEntityEffectID(coduo_int32_from_bits(handle), self->lerpOrigin, 0, &boltInfo);
             }
         } else if (explosionType != PROJECTILE_EXPLOSION_NONE) {
             int handled = 0;
             if ((self->currentState.eFlags & EFLAGS_PROJECTILE_HIT_VEHICLE) != 0) {
-                /* 0x3044c7b0 == &cg_impactEffects[13][23]; the flat
+                /* 0x3044c7b0 == &cgs.media.impactEffects[13][23]; the flat
                  * explosionType*24 walk selects column 23 (the vehicle surface)
                  * in the explosion-type effect row. */
                 uint32_t flatIndex =
@@ -911,18 +902,15 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
                     (uint32_t)explosionType * CG_IMPACT_SURFACE_TYPES;
                 uint32_t handle =
                     (uint32_t)cgame_compat_read_target_i32_index(
-                        &cg_impactEffects[0][0],
+                        &cgs.media.impactEffects[0][0],
                         coduo_int32_from_bits(flatIndex));
                 if (handle != 0) {
-                    cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                                  coduo_int32_from_bits(handle),
-                                  (intptr_t)&self->lerpOrigin,
-                                  (intptr_t)&evOrigin);
+                    trap_FX_PlayEffectID(coduo_int32_from_bits(handle), self->lerpOrigin, evOrigin);
                     handled = 1;
                 }
             }
             if (!handled) {
-                /* 0x3044c754 == &cg_impactEffects[13][0]; the flat
+                /* 0x3044c754 == &cgs.media.impactEffects[13][0]; the flat
                  * surfaceType+explosionType*24 index selects the ordinary surface
                  * column in the explosion-type effect row. */
                 uint32_t flatIndex =
@@ -931,13 +919,10 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
                     (uint32_t)surfaceType;
                 uint32_t handle =
                     (uint32_t)cgame_compat_read_target_i32_index(
-                        &cg_impactEffects[0][0],
+                        &cgs.media.impactEffects[0][0],
                         coduo_int32_from_bits(flatIndex));
                 if (handle != 0) {
-                    cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                                  coduo_int32_from_bits(handle),
-                                  (intptr_t)&self->lerpOrigin,
-                                  (intptr_t)&evOrigin);
+                    trap_FX_PlayEffectID(coduo_int32_from_bits(handle), self->lerpOrigin, evOrigin);
                 }
             }
         }
@@ -955,10 +940,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         /* per-weapon-model gate effect + impact name sound. */
         w = &cg_weaponInfos[self->currentState.weapon];
         if (w->projectileExplosionEffect != 0) {
-            cgame_syscall(CG_PLAY_EFFECT_ORIENTED,
-                          coduo_int32_from_bits(w->projectileExplosionEffect),
-                          (intptr_t)&self->lerpOrigin,
-                          (intptr_t)&evOrigin);
+            trap_FX_PlayEffectID(coduo_int32_from_bits(w->projectileExplosionEffect), self->lerpOrigin, evOrigin);
         }
         {
             cgWeaponInfo_t *w2 = &cg_weaponInfos[self->currentState.weapon];
@@ -978,7 +960,7 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         return;
 
     case EV_DEATH:  /* 0xc1, 0x300234bc */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundDeath);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundDeath);
         return;
 
     case EV_DEBUG_LINE:  /* 0xc2, 0x300234e6 */
@@ -1004,25 +986,25 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         return;
 
     case EV_FLAMEBARREL_BOUNCE:  /* 0xc8, 0x300231e8 */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundFlameBarrelBounce);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.soundFlameBarrelBounce);
         return;
 
     /* 0xcc (0x300231c2): stamp cg.time into self->miscTime, then play 0x3044bbcc. */
     case EV_ITEM_RESPAWN:
-        self->miscTime = coduo_int32_from_bits(cg_time);
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundItemRespawn);
+        self->miscTime = cg.time;
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.respawnSound);
         return;
 
     case EV_ITEM_POP:  /* 0xcd, 0x300231ce */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundItemRespawn);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.respawnSound);
         return;
 
     case EV_PLAYER_TELEPORT_IN:  /* 0xce, 0x3002318f */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundPlayerTeleportIn);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.teleInSound);
         return;
 
     case EV_PLAYER_TELEPORT_OUT:  /* 0xcf, 0x300231a9 */
-        CG_PlayEntitySoundAliasByName(self->currentState.number, cg_soundPlayerTeleportOut);
+        CG_PlayEntitySoundAliasByName(self->currentState.number, cgs.media.teleOutSound);
         return;
 
     case EV_OBITUARY:  /* 0xd1, 0x300234d5 */
@@ -1030,14 +1012,14 @@ void CG_EntityEvent(centity_t *self, int event, int predicted, qboolean presentW
         return;
 
     /* 0xbb/0xbc/0xbe/0xc6/0xc7: in-window jump-table slots wired to the
-     * unknown-event error leg (0x30023539), same fatal Com_ErrorMessage as the
+     * unknown-event error leg (0x30023539), same fatal CG_Error as the
      * out-of-window path. */
     case EV_MOLOTOV_EXPLODE:
     case EV_MOLOTOV_EXPLODE_NOMARKS:
     case EV_BULLET:
     case EV_PLAY_FX_ON_PLAYER:
     case EV_STOP_ATTACHED_FX:
-        Com_ErrorMessage("Unknown event: '%s'", cg_eventNames[event]);
+        CG_Error("Unknown event: '%s'", cg_eventNames[event]);
         return;
 
     /* 0x98, 0xaa, 0xac, 0xb2, 0xb3, 0xb4, 0xbf, 0xc0, 0xc9, 0xca, 0xd2

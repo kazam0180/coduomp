@@ -12,7 +12,7 @@
 //   1. cg_descriptiveText_vmCvar.integer (.data 0x3052f6ac) — a cvar-integer mirror read
 //      as a boolean enable flag. `if (!cg_descriptiveText_vmCvar.integer) return;`
 //      (MOV EAX,[0x3052f6ac]; TEST EAX,EAX; JZ end at 0x3001bd53/bd58/bd7a).
-//   2. cg_snap->ps.playerStateFlags (cg_snap = 0x30459160, field +0x18) must carry
+//   2. cg.snap->ps.playerStateFlags (cg.snap = 0x30459160, field +0x18) must carry
 //      at least one of the follow bits: `if (!(flags & 0x300000)) return;`
 //      (TEST [EAX+0x18],0x300000; JZ end at 0x3001bd85/bd8c).
 //
@@ -27,7 +27,7 @@
 //   C. flags & 0x200000  -> label CGAME_FOLLOWSTOP, key of "toggle cl_run" (or, if
 //      that is unbound, "+speed"), y = running y (436 if A/B ran, else 416).
 //
-// Per-line key lookup (UI_KeysStringForBinding, 0x30056b40; register-split ABI
+// Per-line key lookup (GetKeyBindingLocalizedString, 0x30056b40; register-split ABI
 // EAX=&outStr, ECX=command): it fills `keyStr` with the human-readable name of the
 // key(s) bound to the command and returns the bound-key count. When the command is
 // unbound (count == 0) the machine code overwrites the outStr slot with the command
@@ -43,7 +43,7 @@
 //
 // Name adjudication: the .mcode header's "PM_AirMove" is a pure win-size==0x188
 // corpus match with zero behavioral basis and is REJECTED — this is a cgame HUD
-// draw routine (reads cg_snap, calls UI_* key-binding helpers, CG_SafeTranslateString_Internal,
+// draw routine (reads cg.snap, calls UI_* key-binding helpers, CG_SafeTranslateString_Internal,
 // va, and the trap_R_Text_Paint 2D text emitter), not a bg_pmove air-acceleration step
 // (no velocity/wishdir/accel math, no pmove_t). Named by proven role. The gate
 // global 0x3052f6ac is renamed cg_descriptiveText_vmCvar.integer (its sole DLL reference
@@ -63,6 +63,7 @@
 #include "client/cgame/globals.h"
 #include "client/cgame/client_recovered.h"
 #include "client/common/client_format_validation.h"
+#include <string.h>
 
 // Text style/flags constant passed as trap_R_Text_Paint's final word for every line.
 #define FOLLOW_HINT_TEXT_STYLE 3
@@ -91,7 +92,7 @@ void CG_DrawSpectatorFollowHints(void)
     }
 
     // Both follow bits must be resolvable before doing any work.
-    if (!(cg_snap->ps.playerStateFlags & 0x300000u)) {
+    if (!(cg.snap->ps.playerStateFlags & 0x300000u)) {
         return;
     }
 
@@ -99,7 +100,7 @@ void CG_DrawSpectatorFollowHints(void)
     Controls_GetConfig();
 
     /* 0x3001bd97 snapshots the post-update flags before the running-y store. */
-    uint32_t nextPreviousFlags = cg_snap->ps.playerStateFlags;
+    uint32_t nextPreviousFlags = cg.snap->ps.playerStateFlags;
     float stopLineY = 416.0f;
 
     if (nextPreviousFlags & 0x100000u) {
@@ -108,7 +109,7 @@ void CG_DrawSpectatorFollowHints(void)
         const char *text;
 
         // Line A: "Next Player" bound to "+attack".
-        if (UI_KeysStringForBinding("+attack", &keyStr) == 0) {
+        if (GetKeyBindingLocalizedString("+attack", &keyStr) == 0) {
             keyStr = "+attack"; // unbound: show the raw command token
         }
         translatedLabel = CG_SafeTranslateString_Internal(
@@ -123,7 +124,7 @@ void CG_DrawSpectatorFollowHints(void)
         // Line B: "Previous Player" bound to "+melee" (0x30076aa8, loaded at
         // 0x3001be0b/0x3001be19). A prior pass used the ADJACENT .rdata string
         // "toggle cl_run" (0x30076a98) -- which is Line C's command, not this one.
-        if (UI_KeysStringForBinding("+melee", &keyStr) == 0) {
+        if (GetKeyBindingLocalizedString("+melee", &keyStr) == 0) {
             keyStr = "+melee"; // unbound: show the raw command token
         }
         translatedLabel = CG_SafeTranslateString_Internal(
@@ -137,15 +138,15 @@ void CG_DrawSpectatorFollowHints(void)
         stopLineY = 436.0f;
     }
 
-    if (cg_snap->ps.playerStateFlags & 0x200000u) {
+    if (cg.snap->ps.playerStateFlags & 0x200000u) {
         char *keyStr;
         const char *translatedLabel;
         const char *text;
 
         // Line C: "Stop Following" — its key is whichever of "toggle cl_run" or
         // "+speed" is currently bound; if neither is bound, the line is skipped.
-        if (UI_KeysStringForBinding("toggle cl_run", &keyStr) == 0 &&
-            UI_KeysStringForBinding("+speed", &keyStr) == 0) {
+        if (GetKeyBindingLocalizedString("toggle cl_run", &keyStr) == 0 &&
+            GetKeyBindingLocalizedString("+speed", &keyStr) == 0) {
             return;
         }
         translatedLabel =
@@ -155,5 +156,272 @@ void CG_DrawSpectatorFollowHints(void)
                           CG_FloatBits(0.20833333f),
                           (intptr_t)followHintColorWhite, (intptr_t)text,
                           0, 0, FOLLOW_HINT_TEXT_STYLE);
+    }
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: all tracking is local. The only network requests
+ * are ordinary spectator button edges; snapshots remain authoritative. */
+enum {
+    CODUOMP_SPEC_LOCK_NONE = -1,
+    CODUOMP_SPEC_COMMAND_BACKUP = 128,
+    CODUOMP_SPEC_CAN_CYCLE = 0x100000,
+    CODUOMP_SPEC_POLL_MS = 300,
+    CODUOMP_SPEC_RETRY_MIN_MS = CODUOMP_SPEC_POLL_MS,
+    CODUOMP_SPEC_RETRY_MAX_MS = 3000,
+    CODUOMP_SPEC_REPLY_MARGIN_MS = 100,
+    CODUOMP_SPEC_BATCH_LIMIT = MAX_CLIENTS / 2,
+    CODUOMP_SPEC_CYCLE_NEXT = 1,
+    CODUOMP_SPEC_CYCLE_PREVIOUS = -1
+};
+#define CODUOMP_SPEC_LOCK_SCALE 0.20833333f
+#define CODUOMP_SPEC_LOCK_HINT_X 240.0f
+#define CODUOMP_SPEC_LOCK_HINT_Y 448.0f
+#define CODUOMP_SPEC_LOCK_STATUS_Y 390.0f
+#define CODUOMP_SPEC_LOCK_SCREEN_WIDTH 640.0f
+static int coduomp_spectator_lock_target = CODUOMP_SPEC_LOCK_NONE;
+static qboolean coduomp_lock_input_initialized;
+static int coduomp_lock_last_command;
+static usercmd_t coduomp_lock_previous_input;
+static qboolean coduomp_lock_request_pending;
+static qboolean coduomp_lock_batch_draining;
+static int coduomp_lock_request_snapshot;
+static int coduomp_lock_request_view;
+static int coduomp_lock_last_poll;
+static int coduomp_lock_request_time;
+static int coduomp_lock_request_timeout;
+static int coduomp_lock_batch_limit = CODUOMP_SPEC_BATCH_LIMIT;
+static int coduomp_lock_last_batch;
+
+/* NOT_FROM_ORIGINAL_SOURCE: temporary view/input changes pause acquisition
+ * without changing the player's explicit lock selection. */
+void coduomp_suspend_spectator_lock(void)
+{
+    cgame_syscall(CG_CODUOMP_SPECTATOR_INPUT, CODUOMP_SPEC_INPUT_CANCEL, 0, 0, 0);
+    coduomp_lock_batch_draining = qfalse;
+    coduomp_lock_request_pending = qfalse;
+    coduomp_lock_batch_limit = CODUOMP_SPEC_BATCH_LIMIT;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: release the selection only on explicit unlock,
+ * manual cycling, target departure/spectator team, or a new cgame session. */
+void coduomp_clear_spectator_lock(void)
+{
+    coduomp_suspend_spectator_lock();
+    coduomp_spectator_lock_target = CODUOMP_SPEC_LOCK_NONE;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: reset when initializing or shutting down cgame. */
+void coduomp_reset_spectator_lock(void)
+{
+    coduomp_clear_spectator_lock();
+    coduomp_lock_input_initialized = qfalse;
+    memset(&coduomp_lock_previous_input, 0, sizeof(coduomp_lock_previous_input));
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: manual wheel navigation uses the same button
+ * edges as attack/melee cycling, through a local engine command. It does not
+ * send throttled client text commands or change the user's bindings. */
+void coduomp_manual_spectator_cycle(qboolean next)
+{
+    coduomp_clear_spectator_lock();
+    cgame_syscall(CG_SEND_CONSOLE_COMMAND,
+                  (intptr_t)(next ? "coduomp_specnext\n" : "coduomp_specprev\n"));
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: a departed slot must never transfer its lock to
+ * a replacement player, even if several snapshots are processed in one frame. */
+void coduomp_spectator_lock_departed(int clientNum)
+{
+    if (coduomp_spectator_lock_target == clientNum) {
+        coduomp_clear_spectator_lock();
+        CG_GameMessage("Spectator lock cleared: player disconnected.");
+    }
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: allow wheel navigation while the target is dead. */
+qboolean coduomp_has_spectator_lock(void)
+{
+    return coduomp_spectator_lock_target >= 0;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: jump toggles the lock; manual cycle presses
+ * release it. Mask engine-generated acquisition buttons before detecting
+ * edges so automatic cycling never unlocks. View-state changes are not input. */
+static void coduomp_spectator_lock_input(qboolean canCycle)
+{
+    int latest = trap_GetCurrentCmdNumber();
+    if (!coduomp_lock_input_initialized) {
+        coduomp_lock_last_command = latest;
+        trap_GetUserCmd(latest, &coduomp_lock_previous_input);
+        coduomp_lock_previous_input.buttons &= (uint8_t)~cgame_syscall(CG_CODUOMP_SPECTATOR_INPUT, CODUOMP_SPEC_INPUT_BUTTONS, latest, 0, 0);
+        coduomp_lock_input_initialized = qtrue;
+        return;
+    }
+    int count = coduo_wrap_sub_i32(latest, coduomp_lock_last_command);
+    if (count < 0 || count > CODUOMP_SPEC_COMMAND_BACKUP) count = CODUOMP_SPEC_COMMAND_BACKUP;
+    for (int offset = count - 1; offset >= 0; --offset) {
+        usercmd_t cmd;
+        int number = coduo_wrap_sub_i32(latest, offset);
+        if (!trap_GetUserCmd(number, &cmd)) continue;
+        cmd.buttons &= (uint8_t)~cgame_syscall(CG_CODUOMP_SPECTATOR_INPUT, CODUOMP_SPEC_INPUT_BUTTONS, number, 0, 0);
+        uint8_t pressed = cmd.buttons & (uint8_t)~coduomp_lock_previous_input.buttons;
+        if (!(cmd.buttons & PM_BUTTON_UI_CAPTURE) && (pressed & (PM_BUTTON_FIRE | PM_BUTTON_MELEE))) {
+            coduomp_clear_spectator_lock();
+        } else if ((canCycle || coduomp_has_spectator_lock()) && !(cmd.buttons & PM_BUTTON_UI_CAPTURE) &&
+                   cmd.upmove > 0 && coduomp_lock_previous_input.upmove <= 0) {
+            if (coduomp_has_spectator_lock()) {
+                coduomp_clear_spectator_lock();
+            } else if ((cg.snap->ps.playerStateFlags & PSF_FOLLOWING) &&
+                       (uint32_t)cg.snap->ps.psClientNum < MAX_CLIENTS) {
+                coduomp_spectator_lock_target = cg.snap->ps.psClientNum;
+            }
+        }
+        coduomp_lock_previous_input = cmd;
+    }
+    coduomp_lock_last_command = latest;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: estimate the shortest cycle from the current
+ * roster. Dead players and server spectating restrictions are not fully known
+ * to the client, so this is only a batch estimate, never a predicted result. */
+static int coduomp_spectator_cycle_distance(int start, int target, int direction)
+{
+    qboolean candidates[MAX_CLIENTS] = {qfalse};
+    for (int index = 0; index < cg.snap->numClients; ++index) {
+        const clientState_t *client = &cg.snap->clients[index];
+        if ((uint32_t)client->clientNum < MAX_CLIENTS && client->clientNum != cg.clientNum &&
+            client->team != TEAM_SPECTATOR) candidates[client->clientNum] = qtrue;
+    }
+    candidates[target] = qtrue;
+    int count = 0;
+    int slot = start;
+    do {
+        slot = (slot + direction + MAX_CLIENTS) % MAX_CLIENTS;
+        if (candidates[slot]) ++count;
+    } while (slot != target);
+    return count;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: batch ordinary cycle requests, then poll the
+ * received view. Misses shrink the next batch limit down to one, preventing
+ * a stale roster from causing repeated overshoot. Poll every 300 ms while
+ * reacquiring, allowing each button batch to drain and its snapshots to arrive
+ * before retrying. Stale snapshots never cause more requests. No server
+ * extension or new network command is required. */
+void coduomp_update_spectator_lock(void)
+{
+    if (!cg.snap || cg.demoPlayback || (cg.snap->snapFlags & SNAPFLAG_NOT_ACTIVE)) {
+        coduomp_suspend_spectator_lock();
+        coduomp_lock_input_initialized = qfalse;
+        return;
+    }
+    qboolean canCycle = !(cg.snap->ps.playerStateFlags & PSF_ACTIVE_PLAYER) &&
+        (cg.snap->ps.playerStateFlags & CODUOMP_SPEC_CAN_CYCLE) &&
+        cg.snap->ps.pmType != PM_TYPE_INTERMISSION;
+    coduomp_spectator_lock_input(canCycle);
+    int target = coduomp_spectator_lock_target;
+    if (target < 0) return;
+    if (bgs.clientinfo[target].infoValid && bgs.clientinfo[target].team == TEAM_SPECTATOR) {
+        coduomp_clear_spectator_lock();
+        CG_GameMessage("Spectator lock cleared: player switched to spectator.");
+        return;
+    }
+    if (!canCycle || !bgs.clientinfo[target].infoValid) {
+        /* NOT_FROM_ORIGINAL_SOURCE: scripted following clears cycle permission
+         * (original Windows game RVA 0x1c065..0x1c077). View flags, missing
+         * presentation data and intermissions suspend input, not selection. */
+        coduomp_suspend_spectator_lock();
+        return;
+    }
+    int now = (int)cgame_syscall(CG_MILLISECONDS);
+    int view = (cg.snap->ps.playerStateFlags & PSF_FOLLOWING)
+        ? cg.snap->ps.psClientNum : CODUOMP_SPEC_LOCK_NONE;
+    if (view == target) {
+        cgame_syscall(CG_CODUOMP_SPECTATOR_INPUT, CODUOMP_SPEC_INPUT_CANCEL, 0, 0, 0);
+        coduomp_lock_request_pending = qfalse;
+        coduomp_lock_batch_draining = qfalse;
+        coduomp_lock_batch_limit = CODUOMP_SPEC_BATCH_LIMIT;
+        return;
+    }
+    if (coduomp_lock_request_pending) {
+        if (cgame_syscall(CG_CODUOMP_SPECTATOR_INPUT, CODUOMP_SPEC_INPUT_PENDING, 0, 0, 0)) return;
+        if (coduomp_lock_batch_draining) {
+            coduomp_lock_batch_draining = qfalse;
+            coduomp_lock_request_time = now;
+            coduomp_lock_last_poll = now;
+            coduomp_lock_request_snapshot = cg.snap->serverTime;
+        }
+        if (coduo_wrap_sub_i32(now, coduomp_lock_last_poll) < CODUOMP_SPEC_POLL_MS) return;
+        coduomp_lock_last_poll = now;
+        if (cg.snap->serverTime == coduomp_lock_request_snapshot) return;
+    }
+
+    if (coduomp_lock_request_pending && view == coduomp_lock_request_view &&
+        coduo_wrap_sub_i32(now, coduomp_lock_request_time) < coduomp_lock_request_timeout) return;
+    if (coduomp_lock_request_pending && coduomp_lock_last_batch > 1) {
+        coduomp_lock_batch_limit = coduomp_lock_last_batch / 2;
+    }
+    /* Stop-follow resets the archive slot; the existing cycle command starts
+     * its scan at zero when there is no followed player. */
+    int start = (uint32_t)view < MAX_CLIENTS ? view : 0;
+    int next = coduomp_spectator_cycle_distance(start, target, CODUOMP_SPEC_CYCLE_NEXT);
+    int previous = coduomp_spectator_cycle_distance(start, target, CODUOMP_SPEC_CYCLE_PREVIOUS);
+    qboolean forward = next <= previous;
+    int count = next <= previous ? next : previous;
+    if (count > coduomp_lock_batch_limit) count = coduomp_lock_batch_limit;
+
+    int ping = cg.snap->ping;
+    if (ping < 0) ping = 0;
+    if (ping > CODUOMP_SPEC_RETRY_MAX_MS) ping = CODUOMP_SPEC_RETRY_MAX_MS;
+    int timeout = ping * 2 + CODUOMP_SPEC_REPLY_MARGIN_MS;
+    if (timeout < CODUOMP_SPEC_RETRY_MIN_MS) timeout = CODUOMP_SPEC_RETRY_MIN_MS;
+    if (timeout > CODUOMP_SPEC_RETRY_MAX_MS) timeout = CODUOMP_SPEC_RETRY_MAX_MS;
+    /* Keep batches in the local button queue, outside reliable text commands. */
+    if (!cgame_syscall(CG_CODUOMP_SPECTATOR_INPUT, CODUOMP_SPEC_INPUT_QUEUE, forward, count, target)) return;
+    coduomp_lock_batch_draining = qtrue;
+    coduomp_lock_request_pending = qtrue;
+    coduomp_lock_last_batch = count;
+    coduomp_lock_request_snapshot = cg.snap->serverTime;
+    coduomp_lock_request_view = view;
+    coduomp_lock_last_poll = now;
+    coduomp_lock_request_time = now;
+    coduomp_lock_request_timeout = timeout;
+}
+
+/* NOT_FROM_ORIGINAL_SOURCE: persistent lock status and the current jump binding. */
+void coduomp_draw_spectator_lock(void)
+{
+    const int target = coduomp_spectator_lock_target;
+    if (!cg.snap || cg.demoPlayback) return;
+    /* NOT_FROM_ORIGINAL_SOURCE: a retained lock is not a spectator HUD while
+     * the local player is actively playing again after respawn. */
+    if (cg.snap->ps.playerStateFlags & PSF_ACTIVE_PLAYER) return;
+    if (target == CODUOMP_SPEC_LOCK_NONE &&
+        (cg.snap->ps.pmType == PM_TYPE_INTERMISSION || !(cg.snap->ps.playerStateFlags & CODUOMP_SPEC_CAN_CYCLE))) return;
+    if (target == CODUOMP_SPEC_LOCK_NONE && !(cg.snap->ps.playerStateFlags & PSF_FOLLOWING)) return;
+
+    const float color[4] = {1.0f, 0.85f, 0.35f, 1.0f};
+    const float scale = CODUOMP_SPEC_LOCK_SCALE;
+    char *key;
+    Controls_GetConfig();
+    if (!GetKeyBindingLocalizedString("+gostand", &key) &&
+        !GetKeyBindingLocalizedString("+moveup", &key)) key = "Jump";
+    const char *hint = va("%s: %s player", key, target >= 0 ? "Unlock" : "Lock");
+    trap_R_Text_Paint(CG_FloatBits(CODUOMP_SPEC_LOCK_HINT_X), CG_FloatBits(CODUOMP_SPEC_LOCK_HINT_Y), 0, CG_FloatBits(scale),
+                      (intptr_t)color, (intptr_t)hint, 0, 0, FOLLOW_HINT_TEXT_STYLE);
+    if (target >= 0) {
+        const char *name = bgs.clientinfo[target].infoValid ? bgs.clientinfo[target].name : "player";
+        qboolean following = (cg.snap->ps.playerStateFlags & PSF_FOLLOWING) && cg.snap->ps.psClientNum == target;
+        const char *status;
+        if (following && cg.snap->ps.pmType < PM_TYPE_DEAD) {
+            status = va("Locked to %s", name);
+        } else if ((cg.snap->ps.playerStateFlags & PSF_FOLLOWING) && !following) {
+            status = va("Reacquiring %s...", name);
+        } else {
+            status = va("Waiting for %s^7 to respawn...", name);
+        }
+        int width = (int)cgame_syscall(CG_R_TEXT_WIDTH, (intptr_t)status, 0, CG_FloatBits(scale), 0);
+        trap_R_Text_Paint(CG_FloatBits((CODUOMP_SPEC_LOCK_SCREEN_WIDTH - width) * 0.5f), CG_FloatBits(CODUOMP_SPEC_LOCK_STATUS_Y), 0, CG_FloatBits(scale),
+                          (intptr_t)color, (intptr_t)status, 0, 0, FOLLOW_HINT_TEXT_STYLE);
     }
 }

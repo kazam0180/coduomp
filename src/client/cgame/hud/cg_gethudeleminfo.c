@@ -123,8 +123,7 @@ void CG_GetHudElemInfo(cgAlignedDrawItem *item, hudElem_t *elem,
     {
         const uint8_t *to = (const uint8_t *)&elem->color;
         const uint8_t *from = (const uint8_t *)&elem->fromColor;
-        int32_t elapsed = coduo_int32_from_bits(
-            (uint32_t)cg_time - (uint32_t)elem->fadeStartTime);
+        int32_t elapsed = coduo_wrap_sub_i32(cg.time, elem->fadeStartTime);
 
         /* Float faithfulness (0x30029dfe..0x30029ef3): each component performs
          * exactly ONE rounding -- the FSTP DWORD into item->color[i]. In the fade
@@ -139,14 +138,14 @@ void CG_GetHudElemInfo(cgAlignedDrawItem *item, hudElem_t *elem,
          * would be roundings the DLL does not perform. Likewise the no-fade path
          * feeds a bare FILD straight into the FMUL (0x30029eaa/0x30029eae). */
         if (elem->fadeTime > 0 && elapsed < elem->fadeTime) {
-            long double fraction = (long double)elapsed / elem->fadeTime;
+            WIDE_FLOAT fraction = (WIDE_FLOAT)elapsed / elem->fadeTime;
             for (int i = 0; i < 4; ++i) {
-                item->color[i] = ((long double)(to[i] - from[i]) * fraction +
+                item->color[i] = ((WIDE_FLOAT)(to[i] - from[i]) * fraction +
                     from[i]) * colorByteToUnitScale;
             }
         } else {
             for (int i = 0; i < 4; ++i) {
-                item->color[i] = (long double)to[i] * colorByteToUnitScale;
+                item->color[i] = (WIDE_FLOAT)to[i] * colorByteToUnitScale;
             }
         }
     }

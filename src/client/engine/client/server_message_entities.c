@@ -4,6 +4,7 @@
 #include "server_browser.h"
 
 #include "client/common/client_legacy_crt.h"
+#include "compat/coduo_fp_conversion.h"
 #include "filesystem/filesystem.h"
 #include "../filesystem/server_namespace.h"
 #include "../math/vector_math.h"
@@ -104,17 +105,26 @@ qboolean isEntVisible(const entityState_t *entity)
     };
     VectorNormalizeFast(direction);
 
-    vec3_t nearSideOffset;
-    CrossProductUp(direction, nearSideOffset);
+    /* 0x00417c69..0x00417ca6 inlines CrossProduct(direction, {0, 0, 1}):
+     * the stored direction[2] * 0.0f feeds the first two lanes and the third
+     * lane subtracts the two zero products. */
+    const float directionZTimesZero = direction[2] * 0.0f;
+    vec3_t nearSideOffset = {
+        direction[1] - directionZTimesZero,
+        directionZTimesZero - direction[0],
+        direction[0] * 0.0f - direction[1] * 0.0f
+    };
     VectorNormalizeFast(nearSideOffset);
 
+    /* The +8 and +16/36 side traces use 18 units of the side vector; the
+     * +28/52 and +2 traces use 10. */
     vec3_t farSideOffset = {
-        nearSideOffset[0] * 18.0f,
-        nearSideOffset[1] * 18.0f,
-        nearSideOffset[2] * 18.0f
+        nearSideOffset[0] * 10.0f,
+        nearSideOffset[1] * 10.0f,
+        nearSideOffset[2] * 10.0f
     };
     for (int32_t component = 0; component < 3; ++component)
-        nearSideOffset[component] *= 10.0f;
+        nearSideOffset[component] *= 18.0f;
 
     const float centerHeight =
         entity->animMovetype != 0 ? 16.0f : 40.0f;
@@ -149,9 +159,14 @@ qboolean isEntVisible(const entityState_t *entity)
     if (trace.fraction == 1.0f)
         return qtrue;
 
+    /* The side traces add their offsets to the end point's z after the
+     * +z, +16, -16, -z float round trip above, not to the entity's z
+     * (0x00417e1c..0x00417e22 and 0x00417e76 read the stored slot). */
+    const float settledZ = target[2];
+
     target[0] = entityOrigin[0] + nearSideOffset[0];
     target[1] = entityOrigin[1] + nearSideOffset[1];
-    target[2] = entityOrigin[2] + nearSideOffset[2];
+    target[2] = settledZ + nearSideOffset[2];
     target[2] += 8.0f;
     trace.fraction = 1.0f;
     CM_BoxTrace(
@@ -162,7 +177,7 @@ qboolean isEntVisible(const entityState_t *entity)
 
     target[0] = entityOrigin[0] + farSideOffset[0];
     target[1] = entityOrigin[1] + farSideOffset[1];
-    target[2] = entityOrigin[2] + farSideOffset[2];
+    target[2] = settledZ + farSideOffset[2];
     target[2] += entity->animMovetype != 0 ? 28.0f : 52.0f;
     trace.fraction = 1.0f;
     CM_BoxTrace(
@@ -178,7 +193,7 @@ qboolean isEntVisible(const entityState_t *entity)
 
     target[0] = entityOrigin[0] + farSideOffset[0];
     target[1] = entityOrigin[1] + farSideOffset[1];
-    target[2] = entityOrigin[2] + farSideOffset[2];
+    target[2] = settledZ + farSideOffset[2];
     target[2] += 2.0f;
     trace.fraction = 1.0f;
     CM_BoxTrace(
@@ -189,7 +204,7 @@ qboolean isEntVisible(const entityState_t *entity)
 
     target[0] = entityOrigin[0] + nearSideOffset[0];
     target[1] = entityOrigin[1] + nearSideOffset[1];
-    target[2] = entityOrigin[2] + nearSideOffset[2];
+    target[2] = settledZ + nearSideOffset[2];
     target[2] += entity->animMovetype != 0 ? 16.0f : 36.0f;
     trace.fraction = 1.0f;
     CM_BoxTrace(
@@ -929,8 +944,8 @@ void CL_ParseDownload(msg_t *message)
         "cl_downloadName", "", qtrue);
     cls.staticDownload.downloadName[0] = '\0';
     cls.staticDownload.downloadTempName[0] = '\0';
-    SCR_UpdateScreen();
-    SCR_UpdateScreen();
+    CL_WritePacket();
+    CL_WritePacket();
     CL_NextDownload();
 }
 
@@ -985,8 +1000,10 @@ void CL_SystemInfoChanged(void)
         }
     }
 
+    /* The server-supplied value reaches _ftol2; the low dword of its
+     * signed-qword result is stored (0x00418cd7..0x00418ce7). */
     cl_connectedToPureServer =
-        (qboolean)Cvar_VariableValue("sv_pure");
+        (qboolean)coduo_fp_to_i32_extended(Cvar_VariableValue("sv_pure"));
 }
 
 /* Source: CoDUOMP.exe 0x004194a0..0x004194f8.

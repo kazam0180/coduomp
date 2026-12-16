@@ -12,6 +12,7 @@
 #include "../networking/netchan_private.h"
 #include "../server/server_private.h"
 #include "core_runtime_private.h"
+#include "coduomp_build_identity.h"
 
 #define COM_INIT_LONGJMP_SAVE_MASK 0
 #define COM_INIT_CVAR_AUTOWRITE_MASK 0x00000001
@@ -19,7 +20,9 @@
 #define COM_INIT_DEDICATED_FLAGS CVAR_ROM
 #define COM_INIT_ARCHIVE_FLAGS CVAR_ARCHIVE
 #define COM_INIT_DEVELOPER_FLAGS CVAR_TEMP
-#define COM_INIT_LATCH_FLAGS CVAR_LATCH
+/* CoDUOMP.exe Com_Init registers fixedtime and viewlog with CVAR_CHEAT
+ * (0x0043bf06..0x0043bf36). */
+#define COM_INIT_CHEAT_FLAGS CVAR_CHEAT
 #define COM_INIT_PAUSED_FLAGS CVAR_ROM
 #define COM_INIT_VERSION_FLAGS CVAR_ROM
 #define COM_INIT_SHORTVERSION_FLAGS (CVAR_ROM | CVAR_SERVERINFO)
@@ -28,7 +31,9 @@
 #define COM_INIT_ZERO "0"
 #define COM_INIT_ONE "1"
 #define COM_INIT_QPORT_MASK 0xffff
-#if UINTPTR_MAX > UINT32_MAX
+#if defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+#define COM_INIT_ARCH "arm64"
+#elif UINTPTR_MAX > UINT32_MAX
 #define COM_INIT_ARCH "x86_64"
 #else
 #define COM_INIT_ARCH "i386"
@@ -38,7 +43,9 @@
  * These strings intentionally differ from the original dedicated binary.
  */
 #define COM_INIT_PLATFORM "linux-" COM_INIT_ARCH
-#define COM_INIT_BUILD_DATE "Jul 01 2026"
+/* INTENTIONAL_OVERRIDE: report this build while preserving protocol versions. */
+#define COM_INIT_BUILD_DATE __DATE__
+#define COM_INIT_BUILD_TIME __TIME__
 #define COM_INIT_VERSION_STRING "1.51"
 #define COM_INIT_PRODUCT_STRING "CoD:UO Recovered Dedicated Engine"
 #define COM_INIT_SAFE_MODE_CONFIG "exec safemode_mp_server.cfg\n"
@@ -72,8 +79,9 @@ int32_t com_frameTime;
 
 void Com_Init(char *commandLine)
 {
-    Com_Printf("%s %s (%s) build %s\n", COM_INIT_PRODUCT_STRING,
-               COM_INIT_VERSION_STRING, COM_INIT_PLATFORM, COM_INIT_BUILD_DATE);
+    Com_Printf("%s %s (%s) build %s %s git %s\n", COM_INIT_PRODUCT_STRING,
+               COM_INIT_VERSION_STRING, COM_INIT_PLATFORM, COM_INIT_BUILD_DATE,
+               COM_INIT_BUILD_TIME, CODUOMP_GIT_REVISION);
 
     if (CODUO_SETJMP(com_frameAbortContext, COM_INIT_LONGJMP_SAVE_MASK) != 0) {
         Com_ErrorCleanup();
@@ -137,9 +145,9 @@ void Com_Init(char *commandLine)
         Cvar_Get("timescale", COM_INIT_ONE,
                  CVAR_CHEAT | CVAR_SCRIPT_MAKE_SERVERINFO);
     com_fixedtime =
-        Cvar_Get("fixedtime", COM_INIT_ZERO, COM_INIT_LATCH_FLAGS);
+        Cvar_Get("fixedtime", COM_INIT_ZERO, COM_INIT_CHEAT_FLAGS);
     host_cvar_viewlog_pointer_slot =
-        Cvar_Get("viewlog", COM_INIT_ZERO, COM_INIT_LATCH_FLAGS);
+        Cvar_Get("viewlog", COM_INIT_ZERO, COM_INIT_CHEAT_FLAGS);
     com_speeds =
         Cvar_Get("com_speeds", COM_INIT_ZERO, 0);
     sv_paused =

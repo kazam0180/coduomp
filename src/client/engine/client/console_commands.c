@@ -288,8 +288,15 @@ void Con_Dump_f(void)
 
         while (length > 0 && lineBuffer[length - 1] == ' ')
             lineBuffer[--length] = '\0';
-        lineBuffer[length++] = '\n';
-        lineBuffer[length] = '\0';
+        /* Retail appends the newline with strcat and writes strlen bytes
+         * (0x00409292..0x004092c0): a line ends at its first NUL cell byte,
+         * and a newline left past the line width by an earlier full-width
+         * line stays in the scratch buffer. */
+        length = (int32_t)strlen(lineBuffer);
+        if (length < CON_DUMP_BUFFER_SIZE - 1) {
+            lineBuffer[length++] = '\n';
+            lineBuffer[length] = '\0';
+        }
         FS_Write(lineBuffer, length, fileHandle);
     }
 
@@ -483,7 +490,9 @@ void Message_Key(int32_t key)
             Com_sprintf(command, sizeof(command),
                         "say_team \"\x15%s\"\n", chatField.buffer);
         } else if (chat_squad != qfalse) {
-            /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
+            /* NOT_FROM_ORIGINAL_SOURCE: the original format omits the space
+             * between the command name and the quoted message, so the server
+             * tokenizer does not see say_squad as its own command. */
             Com_sprintf(command, sizeof(command),
                         "say_squad \"\x15%s\"\n", chatField.buffer);
         } else {

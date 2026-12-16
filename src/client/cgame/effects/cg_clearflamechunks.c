@@ -20,7 +20,7 @@
  *   - CG_SpawnFlameChunk (0x30025600) pops nodes from the cg_freeFlameChunks list
  *     this function builds; CG_SpawnFlameChunkOnBone (0x30023d50) calls that
  *     spawner and prints "Out of flame chunks" on failure.
- *   - CG_AddFlameChunks (0x30024050) indexes the per-owner region cg_flameInfo
+ *   - CG_AddFlameToScene (0x30024050) indexes the per-owner region cg_flameInfo
  *     (0x300ab750) with element stride 0xb8.
  * The exact original symbol is unproven (no cgame symbol table recovered), but the
  * role — "clear/rebuild the flame-chunk pool" — is proven; named accordingly. The
@@ -38,9 +38,10 @@
  *   0x30025592  cg_freeFlameChunks = EBP (free list head := &node[0]).
  *   0x30025598  cg_activeFlameChunks = 0.
  *   0x3002559e  cg_flameChunkList = 0.
- *   0x300255b0  loop over i in [0, FLAME_CHUNK_COUNT):
+ *   0x300255b0  loop over i in [0, FLAME_CHUNK_COUNT), EAX = &node[i] + 4
+ *               (LEA EAX,[EBP+4] at 0x300255a6):
  *                 node[i].next = &node[i+1]          (MOV [EAX-4],EDX; EDX=&node[i+1])
- *                 node[i].unresolvedField_1c = 0     (MOV [EAX+0x1c],EDI; EDI=0)
+ *                 node[i].liveFlag = 0               (MOV [EAX+0x1c],EDI; +0x20; EDI=0)
  *                 node[i].prev = (i==0) ? NULL       (SETLE/DEC/AND branchless:
  *                                       : &node[i-1]  ESI holds &node[i-1])
  *               EAX advances by FLAME_CHUNK_SIZE (0x150) each iteration; the loop
@@ -74,7 +75,7 @@ void CG_ClearFlameChunks(void)
     /* Thread every node onto the free list: next -> node[i+1], prev -> node[i-1]. */
     for (int32_t i = 0; i < FLAME_CHUNK_COUNT; ++i) {
         chunks[i].next = &chunks[i + 1];
-        chunks[i].unresolvedField_1c = 0;
+        chunks[i].liveFlag = 0;
         chunks[i].prev = (i == 0) ? NULL : &chunks[i - 1];
     }
 

@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "compat/coduo_fp_conversion.h"
 
 #include "../math/vector_math.h"
 #include "../physics/cm_trace.h"
@@ -326,31 +327,31 @@ void R_SampleDiffuseSunVisibility(
     const int32_t sampleStepCount = (int32_t)(
         (uint32_t)tr.diffuseSunSteps - 1u);
     sampleRadius = (float)(
-        (long double)sampleStepCount *
-        ((long double)sampleSpacing * 0.5L));
+        (WIDE_FLOAT)sampleStepCount *
+        ((WIDE_FLOAT)sampleSpacing * 0.5L));
 
     traceStart[2] = (float)(
-        (long double)origin[2] + DIFFUSE_SUN_TRACE_START_HEIGHT);
+        (WIDE_FLOAT)origin[2] + DIFFUSE_SUN_TRACE_START_HEIGHT);
     traceEnd[2] = (float)(
-        (long double)origin[2] + DIFFUSE_SUN_TRACE_END_HEIGHT);
+        (WIDE_FLOAT)origin[2] + DIFFUSE_SUN_TRACE_END_HEIGHT);
 
     float yOffset = -sampleRadius;
     while (yOffset <= sampleRadius) {
         traceStart[1] = (float)(
-            (long double)yOffset * DIFFUSE_SUN_TRACE_START_SCALE +
+            (WIDE_FLOAT)yOffset * DIFFUSE_SUN_TRACE_START_SCALE +
             origin[1]);
         traceEnd[1] =
-            (float)((long double)yOffset + origin[1]);
+            (float)((WIDE_FLOAT)yOffset + origin[1]);
 
         float xOffset = -sampleRadius;
         while (xOffset <= sampleRadius) {
             uint8_t visibility;
 
             traceStart[0] = (float)(
-                (long double)xOffset * DIFFUSE_SUN_TRACE_START_SCALE +
+                (WIDE_FLOAT)xOffset * DIFFUSE_SUN_TRACE_START_SCALE +
                 origin[0]);
             traceEnd[0] =
-                (float)((long double)xOffset + origin[0]);
+                (float)((WIDE_FLOAT)xOffset + origin[0]);
             visibility = R_LightCacheSkyTrace(traceStart, traceEnd);
             if (visibility != 0) {
                 cacheEntry->visibleLightBits |= LIGHT_VIS_DIFFUSE_SUN_BIT;
@@ -360,18 +361,18 @@ void R_SampleDiffuseSunVisibility(
 
             /* 0x004c5a05 stores the next offset to the float loop local but
              * compares the still-retained x87 sum against sampleRadius. */
-            const long double nextXOffset =
-                (long double)xOffset + (long double)sampleSpacing;
+            const WIDE_FLOAT nextXOffset =
+                (WIDE_FLOAT)xOffset + (WIDE_FLOAT)sampleSpacing;
             xOffset = (float)nextXOffset;
-            if (nextXOffset > (long double)sampleRadius)
+            if (nextXOffset > (WIDE_FLOAT)sampleRadius)
                 break;
         }
 
         /* 0x004c5a20 uses the same store-without-pop loop test for Y. */
-        const long double nextYOffset =
-            (long double)yOffset + (long double)sampleSpacing;
+        const WIDE_FLOAT nextYOffset =
+            (WIDE_FLOAT)yOffset + (WIDE_FLOAT)sampleSpacing;
         yOffset = (float)nextYOffset;
-        if (nextYOffset > (long double)sampleRadius)
+        if (nextYOffset > (WIDE_FLOAT)sampleRadius)
             break;
     }
 }
@@ -408,12 +409,14 @@ mnode_t *R_SampleLightVisibility(
         traceStart[1] = traceTarget[1] - origin[1];
         traceStart[2] = traceTarget[2] - origin[2];
         VectorNormalizeFast(traceStart);
+        /* Retail keeps each scaled lane unstored until origin is added
+         * (0x004c5ac1..0x004c5b08). */
         traceStart[0] = origin[0] +
-                        traceStart[0] * LIGHT_CACHE_TRACE_START_OFFSET;
+                        (WIDE_FLOAT)traceStart[0] * LIGHT_CACHE_TRACE_START_OFFSET;
         traceStart[1] = origin[1] +
-                        traceStart[1] * LIGHT_CACHE_TRACE_START_OFFSET;
+                        (WIDE_FLOAT)traceStart[1] * LIGHT_CACHE_TRACE_START_OFFSET;
         traceStart[2] = origin[2] +
-                        traceStart[2] * LIGHT_CACHE_TRACE_START_OFFSET;
+                        (WIDE_FLOAT)traceStart[2] * LIGHT_CACHE_TRACE_START_OFFSET;
 
         if (CM_BoxSightTrace(0, traceTarget, traceStart,
                              vec3_origin, vec3_origin,
@@ -433,12 +436,15 @@ mnode_t *R_SampleLightVisibility(
             if (light->position[3] == 0.0f) {
                 vec3_t traceEnd;
 
+                /* Retail adds origin to each unstored 0.1f product
+                 * (0x004c5b4c..0x004c5b7d); the 32768.0f products are
+                 * exact. */
                 traceStart[0] = origin[0] +
-                    light->position[0] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
+                    (WIDE_FLOAT)light->position[0] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
                 traceStart[1] = origin[1] +
-                    light->position[1] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
+                    (WIDE_FLOAT)light->position[1] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
                 traceStart[2] = origin[2] +
-                    light->position[2] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
+                    (WIDE_FLOAT)light->position[2] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
                 traceEnd[0] = origin[0] +
                     light->position[0] * LIGHT_CACHE_DIRECTIONAL_END_SCALE;
                 traceEnd[1] = origin[1] +
@@ -455,12 +461,13 @@ mnode_t *R_SampleLightVisibility(
                 traceStart[1] = light->position[1] - origin[1];
                 traceStart[2] = light->position[2] - origin[2];
                 VectorNormalizeFast(traceStart);
+                /* 0x004c5be9..0x004c5c3d: product unstored until the add. */
                 traceStart[0] = origin[0] +
-                    traceStart[0] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
+                    (WIDE_FLOAT)traceStart[0] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
                 traceStart[1] = origin[1] +
-                    traceStart[1] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
+                    (WIDE_FLOAT)traceStart[1] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
                 traceStart[2] = origin[2] +
-                    traceStart[2] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
+                    (WIDE_FLOAT)traceStart[2] * LIGHT_CACHE_DIRECTIONAL_START_SCALE;
 
                 if (R_LightCacheTrace(traceStart, light->position) == qfalse)
                     continue;
@@ -496,15 +503,16 @@ void R_ShowLeafLights(const vec3_t point, const trRefEntity_t *entity)
     showMode = r_showLeafLights->integer;
     if (showMode == R_SHOW_LEAF_LIGHTS_VIEW_CONE) {
         vec3_t viewDirection;
-        float viewDot;
+        WIDE_FLOAT viewDot;
 
         viewDirection[0] = point[0] - tr.refdef.vieworg[0];
         viewDirection[1] = point[1] - tr.refdef.vieworg[1];
         viewDirection[2] = point[2] - tr.refdef.vieworg[2];
         VectorNormalizeFast(viewDirection);
-        viewDot = tr.refdef.viewaxis[0][2] * viewDirection[2] +
-                  tr.refdef.viewaxis[0][1] * viewDirection[1] +
-                  tr.refdef.viewaxis[0][0] * viewDirection[0];
+        /* The dot is compared unstored (0x004c6121..0x004c6143). */
+        viewDot = (WIDE_FLOAT)tr.refdef.viewaxis[0][2] * viewDirection[2] +
+                  (WIDE_FLOAT)tr.refdef.viewaxis[0][1] * viewDirection[1] +
+                  (WIDE_FLOAT)tr.refdef.viewaxis[0][0] * viewDirection[0];
         if (viewDot < SHOW_LEAF_LIGHT_VIEW_DOT_MINIMUM)
             return;
     }
@@ -577,16 +585,18 @@ void R_ShowLeafLights(const vec3_t point, const trRefEntity_t *entity)
 
         float yOffset = -sampleRadius;
         while (yOffset <= sampleRadius) {
+            /* 0x004c6300..0x004c6315: product unstored until the add. */
             traceStart[1] = point[1] +
-                yOffset * DIFFUSE_SUN_TRACE_START_SCALE;
+                (WIDE_FLOAT)yOffset * DIFFUSE_SUN_TRACE_START_SCALE;
             traceEnd[1] = point[1] + yOffset;
 
             float xOffset = -sampleRadius;
             while (xOffset <= sampleRadius) {
                 qboolean skyVisible;
 
+                /* 0x004c6340..0x004c6355: product unstored until the add. */
                 traceStart[0] = point[0] +
-                    xOffset * DIFFUSE_SUN_TRACE_START_SCALE;
+                    (WIDE_FLOAT)xOffset * DIFFUSE_SUN_TRACE_START_SCALE;
                 traceEnd[0] = point[0] + xOffset;
                 skyVisible = R_LightCacheSkyTrace(traceStart, traceEnd) != 0
                                  ? qtrue
@@ -606,18 +616,18 @@ void R_ShowLeafLights(const vec3_t point, const trRefEntity_t *entity)
 
                 /* 0x004c6392 stores the float offset while retaining the x87
                  * increment for the loop-bound comparison. */
-                const long double nextXOffset =
-                    (long double)xOffset + (long double)sampleSpacing;
+                const WIDE_FLOAT nextXOffset =
+                    (WIDE_FLOAT)xOffset + (WIDE_FLOAT)sampleSpacing;
                 xOffset = (float)nextXOffset;
-                if (nextXOffset > (long double)sampleRadius)
+                if (nextXOffset > (WIDE_FLOAT)sampleRadius)
                     break;
             }
 
             /* 0x004c63a9 is the matching retained Y increment. */
-            const long double nextYOffset =
-                (long double)yOffset + (long double)sampleSpacing;
+            const WIDE_FLOAT nextYOffset =
+                (WIDE_FLOAT)yOffset + (WIDE_FLOAT)sampleSpacing;
             yOffset = (float)nextYOffset;
-            if (nextYOffset > (long double)sampleRadius)
+            if (nextYOffset > (WIDE_FLOAT)sampleRadius)
                 break;
         }
     }
@@ -662,7 +672,7 @@ void R_LightVisHistoryFilename(char *filename)
     if ((size_t)(write - filename) + sizeof(suffix) >
         R_WORLD_NAME_SIZE) {
         ri.Error(ERR_DROP,
-                 "light vis cache log filename '%s.vclog' is too long\n",
+                 "\x15" "light vis cache log filename '%s.vclog' is too long\n",
                  filename);
     }
 
@@ -733,8 +743,10 @@ void R_InitLightVisHistory(void)
         for (uint32_t entryIndex = 0;
              entryIndex < loadEntryCount;
              ++entryIndex) {
-            renderer_light_vis_history_entry_t *historyEntry =
-                &rendererLightVisHistory[entryIndex];
+            /* Each record is replayed from the loaded file buffer. */
+            const renderer_light_vis_history_entry_t *historyEntry =
+                &((const renderer_light_vis_history_entry_t *)fileBuffer)
+                    [entryIndex];
             mnode_t *leaf =
                 R_PointInLeaf(historyEntry->traceTarget);
 
@@ -899,21 +911,24 @@ void R_ShowLightVisCachePoints(void)
 
     biasedCoordinate =
         tr.viewParms.orientation.origin[0] - LIGHT_VIS_GRID_WORLD_MIN;
+    /* 0x004c85d4..0x004c85ea (X), 0x004c8605..0x004c861b (Y) and
+     * 0x004c8636..0x004c864c (Z): float store, binary64 bias add or subtract,
+     * FISTP m32 under round-to-nearest, then the arithmetic shift. */
     centerGridX =
-        (int32_t)lrint((double)biasedCoordinate +
-                       LIGHT_VIS_GRID_ROUND_EPSILON) >> 5;
+        coduo_fp_round_to_i32_f64((double)biasedCoordinate +
+                                  LIGHT_VIS_GRID_ROUND_EPSILON) >> 5;
 
     biasedCoordinate =
         tr.viewParms.orientation.origin[1] - LIGHT_VIS_GRID_WORLD_MIN;
     centerGridY =
-        (int32_t)lrint((double)biasedCoordinate +
-                       LIGHT_VIS_GRID_ROUND_EPSILON) >> 5;
+        coduo_fp_round_to_i32_f64((double)biasedCoordinate +
+                                  LIGHT_VIS_GRID_ROUND_EPSILON) >> 5;
 
     biasedCoordinate =
         tr.viewParms.orientation.origin[2] - LIGHT_VIS_GRID_WORLD_MIN;
     centerGridZ =
-        (int32_t)lrint((double)biasedCoordinate -
-                       LIGHT_VIS_GRID_FLOOR_ADJUSTMENT) >> 6;
+        coduo_fp_round_to_i32_f64((double)biasedCoordinate -
+                                  LIGHT_VIS_GRID_FLOOR_ADJUSTMENT) >> 6;
 
     for (int32_t zOffset = -1; zOffset <= 1; ++zOffset) {
         const int32_t gridZ = centerGridZ + zOffset;
@@ -1036,7 +1051,9 @@ void R_PrecalcLightVisCachePoint(
     diskEntry->diffuseSunVisibility[0] = sampled.diffuseSunVisibility;
     diskEntry->visibleLightBits = sampled.visibleLightBits;
 
-    if (sampledLeaf->data.leaf.hasSunLight != qfalse) {
+    /* The sun test uses the trace target's leaf; the diffuse-sun samples
+     * below still use the sampled leaf. */
+    if (leaf->data.leaf.hasSunLight != qfalse) {
         for (tr.diffuseSunSteps = 2;
              tr.diffuseSunSteps <= 5;
              ++tr.diffuseSunSteps) {
@@ -1066,7 +1083,7 @@ void R_PrecalcLightVisCache(int32_t *checksum)
 
     if (tr.world->lightIndexCount == 0) {
         ri.Error(ERR_DROP,
-                 "cannot precalculate light vis cache; no lights compiled "
+                 "\x15" "cannot precalculate light vis cache; no lights compiled "
                  "into map '%s'\n",
                  tr.world->name);
     }
@@ -1075,7 +1092,7 @@ void R_PrecalcLightVisCache(int32_t *checksum)
     fileSize = ri.FS_ReadFile(filename, &fileBuffer);
     if (fileSize <= 0) {
         ri.Error(ERR_DROP,
-                 "light vis cache file '%s' is missing or empty\n",
+                 "\x15" "light vis cache file '%s' is missing or empty\n",
                  filename);
     }
 
@@ -1083,11 +1100,13 @@ void R_PrecalcLightVisCache(int32_t *checksum)
         (uint32_t)fileSize / sizeof(renderer_light_vis_history_entry_t);
     if ((uint32_t)fileSize %
             sizeof(renderer_light_vis_history_entry_t) != 0U) {
-        ri.Error(ERR_DROP, "light vis cache has funny size\n");
+        ri.Error(ERR_DROP, "\x15" "light vis cache has funny size\n");
     }
 
     savedDiffuseSunSteps = tr.diffuseSunSteps;
-    cache = ri.Hunk_AllocateTempMemory(
+    /* The cache is a zero-filled zone allocation; untouched entries stay empty
+     * in the saved lump. */
+    cache = ri.Z_Malloc(
         sizeof(renderer_light_vis_disk_entry_t) *
         R_LIGHT_VIS_BUCKET_COUNT * R_LIGHT_VIS_ENTRIES_PER_BUCKET);
 
@@ -1111,7 +1130,7 @@ void R_PrecalcLightVisCache(int32_t *checksum)
                   R_LIGHT_VIS_BUCKET_COUNT *
                   R_LIGHT_VIS_ENTRIES_PER_BUCKET),
         checksum);
-    ri.Hunk_FreeTempMemory(cache);
+    ri.Z_Free(cache);
 
     if (r_vc_compile->integer == 2)
         ri.Cmd_ExecuteText(EXEC_NOW, "quit");

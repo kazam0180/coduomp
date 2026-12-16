@@ -14,16 +14,16 @@ mnode_t *R_PointInLeaf(const vec3_t point)
     mnode_t *node;
 
     if (tr.world == NULL)
-        ri.Error(ERR_DROP, "R_PointInLeaf: bad model");
+        ri.Error(ERR_DROP, "\x15R_PointInLeaf: bad model");
 
     node = tr.world->nodes;
     while (node->contents == R_WORLD_NODE_NO_CELL) {
         const cplane_t *plane = node->data.node.plane;
-        const long double distance =
-            (((long double)point[2] * plane->normal[2] +
-              (long double)point[1] * plane->normal[1]) +
-             (long double)point[0] * plane->normal[0]) -
-            (long double)plane->dist;
+        const WIDE_FLOAT distance =
+            (((WIDE_FLOAT)point[2] * plane->normal[2] +
+              (WIDE_FLOAT)point[1] * plane->normal[1]) +
+             (WIDE_FLOAT)point[0] * plane->normal[0]) -
+            (WIDE_FLOAT)plane->dist;
         node = distance > 0.0f
                    ? node->data.node.children[0]
                    : node->data.node.children[1];

@@ -10,7 +10,7 @@
 #include "compat/coduo_native_x87.h"
 
 /*
- * CG_DrawObjectivePointers (0x3002fe70) — draw the HUD compass/objective markers.
+ * CG_DrawPlayerCompassPointers (0x3002fe70) — draw the HUD compass/objective markers.
  *
  * Name adjudication: the .mcode header's size-matched "ClientEndFrame" guess is
  * REJECTED. ClientEndFrame is a server per-frame bookkeeping routine that issues no
@@ -36,8 +36,8 @@
  * 182.04444885f = 65536/360 ANGLE2SHORT scale (0x3007bd60), 0.0054931640625f =
  * 360/65536 SHORT2ANGLE scale (0x3007bd5c), 0.0f (0x3007bcec), pi 3.14159274f
  * (0x3007bd88), 180.0f (0x3007bd50), and the double 43.75 (0x3007c1e8).
- * cgs_screenXScale/cgs_screenYScale (0x30447aa4/0x30447aa8) scale virtual-640x480 draw
- * coordinates to the real framebuffer. cg_refdef.vieworg (0x30487a90) is the view origin.
+ * cgs.screenXScale/cgs.screenYScale (0x30447aa4/0x30447aa8) scale virtual-640x480 draw
+ * coordinates to the real framebuffer. cg.refdef.vieworg (0x30487a90) is the view origin.
  */
 
 /* ANGLE2SHORT / SHORT2ANGLE scale factors (Quake3/CoD): a full turn maps to 65536
@@ -54,7 +54,7 @@ enum { OBJPTR_ANGLE2SHORT_MASK = 0xffff };
                                                          * 0x30030167 -- must stay unsuffixed) */
 #define OBJPTR_CENTER_BIAS       (160.0f)               /* 0x3007be90: vertical center bias */
 
-/* Icon direction-variant index passed to CG_GetObjectiveShaderForDir, chosen from the
+/* Icon direction-variant index passed to CG_ObjectiveIcon, chosen from the
  * objective's elevation delta (dz) relative to the view: level/up/down. Exact source
  * enum unproven; named by proven role. */
 enum {
@@ -63,10 +63,10 @@ enum {
     OBJPTR_DIR_DOWN  = 2  /* dz < cg_hudObjectiveMinHeight_vmCvar.value */
 };
 
-void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
+void CG_DrawPlayerCompassPointers(const rectDef_t *rect, const vec3_t color)
 {
     /* 0x3002fe7d: advance the smoothed compass reference yaw for this frame. */
-    CG_UpdateCompassOrientation();
+    CG_UpdateCompPointerOrientation();
 
     /* 0x3002fe82..0x3002fed7: compass ring center in virtual screen space, derived
      * from the HUD rect and the current slide fraction.
@@ -75,24 +75,24 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
      *   centerYBiased = centerY - (cg_hudCompassSize_vmCvar.value - 1.0f) * 160.0f
      * (the FSUBP at 0x3002fed5 subtracts the (slide-1)*160 term from centerY). */
     const float centerX = (float)(
-        (long double)cg_hudCompassSize_vmCvar.value *
-        (long double)rect->w * 0.5L + (long double)rect->x);
-    const long double centerYAnchor =
-        (long double)cg_hudCompassSize_vmCvar.value *
-        (long double)rect->h * 0.5L + (long double)rect->y;
-    const long double centerYSlide =
-        ((long double)cg_hudCompassSize_vmCvar.value - 1.0L) *
-        (long double)OBJPTR_CENTER_BIAS;
+        (WIDE_FLOAT)cg_hudCompassSize_vmCvar.value *
+        (WIDE_FLOAT)rect->w * 0.5L + (WIDE_FLOAT)rect->x);
+    const WIDE_FLOAT centerYAnchor =
+        (WIDE_FLOAT)cg_hudCompassSize_vmCvar.value *
+        (WIDE_FLOAT)rect->h * 0.5L + (WIDE_FLOAT)rect->y;
+    const WIDE_FLOAT centerYSlide =
+        ((WIDE_FLOAT)cg_hudCompassSize_vmCvar.value - 1.0L) *
+        (WIDE_FLOAT)OBJPTR_CENTER_BIAS;
     const float centerY = (float)(centerYAnchor - centerYSlide);
 
     /* 0x3002fe8b..0x3002feab: gate on the local player's animation state being valid
-     * (bgs.clientinfo[cg_snap->ps.psClientNum].infoValid != 0). ECX = cg_snap is
+     * (bgs.clientinfo[cg.snap->ps.psClientNum].infoValid != 0). ECX = cg.snap is
      * reloaded each iteration; the objectives array lives in the snapshot. */
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
-    const int32_t clientNum = cg_snap->ps.psClientNum;
+    const int32_t clientNum = cg.snap->ps.psClientNum;
     if ((uint32_t)clientNum >= (uint32_t)MAX_CLIENTS) {
         Com_Error(ERR_DROP,
-                  "\x15" "CG_DrawObjectivePointers: invalid client number %i",
+                  "\x15" "CG_DrawPlayerCompassPointers: invalid client number %i",
                   clientNum);
         return;
     }
@@ -104,7 +104,7 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
      * of the icon quad). */
 
     for (int i = 0; i < PLAYERSTATE_OBJECTIVE_COUNT; ++i) {
-        objective_t *obj = &cg_snap->ps.objectives[i];
+        objective_t *obj = &cg.snap->ps.objectives[i];
 
         /* 0x3002fef0..0x3002ff01: only "current" objectives are drawn. */
         if (obj->state != OBJECTIVE_STATE_CURRENT)
@@ -130,20 +130,20 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
         }
 
         /* 0x3002ff51..0x3002ffc3: the reference point the bearing/distance are measured
-         * from. Normally the view origin (cg_refdef.vieworg); when the local player is
+         * from. Normally the view origin (cg.refdef.vieworg); when the local player is
          * following another entity in first person (psEFlags bit 0x100000) and that
          * followed entity is valid, measure relative to the followed entity's position
          * from the same entity pool instead. */
         vec3_t dir;
-        if ((cg_snap->ps.entityStateFlags & EF_IN_VEHICLE) &&
-            cg_snap->ps.viewLockedEntityNum != ENTITYNUM_NONE) {
+        if ((cg.snap->ps.entityStateFlags & EF_IN_VEHICLE) &&
+            cg.snap->ps.viewLockedEntityNum != ENTITYNUM_NONE) {
             const int32_t followedEntityNum =
-                cg_snap->ps.viewLockedEntityNum;
+                cg.snap->ps.viewLockedEntityNum;
             /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
             if ((uint32_t)followedEntityNum >=
                 (uint32_t)MAX_GENTITIES) {
                 Com_Error(ERR_DROP,
-                          "\x15" "CG_DrawObjectivePointers: invalid "
+                          "\x15" "CG_DrawPlayerCompassPointers: invalid "
                           "view-lock entity %i",
                           followedEntityNum);
                 return;
@@ -154,33 +154,33 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
             dir[1] = objPos[1] - followed->lerpOrigin[1];
             dir[2] = objPos[2] - followed->lerpOrigin[2];
         } else {
-            dir[0] = objPos[0] - cg_refdef.vieworg[0]; /* 0x30487a90 */
-            dir[1] = objPos[1] - cg_refdef.vieworg[1]; /* 0x30487a94 */
-            dir[2] = objPos[2] - cg_refdef.vieworg[2]; /* 0x30487a98 */
+            dir[0] = objPos[0] - cg.refdef.vieworg[0]; /* 0x30487a90 */
+            dir[1] = objPos[1] - cg.refdef.vieworg[1]; /* 0x30487a94 */
+            dir[2] = objPos[2] - cg.refdef.vieworg[2]; /* 0x30487a98 */
         }
 
         /* 0x3002ffcb..0x3002fffc: screen-relative bearing. Take the world yaw of the
          * horizontal direction, subtract the compass reference yaw, fold through
          * ANGLE2SHORT (round + mask to 16 bits) then SHORT2ANGLE to normalize into
          * [0,360). vectoyaw reads dir[0],dir[1]. */
-        /* 0x3002ffcb CALL vectoyaw; 0x3002ffd0 FSUB cg_compassRefYaw; 0x3002ffd6
+        /* 0x3002ffcb CALL vectoyaw; 0x3002ffd0 FSUB cg.compassRefYaw; 0x3002ffd6
          * FMUL ANGLE2SHORT_SCALE; 0x3002ffdc CALL _ftol2 -- the whole product is one
          * 80-bit chain fed RAW to _ftol2, with NO intermediate store. Kept as a single
          * expression so no float rounding is inserted before the truncation (a `float
          * rawYaw` local would round the subtraction the DLL leaves in st(0)). */
         uint32_t shortAngle =
             (uint32_t)coduo_fp_to_i32_extended(
-                ((long double)vectoyaw(dir) -
-                 (long double)cg_compassRefYaw) *
-                (long double)OBJPTR_ANGLE2SHORT_SCALE)
+                ((WIDE_FLOAT)vectoyaw(dir) -
+                 (WIDE_FLOAT)cg.compassRefYaw) *
+                (WIDE_FLOAT)OBJPTR_ANGLE2SHORT_SCALE)
             & OBJPTR_ANGLE2SHORT_MASK;
         float bearingDeg = (float)(int32_t)shortAngle * OBJPTR_SHORT2ANGLE_SCALE;
 
         /* 0x30030000..0x30030028: horizontal distance to the objective, sqrt(dx^2+dy^2).
          * (The FADDP order is dy^2 + dx^2; the sum is identical.) */
         float distance = (float)coduomp_crt_sqrtl(
-            (long double)dir[1] * (long double)dir[1] +
-            (long double)dir[0] * (long double)dir[0]);
+            (WIDE_FLOAT)dir[1] * (WIDE_FLOAT)dir[1] +
+            (WIDE_FLOAT)dir[0] * (WIDE_FLOAT)dir[0]);
 
         /* 0x3003002c..0x300300c2: marker alpha, faded by distance. Near/full at
          * cg_objectivePointerNearDist (0x304219c8) and below; clamped to
@@ -203,12 +203,12 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
             float denom = farDist - nearDist; /* 0x3003007f (FLD far; FSUB near) */
             if (denom != 0.0f) /* 0x30030083..0x30030094 FUCOMPP guard */
                 alphaFrac = (float)(
-                    ((long double)distance - (long double)nearDist) /
-                    (long double)denom); /* 0x30030096..0x300300a4 */
+                    ((WIDE_FLOAT)distance - (WIDE_FLOAT)nearDist) /
+                    (WIDE_FLOAT)denom); /* 0x30030096..0x300300a4 */
             /* 0x300300a8: 1.0 - (1.0 - minAlpha) * alphaFrac. */
             drawColor[3] = (float)(1.0L -
-                (1.0L - (long double)minAlpha) *
-                (long double)alphaFrac);
+                (1.0L - (WIDE_FLOAT)minAlpha) *
+                (WIDE_FLOAT)alphaFrac);
         }
 
         /* 0x300300c2..0x3003014d: marker size scale, also distance-driven. At/above
@@ -227,12 +227,12 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
             float denom2 = nearDist - maxSizeDist; /* 0x300300f6..0x3003010a */
             if (denom2 != 0.0f) /* 0x3003010e..0x3003011f FUCOMPP guard */
                 sizeFrac = (float)(
-                    ((long double)nearDist - (long double)distance) /
-                    (long double)denom2); /* 0x30030121..0x3003012f */
+                    ((WIDE_FLOAT)nearDist - (WIDE_FLOAT)distance) /
+                    (WIDE_FLOAT)denom2); /* 0x30030121..0x3003012f */
             /* 0x30030133: 1.0 - (1.0 - maxSize) * sizeFrac. */
             size = (float)(1.0L -
-                (1.0L - (long double)maxSize) *
-                (long double)sizeFrac);
+                (1.0L - (WIDE_FLOAT)maxSize) *
+                (WIDE_FLOAT)sizeFrac);
         }
 
         /* 0x3003014d..0x3003016d: icon half-size in virtual pixels. The trailing
@@ -240,14 +240,14 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
          * chain widens to double before the single FSTP DWORD [0x14] @0x3003016d.
          * Do NOT narrow the constant to float -- the operand width is load-bearing. */
         float iconSize = (float)(
-            (long double)cg_hudCompassSize_vmCvar.value *
-            (long double)size * (long double)OBJPTR_ICON_SIZE_SCALE);
+            (WIDE_FLOAT)cg_hudCompassSize_vmCvar.value *
+            (WIDE_FLOAT)size * (WIDE_FLOAT)OBJPTR_ICON_SIZE_SCALE);
 
         /* 0x30030171..0x30030197: sin/cos of the bearing (converted to radians). The
          * FSINCOS leaves cos on top, sin below; the code stores cos then sin. */
         float bearingRad = (float)(
-            (long double)bearingDeg * (long double)OBJPTR_DEG2RAD_PI /
-            (long double)OBJPTR_DEG2RAD_180);
+            (WIDE_FLOAT)bearingDeg * (WIDE_FLOAT)OBJPTR_DEG2RAD_PI /
+            (WIDE_FLOAT)OBJPTR_DEG2RAD_180);
         float cosB, sinB;
         coduo_x87_sincosf(bearingRad, &sinB, &cosB);
 
@@ -258,11 +258,11 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
         float ringRadius = cg_hudCompassSize_vmCvar.value *
                            OBJPTR_RING_RADIUS_SCALE;
         float iconX = (float)(
-            ((long double)centerX - (long double)ringRadius * 0.5L) -
-            (long double)sinB * (long double)iconSize);
+            ((WIDE_FLOAT)centerX - (WIDE_FLOAT)ringRadius * 0.5L) -
+            (WIDE_FLOAT)sinB * (WIDE_FLOAT)iconSize);
         float iconY = (float)(
-            ((long double)centerY - (long double)ringRadius * 0.5L) -
-            (long double)cosB * (long double)iconSize);
+            ((WIDE_FLOAT)centerY - (WIDE_FLOAT)ringRadius * 0.5L) -
+            (WIDE_FLOAT)cosB * (WIDE_FLOAT)iconSize);
 
         /* 0x300301ef..0x3003022d: choose the icon direction variant from the elevation
          * delta dz, then resolve the shader.
@@ -280,7 +280,7 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
         } else {
             dir_variant = OBJPTR_DIR_LEVEL; /* 0x30030227..0x3003022b */
         }
-        qhandle_t shader = CG_GetObjectiveShaderForDir(dir_variant, obj->icon);
+        qhandle_t shader = CG_ObjectiveIcon(dir_variant, obj->icon);
 
         /* 0x30030235..0x3003023e: set the 2D draw color (trap 72) to the faded marker
          * color, then draw. */
@@ -289,10 +289,10 @@ void CG_DrawObjectivePointers(const rectDef_t *rect, const vec3_t color)
         /* 0x30030244..0x30030297: draw the icon quad, scaling the virtual-640x480
          * coordinates to the real framebuffer. Position uses iconX/iconY; the quad is
          * the full ring square (R x R). Texcoords are (s1,t1,s2,t2) = (0,0,1,1). */
-        trap_R_DrawStretchPic(CG_FloatBits(cgs_screenXScale * iconX),      /* x */
-                              CG_FloatBits(cgs_screenYScale * iconY),      /* y */
-                              CG_FloatBits(cgs_screenXScale * ringRadius), /* w */
-                              CG_FloatBits(cgs_screenYScale * ringRadius), /* h */
+        trap_R_DrawStretchPic(CG_FloatBits(cgs.screenXScale * iconX),      /* x */
+                              CG_FloatBits(cgs.screenYScale * iconY),      /* y */
+                              CG_FloatBits(cgs.screenXScale * ringRadius), /* w */
+                              CG_FloatBits(cgs.screenYScale * ringRadius), /* h */
                               CG_FloatBits(0.0f),                          /* s1 */
                               CG_FloatBits(0.0f),                          /* t1 */
                               CG_FloatBits(1.0f),                          /* s2 */

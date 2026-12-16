@@ -6,16 +6,16 @@
 // Source RVA: 0x3001c490
 void CG_AdjustFrom640Rect(float *x, float *y, float *w, float *h)
 {
-    *x *= cgs_screenXScale;
-    *y *= cgs_screenYScale;
-    *w *= cgs_screenXScale;
-    *h *= cgs_screenYScale;
+    *x *= cgs.screenXScale;
+    *y *= cgs.screenYScale;
+    *w *= cgs.screenXScale;
+    *h *= cgs.screenYScale;
 }
 
 void CG_FreeMarkPoly(markPoly_t *mark) /* 0x3002e450 */
 {
     if (mark->prevMark == 0)
-        Com_ErrorMessage("CG_FreeLocalEntity: not active");
+        CG_Error("CG_FreeLocalEntity: not active");
 
     mark->prevMark->nextMark = mark->nextMark;
     mark->nextMark->prevMark = mark->prevMark;
@@ -25,7 +25,7 @@ void CG_FreeMarkPoly(markPoly_t *mark) /* 0x3002e450 */
     cg_freeMarkPolys = mark;
 }
 
-void UI_ReportMemory(void) /* 0x3004ff30 */
+void String_Report(void) /* 0x3004ff30 */
 {
     enum { UI_POOL_BYTES = 0x20000 };
 

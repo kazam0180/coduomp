@@ -48,7 +48,7 @@
  *   0x30031e7f  TEST EBX,EBX ; JZ            -> DObj handle (trap 0xa5) must be nonzero
  *   0x30031ea2  TEST EAX,EAX ; JZ           -> tag world-matrix lookup must succeed
  *
- * entity = &cg_entities[cg_predictedPlayerState.viewLockedEntityNum] via IMUL 0x288 + base 0x3048c6e0
+ * entity = &cg_entities[cg.predictedPlayerState.viewLockedEntityNum] via IMUL 0x288 + base 0x3048c6e0
  * (cg_entities modeled through the existing centity_t view of that base array).
  *
  * ---- slidX float chain (0x30031ecc..0x30031ee5), the shared HUD slide idiom ----
@@ -68,7 +68,7 @@
  *
  * ---- draw sequence ----
  *   0x30031f34  trap_R_SetColor(color)                         (via wrapper 0x3003e0d0)
- *   0x30031f55  CG_DrawTurretTagQuad(&corners, slidX, rect[1],
+ *   0x30031f55  CG_DrawRotatedQuadPic(&corners, slidX, rect[1],
  *                    cg_turretTagShaderParams, angleResult, hShader)   (trap 0x4c)
  *   0x30031f5e  trap_R_SetColor(NULL)                          (reset draw color)
  */
@@ -82,13 +82,13 @@ void CG_DrawTankBarrel(const rectDef_t *rect, int32_t stateFilter,
                                const float *color)
 {
     /* 0x30031e20..0x30031e38: gate on the local predicted player's entityStateFlags. */
-    uint32_t flags = cg_predictedPlayerState.entityStateFlags;
+    uint32_t flags = cg.predictedPlayerState.entityStateFlags;
     if ((flags & EF_IN_VEHICLE) == 0)
         return;
     if ((flags & EF_VEHICLE_ALLOW_WEAPON) != 0)
         return;
 
-    int32_t entityNum = cg_predictedPlayerState.viewLockedEntityNum;
+    int32_t entityNum = cg.predictedPlayerState.viewLockedEntityNum;
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
     if ((uint32_t)entityNum >= (uint32_t)MAX_GENTITIES) {
         Com_Error(ERR_DROP,
@@ -107,8 +107,7 @@ void CG_DrawTankBarrel(const rectDef_t *rect, int32_t stateFilter,
 
     /* 0x30031e6b..0x30031e81: obtain the entity's live DObj handle from the engine
      * (trap 0xa5, one arg = currentState.number). A zero handle means no model. */
-    void *dobj = (void *)(intptr_t)cgame_syscall(
-        CG_DOBJ_GET_HANDLE, entity->currentState.number);
+    void *dobj = trap_GetDObj(entity->currentState.number);
     if (dobj == NULL)
         return;
 
@@ -132,18 +131,18 @@ void CG_DrawTankBarrel(const rectDef_t *rect, int32_t stateFilter,
     vec3_t tagAngles;
     Axis4ToAngles(&tagWorldMatrix, tagAngles);
 
-    /* 0x30031eb7..0x30031ec8: rotation term = AngleSubtract(cg_refdefViewAngles[1], the
+    /* 0x30031eb7..0x30031ec8: rotation term = AngleSubtract(cg.refdefViewAngles[1], the
      * tag yaw). MOV ECX,[ESP+0x18] loads tagAngles[1] (scratchA is based at
      * [ESP+0x14]=tagAngles[0], so [ESP+0x18] is +4), MOV EDX,[0x30487acc] loads
-     * cg_refdefViewAngles[1]; PUSH ECX; PUSH EDX gives the cgame argument order
-     * (a=cg_refdefViewAngles[1], b=tagAngles[1]). */
-    float angleResult = AngleSubtract(cg_refdefViewAngles[1], tagAngles[1]);
+     * cg.refdefViewAngles[1]; PUSH ECX; PUSH EDX gives the cgame argument order
+     * (a=cg.refdefViewAngles[1], b=tagAngles[1]). */
+    float angleResult = AngleSubtract(cg.refdefViewAngles[1], tagAngles[1]);
 
     /* 0x30031ecc..0x30031ee5: slid X, the shared HUD slide idiom, computed from
      * cg_hudCompassSize_vmCvar.value (0x3048c4a8), 1.0f (0x3007bce0), 112.0f (0x3007c1e0). */
     float slidX = (float)(
-        ((long double)cg_hudCompassSize_vmCvar.value - 1.0L) * 112.0L +
-        (long double)rect->x);
+        ((WIDE_FLOAT)cg_hudCompassSize_vmCvar.value - 1.0L) * 112.0L +
+        (WIDE_FLOAT)rect->x);
 
     /* 0x30031ee9..0x30031f30: build the icon quad's four {x,y} corner offsets from
      * the rect width (rect[2]) and height (rect[3]). 0.5f (0x3007bce8), 0.25f
@@ -153,10 +152,10 @@ void CG_DrawTankBarrel(const rectDef_t *rect, int32_t stateFilter,
      * In particular, FCHS precedes the stores of the negative lanes; rounding a
      * positive temporary to float first would differ under a directed x87
      * rounding mode. */
-    long double halfW = (long double)rect->w * (long double)0.5f;
-    long double quarterH = (long double)rect->h * (long double)0.25f;
-    long double threeQuarterH =
-        (long double)rect->h * (long double)0.75f;
+    WIDE_FLOAT halfW = (WIDE_FLOAT)rect->w * (WIDE_FLOAT)0.5f;
+    WIDE_FLOAT quarterH = (WIDE_FLOAT)rect->h * (WIDE_FLOAT)0.25f;
+    WIDE_FLOAT threeQuarterH =
+        (WIDE_FLOAT)rect->h * (WIDE_FLOAT)0.75f;
 
     float cornerOffsets[8];
     cornerOffsets[0] = (float)-halfW;         /* +0x18 (FST [ESP+0x2c]) */
@@ -176,7 +175,7 @@ void CG_DrawTankBarrel(const rectDef_t *rect, int32_t stateFilter,
      * (first pushed = deepest arg): hShader(arg0), angleResult, cg_turretTagShaderParams
      * (0x30071a3c), rect[1], slidX; EDX = &cornerOffsets. So the argument order is
      * (cornerOffsets, x=slidX, y=rect[1], shaderParams, rotOrScale=angleResult, hShader). */
-    CG_DrawTurretTagQuad(cornerOffsets, slidX, rect->y,
+    CG_DrawRotatedQuadPic(cornerOffsets, slidX, rect->y,
                          cg_turretTagShaderParams, angleResult, hShader);
 
     /* 0x30031f5a..0x30031f5e: reset the 2D draw color to opaque white

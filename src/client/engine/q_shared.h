@@ -2,6 +2,7 @@
 #define CODUOMP_Q_SHARED_H
 
 
+#include "compat/coduo_x87_eval.h"
 #include "compat/coduo_compiler.h"
 #include "compat/coduo_layout.h"
 #include <stddef.h>
@@ -256,8 +257,8 @@ void FS_Restart(int32_t checksumFeed);
 void FS_RefreshLookupCache(void);
 void SEH_UpdateLanguageInfo(void);
 void SEH_InitLanguage(void);
-int32_t SEH_UpdateCurrentLanguage(int32_t languageIndex);
-qboolean SEH_VerifyLanguageSelection(int32_t languageIndex);
+int32_t SEH_VerifyLanguageSelection(int32_t languageIndex);
+qboolean SEH_StringEd_SetLanguageStrings(int32_t languageIndex);
 char *FS_ShortOSFilePath(const char *filename);
 int32_t FS_FOpenFileByMode(const char *filename, int32_t *handle,
                            fsMode_t mode);
@@ -314,7 +315,7 @@ int32_t SEH_ReadCharFromString(
 qboolean Language_IsAsian(void);
 qboolean Language_UsesSpaces(void);
 void Com_NoiseInit(void);
-long double Com_NoiseGet4f(float x, float y, float z, float t);
+WIDE_FLOAT Com_NoiseGet4f(float x, float y, float z, float t);
 qboolean Sys_LowPhysicalMemory(void);
 void Sys_FreeFileList(char **list);
 #ifdef __cplusplus

@@ -28,22 +28,24 @@
 #include "client/cgame/client_recovered.h"
 
 /* rep-stosd count from the machine code: MOV ECX,0x18 at 0x300395a3 clears 24
- * dwords starting at 0x3048ae74 — i.e. the whole cg_damageDirIndicators[8] ring
+ * dwords starting at 0x3048ae74 — i.e. the whole cg.damageDirIndicators[8] ring
  * (8 slots * 3 dwords = 24 dwords = 0x60 bytes). The array is typed in globals.h;
  * the raw 24-dword count is retained here only as a cross-check on the STOSD. */
 
 void CG_MapRestart(qboolean restart)
 {
+    /* NOT_FROM_ORIGINAL_SOURCE: round restarts pause acquisition but preserve the selected player. */
+    coduomp_suspend_spectator_lock();
     /* if (cg_showmiss_vmCvar.integer) Com_PrintMessage("CG_MapRestart\n");
      *   MOV EAX,[cg_showmiss_vmCvar.integer]; CMP EAX,0(ESI); JZ; PUSH str; CALL Com_PrintMessage; ADD ESP,4. */
     if (cg_showmiss_vmCvar.integer != 0) {
         Com_PrintMessage("CG_MapRestart\n");
     }
 
-    /* if (cgs_localServer) { cgame_syscall(0xcc, 1); InitWeaponInfo(); }
-     *   CMP [cgs_localServer],0; JZ; PUSH 1; PUSH 0xcc; CALL *cgame_syscall; ADD ESP,8;
+    /* if (cgs.localServer) { cgame_syscall(0xcc, 1); InitWeaponInfo(); }
+     *   CMP [cgs.localServer],0; JZ; PUSH 1; PUSH 0xcc; CALL *cgame_syscall; ADD ESP,8;
      *   CALL 0x30010df0. */
-    if (cgs_localServer != 0) {
+    if (cgs.localServer != 0) {
         cgame_syscall(CG_FREE_WEAPON_INFO_MEMORY, 1);
         InitWeaponInfo();
     }
@@ -51,45 +53,45 @@ void CG_MapRestart(qboolean restart)
     /* Reset the center-print / weapon-select / fade-overlay timers and the
      * tracer-state pair to their idle values (ESI == 0 throughout; the -1 is the
      * explicit 0xffffffff immediate at 0x30039549). */
-    cg_centerPrintTime = 0;                     /* MOV [0x3048a9ac],ESI */
-    cg_weaponSelectTimeA = 0;          /* MOV [0x3048ae3c],ESI */
-    cg_overlayFadeDuration = 0;                 /* MOV [0x3048ae10],ESI */
-    cg_complaintClientNum = -1;                 /* MOV [0x3044caf4],-1 */
-    cg_complaintEndTime = 0;                    /* MOV [0x3044caf8],ESI */
+    cg.centerPrintTime = 0;                     /* MOV [0x3048a9ac],ESI */
+    cg.weaponSelectTimeA = 0;          /* MOV [0x3048ae3c],ESI */
+    cg.overlayFadeDuration = 0;                 /* MOV [0x3048ae10],ESI */
+    cgs.complaintClientNum = -1;                 /* MOV [0x3044caf4],-1 */
+    cgs.complaintEndTime = 0;                    /* MOV [0x3044caf8],ESI */
 
     /* Re-initialise the local-entity and mark-poly (decal) pools, then issue the
      * two post-init engine traps that always follow this pair in the reset paths. */
     CG_InitLocalEntities();                     /* CALL 0x3002a9e0 */
     CG_InitMarkPolys();                         /* CALL 0x3002e400 */
-    cgame_syscall(CG_FX_FREE_SYSTEM);                 /* PUSH 0xed; CALL *cgame_syscall */
+    trap_FX_FreeSystem();                 /* PUSH 0xed; CALL *cgame_syscall */
 
     /* Clear the vote-time / timeout-HUD-end-time state and re-arm the
      * add-scale-fade guard (0x304831bc <- 1) before the next batch of traps.
      * The two zeros go in via ESI; the whole [0xed .. 0xd7] push batch is cleaned
      * together (there is no ADD ESP between them — cgame_syscall is caller-cleaned
      * and the id-0xd7 site pushes ESI==0 as its single argument). */
-    cg_voteTime = 0;                            /* MOV [0x30447ca0],ESI */
-    cg_timeoutEndTime = 0;             /* MOV [0x30447fd0],ESI */
-    cg_initialSnapshotPending = 1;        /* MOV [0x304831bc],1 */
-    cgame_syscall(CG_MSS_STOP_SOUNDS, 0);              /* PUSH 0(ESI); PUSH 0xd7; CALL *cgame_syscall */
+    cgs.voteTime = 0;                            /* MOV [0x30447ca0],ESI */
+    cgs.timeoutEndTime = 0;             /* MOV [0x30447fd0],ESI */
+    cg.mapRestart = 1;        /* MOV [0x304831bc],1 */
+    trap_MSS_StopSounds(0);              /* PUSH 0(ESI); PUSH 0xd7; CALL *cgame_syscall */
     /* 0x30039590: re-register config-string 3's sound alias immediately after
      * the engine reset and submit its nonnegative time delta. */
-    CG_ConfigString3Modified();
+    CG_StartAmbient();
 
     /* Reset the sound-overlay pre-hint block (all refs=1, touched only here) and
      * zero the ejected-brass buffer array. EAX is 0 for all of these (XOR EAX,EAX
      * at 0x30039595); ESI is also 0. Order matches the machine code: two scalar
      * zeros, then the 24-dword rep-stosd of the brass buffer, then the trailing
      * scalar zeros of the same restart block. */
-    cg_shakeRestartLatch = 0;                   /* MOV [0x3048b5c4],ESI */
-    cg_damageFlashEndTime = 0;                  /* MOV [0x3048af0c],ESI */
+    cg.shakeRestartLatch = 0;                   /* MOV [0x3048b5c4],ESI */
+    cg.v_dmg_time = 0;                  /* MOV [0x3048af0c],ESI */
     /* REP STOSD: EAX=0, ECX=0x18, EDI=0x3048ae74 -> zero the whole
-     * cg_damageDirIndicators[8] ring (24 dwords == sizeof the array). */
-    memset(cg_damageDirIndicators, 0, sizeof(cg_damageDirIndicators));
-    memset(cg_weaponSelectSlotScale, 0, sizeof(cg_weaponSelectSlotScale));
-    cg_weaponSelectLastTime = 0;                /* MOV [0x3048ae70],ESI */
+     * cg.damageDirIndicators[8] ring (24 dwords == sizeof the array). */
+    memset(cg.damageDirIndicators, 0, sizeof(cg.damageDirIndicators));
+    memset(cg.weaponSelectSlotScale, 0, sizeof(cg.weaponSelectSlotScale));
+    cg.weaponSelectLastTime = 0;                /* MOV [0x3048ae70],ESI */
 
-    /* Force cg_thirdPerson=0 and cl_stance=0 (both value string "0" at 0x30076cc8)
+    /* Force cg.renderingThirdPerson=0 and cl_stance=0 (both value string "0" at 0x30076cc8)
      * via trap_Cvar_Set(name, value); the id-9 sites push (value, name, 9). */
     trap_Cvar_Set("cg_thirdPerson", "0");       /* PUSH "0"; PUSH "cg_thirdPerson"; PUSH 9 */
     trap_Cvar_Set("cl_stance", "0");            /* PUSH "0"; PUSH "cl_stance"; PUSH 9 */
@@ -105,17 +107,17 @@ void CG_MapRestart(qboolean restart)
         CG_CloseScriptMenu();                   /* CALL 0x3003a950 */
         CG_CloseScriptMenu();                   /* CALL 0x3003a950 (issued twice) */
         trap_Cvar_Set(ui_scriptMenuAllowResponseCvarName, "1"); /* value "1" @0x30077398 */
-        cgame_syscall(CG_MAP_RESTART_RESET_RENDERER);             /* PUSH 0x7e; CALL *cgame_syscall */
+        trap_MapRestartResetRenderer();             /* PUSH 0x7e; CALL *cgame_syscall */
     }
-    cgame_syscall(CG_MAP_RESTART_RESET_RENDERER);                 /* PUSH 0x7e; CALL *cgame_syscall (always) */
+    trap_MapRestartResetRenderer();                 /* PUSH 0x7e; CALL *cgame_syscall (always) */
 
-    /* If the scoreboard is up, clear it and latch cg_time as the fade start.
-     *   EAX = cg_scoreboardShowing; if (EAX) { ECX = cg_time;
-     *         cg_scoreboardShowing = 0; cg_scoreboardShowTime = ECX; } */
-    if (cg_scoreboardShowing != 0) {
-        int32_t now = coduo_int32_from_bits((uint32_t)cg_time);
-        cg_scoreboardShowing = qfalse;          /* MOV [0x3048a554],ESI */
-        cg_scoreboardShowTime = now;            /* MOV [0x3048a55c],ECX */
+    /* If the scoreboard is up, clear it and latch cg.time as the fade start.
+     *   EAX = cg.showScores; if (EAX) { ECX = cg.time;
+     *         cg.showScores = 0; cg.scoreFadeTime = ECX; } */
+    if (cg.showScores != 0) {
+        int32_t now = cg.time;
+        cg.showScores = qfalse;          /* MOV [0x3048a554],ESI */
+        cg.scoreFadeTime = now;            /* MOV [0x3048a55c],ECX */
     }
 
     /* Clear the objective text: trap_Cvar_Set("cg_objectiveText", "") — value is
@@ -123,29 +125,29 @@ void CG_MapRestart(qboolean restart)
     trap_Cvar_Set("cg_objectiveText", "");      /* PUSH ""; PUSH "cg_objectiveText"; PUSH 9 */
 
     /* If the predicted player currently holds a weapon, re-seed its XAnim tree.
-     *   EAX = cg_snap->ps.currentWeapon (+0xe4); if (EAX > 0 [signed, JLE]) {
+     *   EAX = cg.snap->ps.currentWeapon (+0xe4); if (EAX > 0 [signed, JLE]) {
      *       EBX = cgame_syscall(0xb5, cg_weaponInfos[EAX].viewDObjSelf);  // runtime tree
-     *       EAX = cg_snap->ps.currentWeapon;                                 // reloaded
+     *       EAX = cg.snap->ps.currentWeapon;                                 // reloaded
      *       CG_StopAllWeaponAnims(weaponIndex=EAX, animTree=EBX);  }
      * 0x30042a30 is CG_StopAllWeaponAnims (reconstructed body: IMUL 0x1c4 stride +
      * per-node trap-0x8f loop), NOT a sound refresh — it consumes the runtime
      * XAnim tree returned by trap 0xb5 in EBX. */
-    if (cg_snap->ps.currentWeapon > 0) {
-        int weapon = cg_snap->ps.currentWeapon;
+    if (cg.snap->ps.currentWeapon > 0) {
+        int weapon = cg.snap->ps.currentWeapon;
         /* IMUL EAX,0x1c4; MOV EAX,[EAX+0x30413580] -> cg_weaponInfos[weapon].viewDObjSelf. */
         intptr_t animTree = cgame_syscall(
             CG_DOBJ_GET_TREE,
             (intptr_t)cg_weaponInfos[weapon].viewDObjSelf);
         /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
         if (animTree != 0) {
-            CG_StopAllWeaponAnims(cg_snap->ps.currentWeapon, animTree);
+            CG_StopAllWeaponAnims(cg.snap->ps.currentWeapon, animTree);
         }
     }
 
     /* Tail call: the compiler unwinds the frame, writes the id 0xf8 into the
      * outgoing argument slot ([ESP+4]) and JMPs into *cgame_syscall so the trap's
      * return becomes this function's return. Modeled as the equivalent tail call. */
-    cgame_syscall(CG_SYNC_TIMES);                 /* MOV [ESP+4],0xf8; JMP *cgame_syscall */
+    trap_SyncTimes();                 /* MOV [ESP+4],0xf8; JMP *cgame_syscall */
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: reset transient demo presentation state around an
@@ -155,28 +157,28 @@ void cgame_compat_demo_rewind(int32_t processedSnapshotNum,
                               int32_t serverCommandSequence,
                               int32_t clientNum)
 {
-    cgame_syscall(CG_MSS_STOP_SOUNDS, 0);
-    cgame_syscall(CG_FX_FREE_SYSTEM);
-    cgame_syscall(CG_MAP_RESTART_RESET_RENDERER);
+    trap_MSS_StopSounds(0);
+    trap_FX_FreeSystem();
+    trap_MapRestartResetRenderer();
     CG_InitLocalEntities();
     CG_InitMarkPolys();
     if (cg_flameChunks != NULL)
         CG_ClearFlameChunks();
 
-    cgame_compat_reset_recovered_cg_state();
+    memset(&cg, 0, sizeof(cg));
     memset(cg_entities, 0, sizeof(cg_entities));
-    memset(cg_lagometerFrameSamples, 0,
-           sizeof(cg_lagometerFrameSamples));
-    memset(&cg_lagometer, 0, sizeof(cg_lagometer));
-    cg_lagometerFrameCount = 0;
+    memset(lagometer.frameSamples, 0,
+           sizeof(lagometer.frameSamples));
+    memset(&lagometer, 0, sizeof(lagometer));
+    lagometer.frameCount = 0;
     cg_effectTime = 0;
     cg_effectAnimTime = 0;
     cg_effectFrameTime = 0;
 
-    cg_clientNum = clientNum;
-    cg_processedSnapshotNum = processedSnapshotNum;
-    cgs_serverCommandSequence = serverCommandSequence;
-    cgame_syscall(CG_GET_GAME_STATE, (intptr_t)&cg_gameState);
+    cg.clientNum = clientNum;
+    cgs.processedSnapshotNum = processedSnapshotNum;
+    cgs.serverCommandSequence = serverCommandSequence;
+    trap_GetGameState(&cgs.gameState);
     CG_ParseServerinfo();
-    CG_SetConfigValues();
+    CG_ParseWolfinfo();
 }

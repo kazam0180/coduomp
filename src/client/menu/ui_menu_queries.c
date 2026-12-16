@@ -220,10 +220,11 @@ menuDef_t *Menu_GetAtPoint(int32_t x, int32_t y)
     while (index >= 0) {
         menuDef_t *menu = menuStack[index];
 
+        /* 0x3005b157..0x3005b17a: the far edges stay wide into FCOMP. */
         if (menu != NULL && pointX >= menu->window.rect.x &&
-            pointX <= menu->window.rect.x + menu->window.rect.w &&
+            (WIDE_FLOAT)pointX <= (WIDE_FLOAT)menu->window.rect.x + menu->window.rect.w &&
             pointY >= menu->window.rect.y &&
-            pointY <= menu->window.rect.y + menu->window.rect.h) {
+            (WIDE_FLOAT)pointY <= (WIDE_FLOAT)menu->window.rect.y + menu->window.rect.h) {
             return menu;
         }
         --index;

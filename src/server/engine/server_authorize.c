@@ -1,6 +1,7 @@
 #include "server_authorize.h"
 
 #include "qcommon/com_parse.h"
+#include "compat/crt/atoi_compat.h"
 #include "compat/coduo_int32_bits.h"
 #include "compat/crt/random_compat.h"
 #include "filesystem/filesystem.h"
@@ -226,7 +227,7 @@ void SV_AuthorizeIpPacket(netadr_t from)
         return;
     }
 
-    const int32_t challengeNumber = atoi(Cmd_Argv(1));
+    const int32_t challengeNumber = coduo_compat_atoi(Cmd_Argv(1));
     int32_t challengeIndex;
     for (challengeIndex = 0;
          challengeIndex < MAX_CHALLENGES;
@@ -263,7 +264,7 @@ void SV_AuthorizeIpPacket(netadr_t from)
     }
 
     if (Q_stricmp(response, "accept") == 0) {
-        challenge->numericGuid = atoi(Cmd_Argv(4));
+        challenge->numericGuid = coduo_compat_atoi(Cmd_Argv(4));
         if (SV_AuthorizeGuidOnBanList(challenge->numericGuid) != qfalse) {
             Com_Printf(
                 "rejected connection from permanently banned GUID %i\n",
@@ -342,11 +343,11 @@ qboolean SV_AuthorizeGuidRecentlySeen(int32_t guid)
         const serverAuthorizeGuidCacheEntry_t *const entry =
             &svs.authorizeGuidCache[slot];
         if (entry->numericGuid == guid) {
-            const long double age =
-                (long double)(svs.time - entry->cacheTime);
-            const long double duration =
-                (long double)sv_kickBanTime->value *
-                (long double)(float)
+            const WIDE_FLOAT age =
+                (WIDE_FLOAT)(svs.time - entry->cacheTime);
+            const WIDE_FLOAT duration =
+                (WIDE_FLOAT)sv_kickBanTime->value *
+                (WIDE_FLOAT)(float)
                     SERVER_AUTHORIZE_MILLISECONDS_PER_SECOND;
 
             /* Both originals retain the operands on x87 and accept equality
@@ -374,7 +375,7 @@ qboolean SV_AuthorizeGuidOnBanList(int32_t guid)
         if (token[0] == '\0') {
             break;
         }
-        if (atoi(token) == guid) {
+        if (coduo_compat_atoi(token) == guid) {
             found = qtrue;
             break;
         }

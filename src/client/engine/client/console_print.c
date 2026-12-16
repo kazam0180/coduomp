@@ -1,5 +1,6 @@
 #include "console.h"
 
+#include "compat/crt/ceil_compat.h"
 #include "../math/vector_math.h"
 #include "../platform/crt_boundary.h"
 #include "../platform/punkbuster_boundary.h"
@@ -51,10 +52,11 @@ static qboolean coduomp_console_add_encoded_cell(uint16_t cell)
 
 /* Source: CoDUOMP.exe 0x0040a360..0x0040a390.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_0040a360_0040a391.mcode.
- * Role name: the Mac traceback table has no separate symbol. The helper
- * appends one packed console metadata cell; MSVC inlines it into the two
- * retained CL_AddConsoleInfo functions below. */
-static void CL_AddConsoleInfoCell(uint8_t value, uint8_t tag)
+ * Name: same-module Mac symbol CL_AddConsoleInfoChar (Mac 0x1108f0), which
+ * packs (tag << 8) | value into one cell. The helper appends one packed
+ * console metadata cell; MSVC inlines it into the two retained
+ * CL_AddConsoleInfo functions below. */
+static void CL_AddConsoleInfoChar(uint8_t value, uint8_t tag)
 {
     const uint16_t cell =
         (uint16_t)(((uint16_t)tag << 8) | (uint16_t)value);
@@ -75,8 +77,8 @@ void CL_AddConsoleInfoColor(const vec3_t color,
         /* 0x0040a3a0..0x0040a454 leaves the float product live in x87 and
          * calls the MSVC _ftol2 helper, which truncates toward zero. */
         int32_t byteValue = coduo_fp_to_i32_extended(
-            (long double)color[component] *
-            (long double)CON_COLOR_COMPONENT_BYTE_MAX);
+            (WIDE_FLOAT)color[component] *
+            (WIDE_FLOAT)CON_COLOR_COMPONENT_BYTE_MAX);
 
         if (byteValue < 0)
             byteValue = 0;
@@ -85,17 +87,18 @@ void CL_AddConsoleInfoColor(const vec3_t color,
 
         const uint8_t tag =
             (uint8_t)(firstComponentTag + component);
-        CL_AddConsoleInfoCell((uint8_t)byteValue, tag);
+        CL_AddConsoleInfoChar((uint8_t)byteValue, tag);
     }
 }
 
 /* Source: CoDUOMP.exe 0x0040a4a0..0x0040a53e.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_0040a4a0_0040a53f.mcode.
- * Name and signature: exact same-module Mac symbol
- * CL_AddConsoleInfoChar. A negative initial color enables inline ^n color
- * changes and otherwise the caller-supplied color remains fixed. Newline and
- * carriage-return bytes are metadata separators and are not stored. */
-void CL_AddConsoleInfoChar(const char *text, int32_t initialColor)
+ * Role name: the Mac traceback table has no separate symbol for this string
+ * adder (Mac CL_AddConsoleInfoChar is the cell writer above). A negative
+ * initial color enables inline ^n color changes and otherwise the
+ * caller-supplied color remains fixed. Newline and carriage-return bytes are
+ * metadata separators and are not stored. */
+void CL_AddConsoleInfoString(const char *text, int32_t initialColor)
 {
     int32_t color =
         initialColor < 0 ? CON_DEFAULT_COLOR : initialColor;
@@ -115,8 +118,11 @@ void CL_AddConsoleInfoChar(const char *text, int32_t initialColor)
         if (character == '\n' || character == '\r')
             continue;
 
-        CL_AddConsoleInfoCell(
-            (uint8_t)character, (uint8_t)color);
+        /* 0x0040a512..0x0040a516 ORs the sign-extended byte over the color
+         * tag, so bytes at or above 0x80 replace the tag with 0xff. This looks
+         * like an original-source defect and is kept. */
+        (void)coduomp_console_add_encoded_cell((uint16_t)(
+            ((uint32_t)(uint8_t)color << 8) | (uint32_t)character));
     }
 }
 
@@ -142,9 +148,10 @@ int32_t CL_ConsolePrint_AddLine(
         const int32_t visibleLength = SEH_PrintStrlen(text);
         if (visibleLength > lineWidth) {
             const float visibleLengthFloat = (float)visibleLength;
-            const int32_t lineCount = (int32_t)ceil(
+            const int32_t lineCount = (int32_t)coduomp_crt_ceil(
                 (double)visibleLengthFloat / (double)lineWidth);
-            balancedLineWidth = (int32_t)rint(
+            /* The balanced width truncates toward zero. */
+            balancedLineWidth = (int32_t)(
                 (double)visibleLengthFloat / (double)lineCount);
         }
     }
@@ -178,8 +185,8 @@ int32_t CL_ConsolePrint_AddLine(
 
         ++cursor;
         if (character == '\n') {
+            /* An explicit newline does not mark the line as wrapped. */
             Con_Linefeed(destination, messageTime);
-            lineWrapped = qtrue;
             continue;
         }
         if (character == '\r') {
@@ -208,7 +215,7 @@ int32_t CL_ConsolePrint_AddLine(
             Con_Linefeed(destination, messageTime);
         } else {
             Con_UpdateNotifyLine(
-                CON_DEST_MINICONSOLE, qfalse, 0);
+                CON_DEST_MINICONSOLE, qfalse, messageTime);
         }
     }
 
@@ -328,8 +335,8 @@ void CL_DeathMessagePrint(
     if (attackerName[0] != '\0') {
         CL_AddConsoleInfoColor(attackerColor,
                                CON_DEATH_COLOR_FIRST_TAG);
-        CL_AddConsoleInfoChar(attackerName, CON_DEFAULT_COLOR);
-        CL_AddConsoleInfoChar(" ", CON_DEFAULT_COLOR);
+        CL_AddConsoleInfoString(attackerName, CON_DEFAULT_COLOR);
+        CL_AddConsoleInfoString(" ", CON_DEFAULT_COLOR);
     }
 
     CL_AddConsoleInfoColor(victimColor,
@@ -338,23 +345,23 @@ void CL_DeathMessagePrint(
     const uint16_t widthCell =
         (uint16_t)(
             (uint16_t)coduo_fp_to_i32_extended(
-                (long double)weaponIconWidth *
-                (long double)CON_DEATH_ICON_SIZE_SCALE) |
+                (WIDE_FLOAT)weaponIconWidth *
+                (WIDE_FLOAT)CON_DEATH_ICON_SIZE_SCALE) |
             CON_DEATH_ICON_WIDTH_TAG);
     (void)coduomp_console_add_encoded_cell(widthCell);
 
     const uint16_t heightCell =
         (uint16_t)(
             (uint16_t)coduo_fp_to_i32_extended(
-                (long double)weaponIconHeight *
-                (long double)CON_DEATH_ICON_SIZE_SCALE) |
+                (WIDE_FLOAT)weaponIconHeight *
+                (WIDE_FLOAT)CON_DEATH_ICON_SIZE_SCALE) |
             CON_DEATH_ICON_HEIGHT_TAG);
     (void)coduomp_console_add_encoded_cell(heightCell);
 
-    CL_AddConsoleInfoChar(victimName, CON_DEATH_VICTIM_NAME_TAG);
-    CL_AddConsoleInfoChar(" ", CON_DEFAULT_COLOR);
+    CL_AddConsoleInfoString(victimName, CON_DEATH_VICTIM_NAME_TAG);
+    CL_AddConsoleInfoString(" ", CON_DEFAULT_COLOR);
     CL_AddConsoleInfoColor(weaponColor, CON_DEATH_COLOR_FIRST_TAG);
-    CL_AddConsoleInfoChar(weaponName, CON_DEFAULT_COLOR);
+    CL_AddConsoleInfoString(weaponName, CON_DEFAULT_COLOR);
 
     if (destination != CON_DEST_MINICONSOLE) {
         Con_Linefeed(destination, messageTime);

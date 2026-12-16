@@ -208,7 +208,9 @@ void CL_Vsay_f(void)
  * Name and source-level token-pair selection: exact same-module Mac symbol
  * CL_PlayVoiceChat. The request text contains alternating voice-command token
  * pairs. Repeated identical vsay requests rotate among those pairs after the
- * original 250-millisecond coalescing delay. */
+ * original 250-millisecond coalescing delay. Every token read uses the
+ * inlined Com_ParseOnLine unget check (0x00410762, 0x004107f0, 0x00410830,
+ * 0x0041087e, 0x004108e9) before calling Com_ParseExt. */
 void CL_PlayVoiceChat(void)
 {
     char selectedCommand[sizeof(clc.voiceChatText)];
@@ -221,7 +223,7 @@ void CL_PlayVoiceChat(void)
     }
 
     cursor = clc.voiceChatText;
-    while (Com_ParseExt(&cursor, qfalse)[0] != '\0')
+    while (Com_ParseOnLine(&cursor)[0] != '\0')
         ++tokenCount;
 
     if ((tokenCount & 1) != 0)
@@ -234,12 +236,12 @@ void CL_PlayVoiceChat(void)
         for (int32_t pair = 0;
              pair < clc.voiceChatRepeatCount;
              ++pair) {
-            (void)Com_ParseExt(&cursor, qfalse);
-            (void)Com_ParseExt(&cursor, qfalse);
+            (void)Com_ParseOnLine(&cursor);
+            (void)Com_ParseOnLine(&cursor);
         }
 
         /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
-        const char *token = Com_ParseExt(&cursor, qfalse);
+        const char *token = Com_ParseOnLine(&cursor);
         size_t selectedLength = strlen(token);
 
         if (selectedLength > sizeof(selectedCommand) - 2u) {
@@ -247,7 +249,7 @@ void CL_PlayVoiceChat(void)
         } else {
             memcpy(selectedCommand, token, selectedLength);
             selectedCommand[selectedLength++] = ' ';
-            token = Com_ParseExt(&cursor, qfalse);
+            token = Com_ParseOnLine(&cursor);
             const size_t tokenLength = strlen(token);
 
             if (tokenLength > sizeof(selectedCommand) - selectedLength - 1u) {
@@ -273,6 +275,8 @@ void CL_PlayVoiceChat(void)
  * proves the complete 0x17bb34-byte clientActive_t extent. */
 void CL_ClearState(void)
 {
+    /* NOT_FROM_ORIGINAL_SOURCE: queued spectator input cannot cross connections. */
+    coduomp_reset_spectator_input_history();
     memset(&cl, 0, sizeof(cl));
 }
 
@@ -324,7 +328,7 @@ static void coduomp_client_teardown_server_mod(void)
     if (namespaceActive != qfalse)
         Com_WriteConfiguration();
     CL_ShutdownAll();
-    Hunk_ClearToStart();
+    Hunk_Clear();
     if (namespaceActive != qfalse &&
         coduomp_server_namespace_deactivate() == qfalse) {
         return;
@@ -797,9 +801,12 @@ void CL_RefPrintf(int32_t printLevel, const char *format, ...)
     va_list arguments;
 
     va_start(arguments, format);
-    /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
-    (void)vsnprintf(message, sizeof(message), format, arguments);
+    /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants.
+     * The retail body formats with the CRT vsprintf (0x00413adb); the shared
+     * adapter keeps its floating conversions within the bounded message. */
+    (void)coduo_crt_vsnprintf(message, sizeof(message) - 1, format, arguments);
     va_end(arguments);
+    message[sizeof(message) - 1] = '\0';
 
     switch (printLevel) {
     case R_PRINT_ALL:
@@ -853,7 +860,10 @@ void CG_DObjCalcPose(void *owner, struct DObj_s *obj,
  * scale to the integer hundredths consumed by UIVM_GET_FONT. */
 fontInfo_t *CL_GetFontInfo(int32_t fontHandle, float scale)
 {
-    const int32_t scaleHundredths = (int32_t)(scale * 100.0f);
+    /* Retail truncates the unstored x87 product with _ftol
+     * (0x00413f80..0x00413f8a). */
+    const int32_t scaleHundredths =
+        coduo_fp_to_i32_extended((WIDE_FLOAT)scale * 100.0f);
 
     return (fontInfo_t *)VM_Call(
         coduo_uiVm, UIVM_GET_FONT, fontHandle, scaleHundredths,
@@ -893,7 +903,7 @@ void CL_InitRef(void)
         .FS_FreeFileList = FS_FreeFileList,
         .FS_WriteFile = FS_WriteFile,
         .FS_FileExists = FS_FileExists,
-        .FS_FOpenFileRead = FS_FOpenFileRead,
+        .FS_FOpenFileByMode = FS_FOpenFileByMode,
         .FS_FCloseFile = FS_FCloseFile,
         .FS_Read = FS_Read,
         .FS_Write = FS_Write,
@@ -947,17 +957,17 @@ void set_cl_punkbuster(const char *value)
  * (nominally one third) after adding the height to itself. */
 void CL_DrawLogo(void)
 {
-    const int32_t elapsed = cls.realTime - cls.logoStartTime;
-    long double alpha;
+    const int32_t elapsed = cls.realtime - cls.logoStartTime;
+    WIDE_FLOAT alpha;
 
     if (elapsed < cls.logoFadeInDuration) {
-        alpha = (long double)elapsed /
-                (long double)cls.logoFadeInDuration;
+        alpha = (WIDE_FLOAT)elapsed /
+                (WIDE_FLOAT)cls.logoFadeInDuration;
     } else if (elapsed >
                cls.logoTotalDuration - cls.logoFadeOutDuration) {
         alpha =
-            (long double)(cls.logoTotalDuration - elapsed) /
-            (long double)cls.logoFadeOutDuration;
+            (WIDE_FLOAT)(cls.logoTotalDuration - elapsed) /
+            (WIDE_FLOAT)cls.logoFadeOutDuration;
     } else {
         alpha = 1.0f;
     }
@@ -974,11 +984,11 @@ void CL_DrawLogo(void)
     const float width = (float)cls.rendererConfig.vidWidth;
     const float height = (float)cls.rendererConfig.vidHeight;
     const float splitY = (float)(
-        ((long double)cls.rendererConfig.vidHeight +
-         (long double)cls.rendererConfig.vidHeight) *
-        (long double)0.3333333432674408f);
+        ((WIDE_FLOAT)cls.rendererConfig.vidHeight +
+         (WIDE_FLOAT)cls.rendererConfig.vidHeight) *
+        (WIDE_FLOAT)0.3333333432674408f);
     const float bottomHeight =
-        (float)((long double)height - (long double)splitY);
+        (float)((WIDE_FLOAT)height - (WIDE_FLOAT)splitY);
 
     rendererExports.SetColor(color);
     rendererExports.StretchPic(
@@ -1043,12 +1053,15 @@ void CL_PlayLogo_f(void)
     MSS_FadeAllSounds(1.0f, CL_LOGO_AUDIO_FADE_MSEC);
 
     const char *const imageName = Cmd_Argv(1);
+    /* Each atof result is scaled by 1000.0f on the x87 stack and rounded
+     * once to the float FastRound argument (0x004143dc..0x004143e5,
+     * 0x00414421..0x0041442a, 0x00414468..0x00414471). */
     cls.logoFadeInDuration = FastRound(
-        (float)(coduo_compat_atof(Cmd_Argv(2)) * 1000.0));
+        (float)((WIDE_FLOAT)coduo_compat_atof(Cmd_Argv(2)) * 1000.0f));
     const int32_t fullDuration = FastRound(
-        (float)(coduo_compat_atof(Cmd_Argv(3)) * 1000.0));
+        (float)((WIDE_FLOAT)coduo_compat_atof(Cmd_Argv(3)) * 1000.0f));
     cls.logoFadeOutDuration = FastRound(
-        (float)(coduo_compat_atof(Cmd_Argv(4)) * 1000.0));
+        (float)((WIDE_FLOAT)coduo_compat_atof(Cmd_Argv(4)) * 1000.0f));
     cls.logoTotalDuration =
         cls.logoFadeInDuration + fullDuration +
         cls.logoFadeOutDuration;
@@ -1057,14 +1070,14 @@ void CL_PlayLogo_f(void)
         va("%s1", imageName), CL_LOGO_SHADER_LOAD_MODE);
     cls.logoShaderBottom = rendererExports.RegisterShaderNoMip(
         va("%s2", imageName), CL_LOGO_SHADER_LOAD_MODE);
-    cls.logoStartTime = cls.realTime + CL_LOGO_START_DELAY_MSEC;
+    cls.logoStartTime = cls.realtime + CL_LOGO_START_DELAY_MSEC;
 }
 
 /* Source: CoDUOMP.exe 0x00411560..0x00411793.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_00411560_00411794.mcode.
  * Name and no-argument signature: exact same-module Mac symbol
  * CL_Vid_Restart_f. MSVC inlines CL_ResetPureClientAtServer,
- * FS_ClearPakReferences, CL_ShutdownRef, and much of Hunk_Clear into this
+ * FS_ClearPakReferences, CL_ShutdownRef, and much of Hunk_ClearToStart into this
  * range; the maintained source preserves those original subsystem boundaries.
  */
 void CL_Vid_Restart_f(void)
@@ -1091,21 +1104,22 @@ void CL_Vid_Restart_f(void)
     }
 
     Cvar_Set("com_expectedhunkusage", "-1");
-    MSS_StopSounds(MSS_STOP_ALL_SOUNDS);
+    MSS_StopSounds(MSS_STOP_PRESERVE_ROOM_EFFECTS);
     CL_ShutdownCGame();
     CL_ShutdownUI();
     CL_ShutdownRef();
     CL_ResetPureClientAtServer();
     FS_ClearPakReferences(qtrue);
-    Hunk_ClearToStart();
+    Hunk_Clear();
 
     (void)Cvar_Get(
         "cl_language", "0",
         CVAR_ARCHIVE | CVAR_LATCH);
     (void)Cvar_Get(
         "cl_languagetranslate", "1", CVAR_LATCH);
+    /* The shipped name is misspelt; this registers that cvar as shipped. */
     (void)Cvar_Get(
-        "fs_ignoreLocalized", "0",
+        "fs_ignoreLozalized", "0",
         CVAR_LATCH | CVAR_CHEAT);
 
     if (sv_running->integer == 0)
@@ -1357,7 +1371,7 @@ void CL_RequestAuthorization(void)
     }
 
     const cvar_t *const anonymous =
-        Cvar_Get("cl_anonymous", "", CVAR_SYSTEMINFO | CVAR_INIT);
+        Cvar_Get("cl_anonymous", "0", CVAR_SYSTEMINFO | CVAR_INIT);
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
     NET_OutOfBandPrint(
         NS_CLIENT, cls.cdAuthorizeAddress,
@@ -1379,13 +1393,14 @@ void CL_CheckForResend(void)
         return;
     }
 
-    if ((int32_t)((uint32_t)cls.realtime -
+    /* Retail 0x00411e9b reads cls.realTime (+0x124), not cls.realtime. */
+    if ((int32_t)((uint32_t)cls.realTime -
                   (uint32_t)clc.connectTime) <
         CL_CONNECT_RESEND_MSEC) {
         return;
     }
 
-    clc.connectTime = cls.realtime;
+    clc.connectTime = cls.realTime;
     clc.connectPacketCount = (int32_t)(
         (uint32_t)clc.connectPacketCount + 1u);
 
@@ -1410,8 +1425,9 @@ void CL_CheckForResend(void)
     }
 
     case CA_CHALLENGING: {
+        /* _ftol2 low dword (0x00411f58..0x00411f61). */
         const int32_t qport =
-            (int32_t)Cvar_VariableValue("net_qport");
+            coduo_fp_to_i32_extended(Cvar_VariableValue("net_qport"));
 
         char info[CL_CONNECT_PACKET_CAPACITY];
         Q_strncpyz(
@@ -1815,7 +1831,7 @@ void CL_Shutdown(void)
     Cmd_RemoveCommand("cubemapShot");
     Cmd_RemoveCommand("vsay");
 
-    (void)Cvar_Set2("cl_running", "", qtrue);
+    (void)Cvar_Set2("cl_running", "0", qtrue);
     cl_shutdownInProgress = qfalse;
     memset(&cls, 0, sizeof(cls));
 
@@ -1825,9 +1841,9 @@ void CL_Shutdown(void)
 /* Source: CoDUOMP.exe 0x004104d0..0x004105dc.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004104d0_004105dd.mcode.
  * Name and signature: exact same-module Mac symbol
- * CL_SetupForNewServerMap. This no-argument local-server transition is
- * distinct from CL_MapLoading(mapName, gameType) at 0x00416fc0. */
-void CL_SetupForNewServerMap(void)
+ * CL_MapLoading. This no-argument local-server transition is
+ * distinct from CL_SetupForNewServerMap(mapName, gameType) at 0x00416fc0. */
+void CL_MapLoading(void)
 {
     static const char localServerName[] = "localhost";
 
@@ -1868,8 +1884,8 @@ void CL_SetupForNewServerMap(void)
 /* Source: CoDUOMP.exe 0x00416fc0..0x00416ffa.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_00416fc0_00416ffb.mcode.
  * Name and register-carried arguments: exact same-module Mac symbol
- * CL_MapLoading plus the two original packet-reader call sites. */
-void CL_MapLoading(const char *mapName, const char *gameType)
+ * CL_SetupForNewServerMap plus the two original packet-reader call sites. */
+void CL_SetupForNewServerMap(const char *mapName, const char *gameType)
 {
     Com_Printf("Server changing map %s, gametype %s\n",
                mapName, gameType);

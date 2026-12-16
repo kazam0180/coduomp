@@ -102,6 +102,7 @@ enum {
     ROQ_FRAME_BUFFER_BYTES = 2097152,
     ROQ_FILE_BUFFER_BYTES = 65536,
     ROQ_CHUNK_HEADER_BYTES = 8,
+    ROQ_MAX_CHUNK_SIZE = 65536,
     ROQ_MAX_CHUNK_PAYLOAD_BYTES =
         ROQ_FILE_BUFFER_BYTES - ROQ_CHUNK_HEADER_BYTES,
     ROQ_QUAD_POINTER_CAPACITY = 32768,
@@ -402,15 +403,18 @@ void CIN_DrawCinematic(int32_t handle)
 
     if (cinematic->letterBox != qfalse) {
         const float barHeight = (float)(
-            (long double)cls.rendererConfig.vidHeight *
-            (long double)CIN_LETTERBOX_HEIGHT_FRACTION);
+            (WIDE_FLOAT)cls.rendererConfig.vidHeight *
+            (WIDE_FLOAT)CIN_LETTERBOX_HEIGHT_FRACTION);
         rendererExports.SetColor(colorBlack);
         rendererExports.StretchPic(
             0.0f, 0.0f, width, barHeight,
             0.0f, 0.0f, 0.0f, 0.0f, cls.whiteShader);
+        /* The lower bar origin subtracts on the x87 stack and is stored
+         * once (0x00408947..0x00408956). */
         rendererExports.StretchPic(
             0.0f,
-            (float)cls.rendererConfig.vidHeight - barHeight - 1.0f,
+            (float)((WIDE_FLOAT)(float)cls.rendererConfig.vidHeight -
+                    barHeight - 1.0f),
             width, barHeight + 1.0f,
             0.0f, 0.0f, 0.0f, 0.0f, cls.whiteShader);
     }
@@ -869,14 +873,16 @@ void ROQ_GenYUVTables(void)
 
     for (int32_t component = 0; component < 256; ++component) {
         const int32_t centered = component * 2 - 255;
-        roqUbTable[component] = (int32_t)(
-            (float)centered * ubCoefficient + 32.0f);
-        roqVrTable[component] = (int32_t)(
-            (float)centered * vrCoefficient + 32.0f);
-        roqUgTable[component] = (int32_t)(
-            (float)centered * ugCoefficient);
-        roqVgTable[component] = (int32_t)(
-            (float)centered * vgCoefficient + 32.0f);
+        /* Each product and rounding bias stays on the x87 stack until the
+         * _ftol truncation (0x004064a0..0x004064f8). */
+        roqUbTable[component] = coduo_fp_to_i32_extended(
+            (WIDE_FLOAT)centered * ubCoefficient + 32.0f);
+        roqVrTable[component] = coduo_fp_to_i32_extended(
+            (WIDE_FLOAT)centered * vrCoefficient + 32.0f);
+        roqUgTable[component] = coduo_fp_to_i32_extended(
+            (WIDE_FLOAT)centered * ugCoefficient);
+        roqVgTable[component] = coduo_fp_to_i32_extended(
+            (WIDE_FLOAT)centered * vgCoefficient + 32.0f);
         roqYyTable[component] = (component << 6) | (component >> 2);
     }
 }
@@ -1284,7 +1290,7 @@ void RoQ_init(void)
 {
     cinematic_t *const cinematic = &cinematics[currentCinematicHandle];
     int32_t scaledTime = CL_ScaledMilliseconds();
-    scaledTime = coduo_fp_to_i32_extended((long double)scaledTime * (long double)com_timescale->value);
+    scaledTime = coduo_fp_to_i32_extended((WIDE_FLOAT)scaledTime * (WIDE_FLOAT)com_timescale->value);
 
     cinematic->startTime = scaledTime;
     cinematic->currentTime = scaledTime;
@@ -1525,15 +1531,14 @@ void RoQInterrupt(void)
         cinematic->status = FMV_EOF;
         return;
     }
+    /* The staged read also takes the following chunk header. A file's last
+     * chunk has none, and the read after it transfers nothing; the original
+     * ignores the transfer count (0x004079cd..0x004079e8) and tests the end of
+     * the file after the read (0x00407a05). */
     const int32_t stagedByteCount =
         cinematic->chunkSize + ROQ_CHUNK_HEADER_BYTES;
-    if (FS_Read(roqFileBuffer, stagedByteCount, cinematic->fileHandle) !=
-        stagedByteCount) {
-        Com_Printf("WARNING: rejecting truncated RoQ chunk\n");
-        cinematic->looping = qfalse;
-        cinematic->status = FMV_EOF;
-        return;
-    }
+    const int32_t stagedBytesRead =
+        FS_Read(roqFileBuffer, stagedByteCount, cinematic->fileHandle);
 
     cinematic = &cinematics[currentCinematicHandle];
     if (cinematic->fileOffset >= cinematic->fileSize) {
@@ -1544,6 +1549,14 @@ void RoQInterrupt(void)
         } else {
             cinematic->status = FMV_EOF;
         }
+        return;
+    }
+
+    /* NOT_FROM_ORIGINAL_SOURCE: reject only a chunk payload that ends early. */
+    if (stagedBytesRead < cinematic->chunkSize) {
+        Com_Printf("WARNING: rejecting truncated RoQ chunk\n");
+        cinematic->looping = qfalse;
+        cinematic->status = FMV_EOF;
         return;
     }
 
@@ -1565,7 +1578,7 @@ void RoQInterrupt(void)
                     return;
                 setupQuad(0, 0);
                 int32_t scaledTime = CL_ScaledMilliseconds();
-                scaledTime = coduo_fp_to_i32_extended((long double)scaledTime * (long double)com_timescale->value);
+                scaledTime = coduo_fp_to_i32_extended((WIDE_FLOAT)scaledTime * (WIDE_FLOAT)com_timescale->value);
                 cinematic = &cinematics[currentCinematicHandle];
                 cinematic->currentTime = scaledTime;
                 cinematic->startTime = scaledTime;
@@ -1723,20 +1736,27 @@ void RoQInterrupt(void)
         cinematic->motionXOffset = (int8_t)chunkData[7];
         cinematic->motionYOffset = (int8_t)chunkData[6];
 
+        /* The header after a file's last chunk is whatever the staging buffer
+         * already held; a looping cinematic restarts through this branch
+         * (0x00407d54..0x00407d6e, 0x00407e2d..0x00407e6d, .rdata
+         * 0x00591f84). */
+        if ((uint32_t)cinematic->chunkSize > ROQ_MAX_CHUNK_SIZE ||
+            cinematic->chunkId == ROQ_FILE) {
+            Com_DPrintf("roq_size>65536||roq_id==0x1084 (roq_size=%i,roq_id=%i)\n",
+                        cinematic->chunkSize, cinematic->chunkId);
+            cinematic->status = FMV_EOF;
+            if (cinematic->looping != qfalse)
+                RoQReset();
+            return;
+        }
+        /* NOT_FROM_ORIGINAL_SOURCE: the next staged read of this payload and
+         * its following header would exceed the staging buffer. */
         if ((uint32_t)cinematic->chunkSize >
             ROQ_MAX_CHUNK_PAYLOAD_BYTES) {
             Com_Printf("WARNING: rejecting oversized RoQ chunk (%i bytes)\n",
                        cinematic->chunkSize);
             cinematic->looping = qfalse;
             cinematic->status = FMV_EOF;
-            return;
-        }
-        if (cinematic->chunkId == ROQ_FILE) {
-            Com_DPrintf("roq_id==0x1084 (roq_size=%i,roq_id=%i)\n",
-                        cinematic->chunkSize, cinematic->chunkId);
-            cinematic->status = FMV_EOF;
-            if (cinematic->looping != qfalse)
-                RoQReset();
             return;
         }
 

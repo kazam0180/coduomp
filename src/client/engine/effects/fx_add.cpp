@@ -67,16 +67,16 @@ bool coduomp_fx_resolve_channel_time(int32_t lerpFlags,
     const int32_t mode = lerpFlags & modeMask;
     if (mode == cosineMode) {
         *channelTime = static_cast<float>(
-            static_cast<long double>(parameter) *
-            static_cast<long double>(cosineTimeScale));
+            static_cast<WIDE_FLOAT>(parameter) *
+            static_cast<WIDE_FLOAT>(cosineTimeScale));
         return true;
     }
     if (mode != 0) {
         *channelTime = static_cast<float>(
-            static_cast<long double>(lifetime) *
-                static_cast<long double>(parameter) *
-                static_cast<long double>(percentTimeScale) +
-            static_cast<long double>(fxCurrentTime));
+            static_cast<WIDE_FLOAT>(lifetime) *
+                static_cast<WIDE_FLOAT>(parameter) *
+                static_cast<WIDE_FLOAT>(percentTimeScale) +
+            static_cast<WIDE_FLOAT>(fxCurrentTime));
         return true;
     }
     if ((lerpFlags & lerpBit) != 0) {
@@ -651,13 +651,13 @@ CEmitter *FX_AddEmitter(
 
     /* Exact float32 rand scale at 0x005b9b68 (0x38000000). The Windows x87
      * expression keeps intermediates wider until the final float store. */
-    constexpr long double randomUnit = 3.0517578125e-05L;
-    const long double randomSigned =
-        static_cast<long double>(coduo_crt_rand()) * randomUnit * 2.0L -
+    constexpr WIDE_FLOAT randomUnit = 3.0517578125e-05L;
+    const WIDE_FLOAT randomSigned =
+        static_cast<WIDE_FLOAT>(coduo_crt_rand()) * randomUnit * 2.0L -
         1.0L;
     emitter->currentDensity = static_cast<float>(
-        randomSigned * static_cast<long double>(variance) +
-        static_cast<long double>(density));
+        randomSigned * static_cast<WIDE_FLOAT>(variance) +
+        static_cast<WIDE_FLOAT>(density));
 
     FX_AddPrimitive(&effect, lifetime);
     return emitter;
@@ -801,7 +801,11 @@ COrientedParticle *FX_AddOrientedParticle(
     if (!nonUniformScale) {
         particle->SetSize2Start(sizeStart);
         particle->SetSize2End(sizeEnd);
-        if (sizeTimeSet) {
+        /* Unlike FX_AddParticle, the oriented factory mirrors only a
+         * mode-derived size time into size2Time; the direct lerp-bit time
+         * stays in sizeTime alone (0x004b1d80..0x004b1d95). */
+        if (sizeTimeSet &&
+            (lerpFlags & FX_PARTICLE_SIZE_MODE_MASK) != 0) {
             particle->SetSize2Time(particle->sizeTime);
         }
         lerpFlags &= ~FX_PARTICLE_SIZE2_GROUP_MASK;

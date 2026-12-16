@@ -468,7 +468,9 @@ static void game_compat_script_validate_localized_string(uint32_t index, const c
     for (uint32_t charIndex = 0; text[charIndex] != '\0'; charIndex++) {
         int ch = text[charIndex];
 
-        if (isalnum(coduo_ctype_signed_byte_arg(ch)) == 0 && ch != '_') {
+        /* Windows game 0x36800..0x3680f: sign-extended byte to the module
+         * CRT isalnum (0x5a3a5), C-locale table. */
+        if (coduo_crt_isalnum(ch) == 0 && ch != '_') {
             Scr_ParamError(
                 index,
                 va("Illegal localized string reference: %s (must contain only alpha-numeric characters and underscores",
@@ -495,7 +497,8 @@ static qboolean game_compat_script_plain_string_has_letters(uint32_t index,
                               (int)text[charIndex]));
         }
 
-        if (isalpha(coduo_ctype_signed_byte_arg(ch)) != 0) {
+        /* Windows game 0x369e1..0x369f0: module CRT isalpha (0x5a205). */
+        if (coduo_crt_isalpha(ch) != 0) {
             if (!hasLetters && g_languagewarnings.integer != 0) {
                 if (g_languagewarningsaserrors.integer == 0) {
                     Com_Printf(
@@ -3418,8 +3421,8 @@ static void Scr_SetFog(const char *caller, float nearDistance,
                 (double)red,
                 (double)green,
                 (double)blue,
-                (double)((long double)transitionSeconds *
-                         (long double)SCRIPT_SECONDS_TO_MILLISECONDS)));
+                (double)((WIDE_FLOAT)transitionSeconds *
+                         (WIDE_FLOAT)SCRIPT_SECONDS_TO_MILLISECONDS)));
 }
 
 /* VERIFIED_DECOMPILER(0x6ce1e, 7ce1e_script_func_setcullfog.c, VERIFY-SCRIPT-BUILTINS-FX-TEAM-2026-06-17): DATAFLOW_VERIFIED; count error fallthrough, six float reads, density constant, and Scr_SetFog argument order checked against current decompiler output. */
@@ -3698,8 +3701,8 @@ void script_func_getteamplayersalive(void)
 static int game_compat_script_biased_seconds_to_milliseconds(float seconds)
 {
     return Script_BiasedRoundToInt(
-        (float)((long double)SCRIPT_SECONDS_TO_MILLISECONDS *
-                (long double)seconds));
+        (float)((WIDE_FLOAT)SCRIPT_SECONDS_TO_MILLISECONDS *
+                (WIDE_FLOAT)seconds));
 }
 
 /* VERIFIED_DECOMPILER(0x6d8dd, 7d8dd_script_func_earthquake.c, VERIFY-SCRIPT-BUILTINS-EARTHQUAKE-ADMIN-2026-06-17): DATAFLOW_VERIFIED; float/second-to-ms parameter order, temp-event type 201, angles2 earthquake offsets +0x68/+0x70/+0x6c, and void return checked against current decompiler output. */
@@ -3732,7 +3735,8 @@ static int game_compat_script_shellshock_index(const char *name)
          index++) {
         trap_GetConfigstring(SCRIPT_SHELLSHOCK_CONFIGSTRING_BASE + index,
                              config, sizeof(config));
-        if (strcasecmp(config, name) == 0) {
+        /* Windows game 0x3c7ff: module CRT _stricmp (0x670f5). */
+        if (coduo_crt_stricmp(config, name) == 0) {
             return index;
         }
     }
@@ -3765,8 +3769,8 @@ void GScr_ShellShock(uint32_t scriptObject)
          * intermediate float store), then one rounding to double at the
          * vararg slot. */
         Scr_ParamError(1, va(SCRIPT_SHELLSHOCK_DURATION_ERROR,
-                             (double)((long double)duration *
-                                      (long double)
+                             (double)((WIDE_FLOAT)duration *
+                                      (WIDE_FLOAT)
                                           SCRIPT_SHELLSHOCK_SECONDS_PER_MS)));
     }
 
@@ -4908,7 +4912,9 @@ char *Script_LowercaseString(char *value)
 
     if (value != NULL) {
         while (*value != '\0') {
-            *value = (char)tolower(coduo_ctype_signed_byte_arg(*value));
+            /* Windows game 0x3d5cd calls the module CRT _strlwr (0x69b36):
+             * C-locale 'A'..'Z' folding in place. */
+            *value = (char)coduo_crt_tolower(*value);
             value++;
         }
         result = value;

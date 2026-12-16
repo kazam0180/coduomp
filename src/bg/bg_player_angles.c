@@ -37,7 +37,7 @@ static float bg_compat_quantize_angle_add(float left, float right)
     int32_t packed;
 
     packed = coduo_fp_to_i32_extended(
-        ((long double)left + (long double)right) * angleToShort);
+        ((WIDE_FLOAT)left + (WIDE_FLOAT)right) * angleToShort);
     return (float)((double)(packed & BG_SWING_ANGLE_MASK) * shortToAngle);
 }
 
@@ -49,7 +49,7 @@ static float bg_compat_quantize_angle_subtract(float left, float right)
     int32_t packed;
 
     packed = coduo_fp_to_i32_extended(
-        ((long double)left - (long double)right) * angleToShort);
+        ((WIDE_FLOAT)left - (WIDE_FLOAT)right) * angleToShort);
     return (float)((double)(packed & BG_SWING_ANGLE_MASK) * shortToAngle);
 }
 
@@ -254,8 +254,8 @@ void BG_PlayerAngles(const entityState_t *entity, clientInfo_t *clientInfo)
             viewPitch = bg_compat_player_angle_subtract_multiply(
                 viewPitch, 360.0f, 0.6f);
         } else {
-            viewPitch = bg_compat_player_angle_multiply_add(
-                viewPitch, 0.6f, 0.0f);
+            /* Windows scales the pitch without a zero addend (0x30004824). */
+            viewPitch = (float)((double)viewPitch * 0.6f);
         }
     }
 

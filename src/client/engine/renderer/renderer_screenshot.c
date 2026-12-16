@@ -4,6 +4,9 @@
 #include "gl_state.h"
 #include "output_gamma_compat.h"
 #include "platform_gamma.h"
+#include "compat/coduo_fp_conversion.h"
+#include "compat/coduo_native_x87.h"
+#include "compat/crt/asin_compat.h"
 #include "../math/vector_math.h"
 #include "qcommon/com_sprintf.h"
 
@@ -314,8 +317,8 @@ void R_ScreenShotJPEG_f(void)
  * scaled sample coordinates; ordinary C casts preserve that truncation. */
 void R_LevelShot(void)
 {
-    long double xScale;
-    long double yScale;
+    WIDE_FLOAT xScale;
+    WIDE_FLOAT yScale;
     char fileName[R_SCREENSHOT_PATH_SIZE];
     uint8_t *source;
     uint8_t *tga;
@@ -350,10 +353,10 @@ void R_LevelShot(void)
         qglReadBuffer(GL_BACK);
     }
 
-    xScale = (long double)glConfig.vidWidth *
-             (long double)0.001953125f; /* 1 / 512 */
-    yScale = (long double)glConfig.vidHeight *
-             (long double)0.0026041667442768812f; /* 1 / 384 */
+    xScale = (WIDE_FLOAT)glConfig.vidWidth *
+             (WIDE_FLOAT)0.001953125f; /* 1 / 512 */
+    yScale = (WIDE_FLOAT)glConfig.vidHeight *
+             (WIDE_FLOAT)0.0026041667442768812f; /* 1 / 384 */
 
     destination = tga + TGA_HEADER_SIZE;
     for (outputY = 0;
@@ -377,10 +380,10 @@ void R_LevelShot(void)
                      ++sampleX) {
                     const int32_t sourceX =
                         (int32_t)(
-                            (long double)(outputX + sampleX) * xScale);
+                            (WIDE_FLOAT)(outputX + sampleX) * xScale);
                     const int32_t sourceY =
                         (int32_t)(
-                            (long double)(outputY + sampleY) * yScale);
+                            (WIDE_FLOAT)(outputY + sampleY) * yScale);
                     const uint32_t sourcePixel =
                         (uint32_t)sourceY *
                             (uint32_t)glConfig.vidWidth +
@@ -427,8 +430,8 @@ void R_SaveGameShot(const char *name)
     uint8_t *source;
     uint8_t *output;
     uint8_t *destination;
-    long double xScale;
-    long double yScale;
+    WIDE_FLOAT xScale;
+    WIDE_FLOAT yScale;
     int32_t outputX;
     int32_t outputY;
 
@@ -458,10 +461,10 @@ void R_SaveGameShot(const char *name)
     }
 
     output = ri.Hunk_AllocateTempMemory(R_SAVEGAME_PIXEL_BYTES);
-    xScale = (long double)glConfig.vidWidth *
-             (long double)0.00048828125f; /* 1 / 2048 */
-    yScale = (long double)glConfig.vidHeight *
-             (long double)0.0006510416860692203f; /* 1 / 1536 */
+    xScale = (WIDE_FLOAT)glConfig.vidWidth *
+             (WIDE_FLOAT)0.00048828125f; /* 1 / 2048 */
+    yScale = (WIDE_FLOAT)glConfig.vidHeight *
+             (WIDE_FLOAT)0.0006510416860692203f; /* 1 / 1536 */
 
     destination = output;
     for (outputY = 0;
@@ -485,10 +488,10 @@ void R_SaveGameShot(const char *name)
                      ++sampleX) {
                     const int32_t sourceX =
                         (int32_t)(
-                            (long double)(outputX + sampleX) * xScale);
+                            (WIDE_FLOAT)(outputX + sampleX) * xScale);
                     const int32_t sourceY =
                         (int32_t)(
-                            (long double)(outputY + sampleY) * yScale);
+                            (WIDE_FLOAT)(outputY + sampleY) * yScale);
                     const uint32_t sourcePixel =
                         (uint32_t)sourceY *
                             (uint32_t)glConfig.vidWidth +
@@ -617,8 +620,8 @@ void RE_CubemapShot(const char *fileName, int32_t faceSize,
             const int32_t x = column - halfSize;
             /* 0x4c2426..0x4c245e uses the retained x87 sum for direction X,
              * then reloads its float copy for direction Y and Z. */
-            const long double xCoordinateRaw =
-                (long double)x + 0.5L;
+            const WIDE_FLOAT xCoordinateRaw =
+                (WIDE_FLOAT)x + 0.5L;
             const float xCoordinate =
                 (float)xCoordinateRaw;
             const uint32_t sourcePixelIndex =
@@ -630,56 +633,63 @@ void RE_CubemapShot(const char *fileName, int32_t faceSize,
                                  R_CUBEMAP_BYTES_PER_SOURCE_PIXEL;
             vec3_t direction;
             double incidentAngle;
-            double refractedAngle;
-            double angleDifference;
+            WIDE_FLOAT refractedAngle;
+            WIDE_FLOAT angleDifference;
             double angleSum;
-            double sPolarized;
-            double pPolarized;
-            float reflectionFactor;
+            WIDE_FLOAT sPolarized;
+            WIDE_FLOAT pPolarized;
+            WIDE_FLOAT reflectionFactor;
             float scaledAlpha;
             int32_t component;
 
             for (component = 0; component < 3; ++component) {
-                const long double componentX =
+                const WIDE_FLOAT componentX =
                     component == 0
                         ? xCoordinateRaw
-                        : (long double)xCoordinate;
+                        : (WIDE_FLOAT)xCoordinate;
                 direction[component] = (float)(
-                    (long double)faceAxes[face][0][component] *
-                        (long double)faceDistance +
-                    (long double)faceAxes[face][1][component] *
+                    (WIDE_FLOAT)faceAxes[face][0][component] *
+                        (WIDE_FLOAT)faceDistance +
+                    (WIDE_FLOAT)faceAxes[face][1][component] *
                         componentX +
-                    (long double)faceAxes[face][2][component] *
-                        (long double)yCoordinate);
+                    (WIDE_FLOAT)faceAxes[face][2][component] *
+                        (WIDE_FLOAT)yCoordinate);
             }
             (void)VectorNormalize(direction);
 
             if (direction[2] > 0.0f) {
                 /* 0x4c24a2..0x4c24cc stores the acos result as double but
-                 * feeds the retained x87 value directly to FSIN. */
-                const long double incidentAngleRaw =
-                    acosl((long double)direction[2]);
+                 * feeds the retained x87 value directly to FSIN. Both acos
+                 * calls and the asin call at 0x4c24ce enter the CRT. */
+                const WIDE_FLOAT incidentAngleRaw =
+                    coduomp_crt_acosl((double)direction[2]);
                 incidentAngle = (double)incidentAngleRaw;
-                refractedAngle = (double)asinl(
-                    ((long double)fresnelN0 /
-                     (long double)fresnelN1) *
-                    sinl(incidentAngleRaw));
+                refractedAngle = coduomp_crt_asinl((double)(
+                    ((WIDE_FLOAT)fresnelN0 /
+                     (WIDE_FLOAT)fresnelN1) *
+                    coduo_x87_sinl(incidentAngleRaw)));
             } else {
-                const long double incidentAngleRaw =
-                    acosl(-(long double)direction[2]);
+                const WIDE_FLOAT incidentAngleRaw =
+                    coduomp_crt_acosl(-(double)direction[2]);
                 incidentAngle = (double)incidentAngleRaw;
-                refractedAngle = (double)asinl(
-                    ((long double)fresnelN1 /
-                     (long double)fresnelN0) *
-                    sinl(incidentAngleRaw));
+                refractedAngle = coduomp_crt_asinl((double)(
+                    ((WIDE_FLOAT)fresnelN1 /
+                     (WIDE_FLOAT)fresnelN0) *
+                    coduo_x87_sinl(incidentAngleRaw)));
             }
 
-            angleDifference = incidentAngle - refractedAngle;
-            angleSum = incidentAngle + refractedAngle;
-            sPolarized = sin(angleDifference) / sin(angleSum);
-            pPolarized = tan(angleDifference) / tan(angleSum);
-            reflectionFactor = (float)(
-                0.5 * (sPolarized * sPolarized + pPolarized * pPolarized));
+            /* 0x4c24d3..0x4c2516 stores only the angle sum as double; the
+             * asin result, angle difference, inline FSIN/FPTAN quotients and
+             * reflection factor stay on the x87 stack through the clamp and
+             * the 255.0f scale stored at 0x4c255c. */
+            angleSum = (double)((WIDE_FLOAT)incidentAngle + refractedAngle);
+            angleDifference = (WIDE_FLOAT)incidentAngle - refractedAngle;
+            sPolarized = coduo_x87_sinl(angleDifference) /
+                         coduo_x87_sinl((WIDE_FLOAT)angleSum);
+            pPolarized = coduo_x87_tanl(angleDifference) /
+                         coduo_x87_tanl((WIDE_FLOAT)angleSum);
+            reflectionFactor =
+                (pPolarized * pPolarized + sPolarized * sPolarized) * 0.5;
             if (reflectionFactor < 0.0f)
                 reflectionFactor = 0.0f;
             else if (reflectionFactor > 1.0f)
@@ -688,8 +698,10 @@ void RE_CubemapShot(const char *fileName, int32_t faceSize,
             destination[0] = sourcePixel[2];
             destination[1] = sourcePixel[1];
             destination[2] = sourcePixel[0];
-            scaledAlpha = reflectionFactor * 255.0f;
-            destination[3] = (uint8_t)lrint(
+            scaledAlpha = (float)(reflectionFactor * 255.0f);
+            /* 0x004c2568..0x004c2577: binary64 bias add, FISTP m32 under
+             * round-to-nearest, then the low byte is stored. */
+            destination[3] = (uint8_t)coduo_fp_round_to_i32_f64(
                 (double)scaledAlpha + 9.31322574615478515625e-10);
             destination += R_CUBEMAP_BYTES_PER_OUTPUT_PIXEL;
         }
@@ -782,73 +794,108 @@ void RE_CubemapWaterShot(const char *fileName, int32_t faceSize,
 
         for (column = 0; column < faceSize; ++column) {
             const int32_t x = column - halfSize;
-            const long double xCoordinateRaw =
-                (long double)x + 0.5L;
-            const float xCoordinate =
-                (float)xCoordinateRaw;
+            const float xCoordinate = (float)x + 0.5f;
             const renderer_light_t *sunLight = tr.world->sunLight;
             vec3_t direction;
             vec3_t color;
             float height;
             int32_t component;
 
-            for (component = 0; component < 3; ++component) {
-                const long double componentX =
-                    component == 0
-                        ? xCoordinateRaw
-                        : (long double)xCoordinate;
-                direction[component] = (float)(
-                    (long double)faceAxes[face][0][component] *
-                        (long double)faceDistance +
-                    (long double)faceAxes[face][1][component] *
-                        componentX +
-                    (long double)faceAxes[face][2][component] *
-                        (long double)yCoordinate);
-            }
+            /* 0x004c2943..0x004c2a8a: the face-distance and row products are
+             * stored as floats; the X partial sum is stored, while the Y and
+             * Z partial sums stay on the x87 stack into the row-product add. */
+            const float distanceProducts[3] = {
+                faceAxes[face][0][0] * faceDistance,
+                faceAxes[face][0][1] * faceDistance,
+                faceAxes[face][0][2] * faceDistance
+            };
+            const float rowProducts[3] = {
+                faceAxes[face][2][0] * yCoordinate,
+                faceAxes[face][2][1] * yCoordinate,
+                faceAxes[face][2][2] * yCoordinate
+            };
+            const float partialX = (float)(
+                (WIDE_FLOAT)xCoordinate * faceAxes[face][1][0] +
+                distanceProducts[0]);
+            const WIDE_FLOAT partialY =
+                (WIDE_FLOAT)xCoordinate * faceAxes[face][1][1] +
+                distanceProducts[1];
+            const WIDE_FLOAT partialZ =
+                (WIDE_FLOAT)xCoordinate * faceAxes[face][1][2] +
+                distanceProducts[2];
+
+            direction[0] = rowProducts[0] + partialX;
+            direction[1] = (float)(rowProducts[1] + partialY);
+            direction[2] = (float)(rowProducts[2] + partialZ);
             (void)VectorNormalize(direction);
 
             height = direction[2];
             if (height < 0.0f)
                 height = 0.0f;
 
-            for (component = 0; component < 3; ++component) {
-                color[component] =
-                    horizonColor[component] * (1.0f - height) +
-                    zenithColor[component] * height;
-            }
+            /* 0x004c2ab6..0x004c2b0c: 1 - height stays live; the Y and Z
+             * horizon products are stored, X sums its live products, and the
+             * Z colour stays on the x87 stack through lighting and clamping. */
+            const WIDE_FLOAT inverseHeight = 1.0L - height;
+            const float horizonY = (float)(inverseHeight * horizonColor[1]);
+            const float horizonZ = (float)(inverseHeight * horizonColor[2]);
+            WIDE_FLOAT colorZ;
+
+            color[0] = (float)((WIDE_FLOAT)height * zenithColor[0] +
+                               inverseHeight * horizonColor[0]);
+            color[1] = (float)((WIDE_FLOAT)height * zenithColor[1] +
+                               horizonY);
+            colorZ = (WIDE_FLOAT)height * zenithColor[2] + horizonZ;
 
             if (sunLight != NULL) {
-                float sunAmount =
-                    direction[0] * sunLight->position[0] +
-                    direction[1] * sunLight->position[1] +
-                    direction[2] * sunLight->position[2];
+                /* 0x004c2b16..0x004c2bc5: the Z, Y, X dot stays live, as do
+                 * the X/Y ambient+diffuse sums and the Y light factor. */
+                WIDE_FLOAT sunAmount =
+                    ((WIDE_FLOAT)direction[2] * sunLight->position[2] +
+                     (WIDE_FLOAT)direction[1] * sunLight->position[1]) +
+                    (WIDE_FLOAT)direction[0] * sunLight->position[0];
 
-                if (sunAmount < 0.0f)
-                    sunAmount = 0.0f;
+                if (sunAmount < 0.0L)
+                    sunAmount = 0.0L;
 
-                for (component = 0; component < 3; ++component) {
-                    const float lightFactor =
-                        sunLight->ambient[component] +
-                        sunLight->diffuse[component] +
-                        sunAmount * sunLight->diffuse[component];
+                const WIDE_FLOAT ambientDiffuseX =
+                    (WIDE_FLOAT)sunLight->ambient[0] + sunLight->diffuse[0];
+                const WIDE_FLOAT ambientDiffuseY =
+                    (WIDE_FLOAT)sunLight->ambient[1] + sunLight->diffuse[1];
+                const float ambientDiffuseZ = (float)(
+                    (WIDE_FLOAT)sunLight->ambient[2] + sunLight->diffuse[2]);
+                const float lightFactorX = (float)(
+                    sunAmount * sunLight->diffuse[0] + ambientDiffuseX);
+                const WIDE_FLOAT lightFactorY =
+                    sunAmount * sunLight->diffuse[1] + ambientDiffuseY;
+                const float lightFactorZ = (float)(
+                    sunAmount * sunLight->diffuse[2] + ambientDiffuseZ);
 
-                    color[component] *= lightFactor;
-                }
+                color[0] = lightFactorX * color[0];
+                color[1] = (float)(lightFactorY * color[1]);
+                colorZ = colorZ * lightFactorZ;
             }
 
-            for (component = 0; component < 3; ++component) {
+            for (component = 0; component < 2; ++component) {
                 if (color[component] < 0.0f)
                     color[component] = 0.0f;
                 else if (color[component] > maximumColorComponent)
                     color[component] = maximumColorComponent;
             }
+            if (colorZ < 0.0L)
+                colorZ = 0.0L;
+            else if (colorZ > maximumColorComponent)
+                colorZ = maximumColorComponent;
 
-            destination[0] = (uint8_t)lrint(
-                (double)(color[2] * byteScale) + integerRoundingBias);
-            destination[1] = (uint8_t)lrint(
-                (double)(color[1] * byteScale) + integerRoundingBias);
-            destination[2] = (uint8_t)lrint(
-                (double)(color[0] * byteScale) + integerRoundingBias);
+            /* 0x004c2c95..0x004c2cf5: each scaled component is stored as
+             * float, the binary64 bias is added, FISTP m32 rounds to
+             * nearest, and the low byte is stored. */
+            destination[0] = (uint8_t)coduo_fp_round_to_i32_f64(
+                (double)(float)(colorZ * byteScale) + integerRoundingBias);
+            destination[1] = (uint8_t)coduo_fp_round_to_i32_f64(
+                (double)(float)(color[1] * byteScale) + integerRoundingBias);
+            destination[2] = (uint8_t)coduo_fp_round_to_i32_f64(
+                (double)(float)(color[0] * byteScale) + integerRoundingBias);
             destination += TGA_BYTES_PER_PIXEL;
         }
     }

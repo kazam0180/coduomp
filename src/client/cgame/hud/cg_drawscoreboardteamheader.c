@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /*
- * CG_DrawScoreboardTeamHeader (0x30037090)
+ * CG_DrawScoreboard_ListBanner (0x30037090)
  *
  * Draws one multiplayer-scoreboard team-section header: the "<team name> (N
  * players)" banner line and, for the AXIS/ALLIES sections, a per-team totals row
@@ -24,7 +24,7 @@
  * banner via CG_SE_LOCALIZE_MESSAGE, registers/sets a 2D shader (traps 89/72), draws the
  * banner background (CG_DrawPic), the team name and the totals columns
  * (CG_R_TEXT_PAINT text draws), and walks the static cg_scoreboardColumns[] table.
- * The name CG_DrawScoreboardTeamHeader is provisional, chosen by proven role
+ * The name CG_DrawScoreboard_ListBanner is provisional, chosen by proven role
  * (it is the per-team banner drawer invoked by CG_DrawScoreboardBody, adjacent
  * to CG_DrawScoreboard_ListColumnHeaders / CG_DrawClientScore); the exact CoD:UO
  * symbol is not proven from the allowed inputs.
@@ -49,10 +49,10 @@
  *
  * SCROLL / OVERFLOW clipping (shared with CG_DrawClientScore, which reads the same
  * two globals):
- *   - cg_scoreboardOverflowed (0x3048a564): once a drawn line has flowed past the
+ *   - cg.scoreboardOverflowed (0x3048a564): once a drawn line has flowed past the
  *     bottom of the visible area this latch is set; further header/row draws for
  *     the frame early-out. The body drawer clears it to 0 at frame start.
- *   - cg_scoreboardScrollPos (0x3048a560): the top visible line index. Lines whose
+ *   - cg.scoreboardScrollPos (0x3048a560): the top visible line index. Lines whose
  *     running index is below the scroll position are skipped (counter advanced,
  *     nothing drawn).
  *
@@ -85,8 +85,8 @@ enum { CG_SB_BANNER_SHADER_MODE = 5 };
  * (0x30071a60) and cg_scoreboardColumns[0..3]. Provisional names by proven role.
  */
 enum {
-    CG_SB_VALSEL_TEAMSCORE = 1, /* draw cg_scoreboardTeamScores[team] (score column) */
-    CG_SB_VALSEL_TEAMPING  = 3  /* draw cg_scoreboardTeamPings[team]  (ping column) */
+    CG_SB_VALSEL_TEAMSCORE = 1, /* draw cg.teamScores[team] (score column) */
+    CG_SB_VALSEL_TEAMPING  = 3  /* draw cg.scoreboardTeamPings[team]  (ping column) */
 };
 
 /*
@@ -103,31 +103,31 @@ enum {
  * passes team in EBX; TEAM_FREE => "None"/spectator-band banner, followed by
  * Axis and Allies, while other values select the default spectators banner. */
 
-float CG_DrawScoreboardTeamHeader(const cgScoreboardDrawCtx_t *drawCtx, float y,
+float CG_DrawScoreboard_ListBanner(const cgScoreboardDrawCtx_t *drawCtx, float y,
                                   float boardWidth, float bannerHeight, team_t team,
                                   int *lineCounter)
 {
     /* 0x300370a2: if the scoreboard has already overflowed the visible area this
      * frame, draw nothing and return the input Y unchanged (JNZ 0x300370b8, the
      * return-arg1 epilogue — the scroll/bottom checks are skipped entirely). */
-    if (cg_scoreboardOverflowed) {
+    if (cg.scoreboardOverflowed) {
         return y; /* 0x300370b8: FLD arg1; cookie check; RET */
     }
 
     /* 0x300370ab: lines above the current scroll position are skipped; the running
      * line counter is still advanced so the scroll math stays in step. */
-    if (*lineCounter < cg_scoreboardScrollPos) {
+    if (*lineCounter < cg.scoreboardScrollPos) {
         *lineCounter = coduo_int32_from_bits((uint32_t)*lineCounter + 1u);
         return y; /* 0x300370b8: FLD arg1; cookie check; RET */
     }
 
     /* 0x300370d2: banner bottom = Y + 24; if it has flowed past the bottom limit,
      * latch the overflow flag and stop. (FCOMP 432.0; TEST AH,0x41 => st0<=432.) */
-    long double bannerBottomWide =
-        (long double)y + (long double)CG_SB_BANNER_HEIGHT;
+    WIDE_FLOAT bannerBottomWide =
+        (WIDE_FLOAT)y + (WIDE_FLOAT)CG_SB_BANNER_HEIGHT;
     float bannerBottom = (float)bannerBottomWide; /* 0x300370df FST retained */
-    if (bannerBottomWide > (long double)CG_SB_BOTTOM_LIMIT) {
-        cg_scoreboardOverflowed = 1;                /* 0x300370f0 MOV [..],1 */
+    if (bannerBottomWide > (WIDE_FLOAT)CG_SB_BOTTOM_LIMIT) {
+        cg.scoreboardOverflowed = 1;                /* 0x300370f0 MOV [..],1 */
         return y;                                   /* 0x300370fa: return arg1 */
     }
 
@@ -138,10 +138,10 @@ float CG_DrawScoreboardTeamHeader(const cgScoreboardDrawCtx_t *drawCtx, float y,
     float alpha = drawCtx->color[3]; /* MOV ECX,[EAX+0xc] */
 
     /* 0x30037121: banner text uses the singular "PLAYER" form when this team has
-     * exactly one row, else the plural "PLAYERS" form. cg_scoreboardTeamCount is
+     * exactly one row, else the plural "PLAYERS" form. cg.scoreboardTeamCount is
      * indexed by team. va("...\x15%i", count) formats the count, then CG_SE_LOCALIZE_MESSAGE
      * localizes it under the "scoreboard banner text" key. */
-    int32_t teamCount = cg_scoreboardTeamCount[team];
+    int32_t teamCount = cg.scoreboardTeamCount[team];
     const char *countFmt = (teamCount == 1) ? CG_SB_FMT_PLAYERS_SINGULAR
                                             : CG_SB_FMT_PLAYERS_PLURAL;
     const char *countText = va(countFmt, teamCount);
@@ -237,7 +237,7 @@ float CG_DrawScoreboardTeamHeader(const cgScoreboardDrawCtx_t *drawCtx, float y,
     /* 0x300372a6..0x300372f3: draw the team-name text (CG_R_TEXT_PAINT) at x=133,
      * y = arg1 + 18, scale 0.32, using the section color and the localized name. */
     float nameY = (float)(
-        (long double)y + (long double)CG_SB_NAME_Y_OFFSET);
+        (WIDE_FLOAT)y + (WIDE_FLOAT)CG_SB_NAME_Y_OFFSET);
     cgame_syscall(CG_R_TEXT_PAINT,
                   CG_FloatBits(CG_SB_NAME_X),
                   CG_FloatBits(nameY),
@@ -269,8 +269,8 @@ float CG_DrawScoreboardTeamHeader(const cgScoreboardDrawCtx_t *drawCtx, float y,
                 valueSelect == CG_SB_VALSEL_TEAMPING) {
                 /* 0x3003732d/0x30037336: choose the per-team value array. */
                 int32_t value = (valueSelect == CG_SB_VALSEL_TEAMSCORE)
-                                    ? cg_scoreboardTeamScores[team]
-                                    : cg_scoreboardTeamPings[team];
+                                    ? cg.teamScores[team]
+                                    : cg.scoreboardTeamPings[team];
 
                 /* 0x3003733d: format the integer value (va("%i", value)). */
                 const char *valueText = va(CG_SB_FMT_INT, value);
@@ -281,7 +281,7 @@ float CG_DrawScoreboardTeamHeader(const cgScoreboardDrawCtx_t *drawCtx, float y,
                  * the shared FADD xCursor (0x30037396), whose FSTP DWORD at
                  * 0x300373a6 is the single rounding. Same shape as the sibling in
                  * cg_drawscoreboard_listcolumnheaders.c. */
-                long double xInCell;
+                WIDE_FLOAT xInCell;
                 if (col->mode == CG_SB_COLUMN_MODE_MEASURED) {
                     /* 0x30037358 trap 52: measure the text width. Args
                      * (push order): valueText, 0, bits(0.32f), 0 -> int32 width.
@@ -296,9 +296,9 @@ float CG_DrawScoreboardTeamHeader(const cgScoreboardDrawCtx_t *drawCtx, float y,
                                       CG_FloatBits(CG_SB_TEXT_SCALE),
                                       0));
                     xInCell =
-                        (long double)boardWidth *
-                            (long double)col->widthFraction -
-                        (long double)textWidth;
+                        (WIDE_FLOAT)boardWidth *
+                            (WIDE_FLOAT)col->widthFraction -
+                        (WIDE_FLOAT)textWidth;
                 } else {
                     /* 0x3003738c FLD [0x3007bcec] = 0.0f. */
                     xInCell = CG_SB_ZERO;
@@ -327,9 +327,9 @@ float CG_DrawScoreboardTeamHeader(const cgScoreboardDrawCtx_t *drawCtx, float y,
              * (FLD boardWidth; FMUL col->widthFraction via the pre-incremented
              * base-0x10 displacement == the current entry). */
             xCursor = (float)(
-                (long double)boardWidth *
-                    (long double)col->widthFraction +
-                (long double)xCursor);
+                (WIDE_FLOAT)boardWidth *
+                    (WIDE_FLOAT)col->widthFraction +
+                (WIDE_FLOAT)xCursor);
         }
     }
 

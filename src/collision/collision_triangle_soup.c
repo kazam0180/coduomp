@@ -55,7 +55,7 @@ static int16_t
  * gap. The descriptive name follows its proven role. The same search is also
  * inlined at 0x00423ac0 and 0x00424120..0x004241dd. */
 static int32_t
-CM_FindTriangleSoupEdge(int32_t edgeCount,
+FindEdge(int32_t edgeCount,
                         const collisionSoupBuildEdge_t *edges,
                         int16_t first, int16_t second)
 {
@@ -139,7 +139,7 @@ CM_GenerateTerrainCollide(int32_t indexCount, const int16_t *indices,
             }
 
             const int32_t edgeIndex =
-                CM_FindTriangleSoupEdge(edgeCount, collisionSoupBuildEdges,
+                FindEdge(edgeCount, collisionSoupBuildEdges,
                                         first, second);
             if (edgeIndex < 0) {
                 if (edgeCount >= CM_TRIANGLE_SOUP_EDGE_LIMIT) {
@@ -176,9 +176,9 @@ CM_GenerateTerrainCollide(int32_t indexCount, const int16_t *indices,
             vec3_t cross;
             CrossProduct(secondDelta, firstDelta, cross);
             const float concavity = (float)(
-                (long double)cross[2] * previousDelta[2] +
-                (long double)cross[1] * previousDelta[1] +
-                (long double)cross[0] * previousDelta[0]);
+                (WIDE_FLOAT)cross[2] * previousDelta[2] +
+                (WIDE_FLOAT)cross[1] * previousDelta[1] +
+                (WIDE_FLOAT)cross[0] * previousDelta[0]);
             if (!(concavity > 0.0f))
                 continue;
 
@@ -192,12 +192,12 @@ CM_GenerateTerrainCollide(int32_t indexCount, const int16_t *indices,
                 secondDistanceSquared < firstDistanceSquared
                     ? firstDistanceSquared
                     : secondDistanceSquared;
-            const long double crossLengthSquared =
-                (long double)cross[2] * cross[2] +
-                (long double)cross[1] * cross[1] +
-                (long double)cross[0] * cross[0];
-            const long double coplanarThreshold =
-                (long double)maximumDistanceSquared *
+            const WIDE_FLOAT crossLengthSquared =
+                (WIDE_FLOAT)cross[2] * cross[2] +
+                (WIDE_FLOAT)cross[1] * cross[1] +
+                (WIDE_FLOAT)cross[0] * cross[0];
+            const WIDE_FLOAT coplanarThreshold =
+                (WIDE_FLOAT)maximumDistanceSquared *
                 CM_TRIANGLE_SOUP_COPLANAR_EDGE_SCALE;
 
             if (crossLengthSquared < coplanarThreshold) {
@@ -279,26 +279,26 @@ CM_GenerateTerrainCollide(int32_t indexCount, const int16_t *indices,
         const float edge01Length = VectorNormalize(edge01);
         const float edge02Length = VectorNormalize(edge02);
         const float dot = (float)(
-            (long double)edge01[2] * edge02[2] +
-            (long double)edge01[1] * edge02[1] +
-            (long double)edge01[0] * edge02[0]);
+            (WIDE_FLOAT)edge01[2] * edge02[2] +
+            (WIDE_FLOAT)edge01[1] * edge02[1] +
+            (WIDE_FLOAT)edge01[0] * edge02[0]);
         const float inverseDot = (float)(
-            1.0L / (1.0L - (long double)dot * dot));
+            1.0L / (1.0L - (WIDE_FLOAT)dot * dot));
 
         for (int32_t component = 0;
              component < CM_TRIANGLE_SOUP_VECTOR_COMPONENT_COUNT;
              ++component) {
             edge01[component] =
-                (float)((long double)edge01[component] * inverseDot);
+                (float)((WIDE_FLOAT)edge01[component] * inverseDot);
             edge02[component] =
-                (float)((long double)edge02[component] * inverseDot);
+                (float)((WIDE_FLOAT)edge02[component] * inverseDot);
         }
 
         const float negativeDot = -dot;
         const float inverseEdge01Length =
-            (float)(1.0L / (long double)edge01Length);
+            (float)(1.0L / (WIDE_FLOAT)edge01Length);
         const float inverseEdge02Length =
-            (float)(1.0L / (long double)edge02Length);
+            (float)(1.0L / (WIDE_FLOAT)edge02Length);
 
         /* Unlike the Linux server build, the Windows client keeps each
          * numerator in x87 through the inverse-length multiplication and
@@ -308,22 +308,22 @@ CM_GenerateTerrainCollide(int32_t indexCount, const int16_t *indices,
              component < CM_TRIANGLE_SOUP_VECTOR_COMPONENT_COUNT;
              ++component) {
             triangle->svec[component] = (float)(
-                ((long double)negativeDot * edge02[component] +
+                ((WIDE_FLOAT)negativeDot * edge02[component] +
                  edge01[component]) *
                 inverseEdge01Length);
             triangle->tvec[component] = (float)(
-                ((long double)negativeDot * edge01[component] +
+                ((WIDE_FLOAT)negativeDot * edge01[component] +
                  edge02[component]) *
                 inverseEdge02Length);
         }
         triangle->svec[3] = (float)(
-            (long double)triangle->svec[2] * vertices[first][2] +
-            (long double)triangle->svec[1] * vertices[first][1] +
-            (long double)triangle->svec[0] * vertices[first][0]);
+            (WIDE_FLOAT)triangle->svec[2] * vertices[first][2] +
+            (WIDE_FLOAT)triangle->svec[1] * vertices[first][1] +
+            (WIDE_FLOAT)triangle->svec[0] * vertices[first][0]);
         triangle->tvec[3] = (float)(
-            (long double)triangle->tvec[2] * vertices[first][2] +
-            (long double)triangle->tvec[1] * vertices[first][1] +
-            (long double)triangle->tvec[0] * vertices[first][0]);
+            (WIDE_FLOAT)triangle->tvec[2] * vertices[first][2] +
+            (WIDE_FLOAT)triangle->tvec[1] * vertices[first][1] +
+            (WIDE_FLOAT)triangle->tvec[0] * vertices[first][0]);
 
         int16_t remap = collisionSoupBuildVertexRemap[first];
         triangle->vertices[0] =
@@ -336,17 +336,17 @@ CM_GenerateTerrainCollide(int32_t indexCount, const int16_t *indices,
             remap < 0 ? NULL : &collisionVertices[remap];
 
         int32_t edgeIndex =
-            CM_FindTriangleSoupEdge(edgeCount, collisionSoupBuildEdges,
+            FindEdge(edgeCount, collisionSoupBuildEdges,
                                     second, third);
         triangle->oppositeEdges[0] =
             edgeIndex < 0 ? NULL : &collisionEdges[edgeIndex];
         edgeIndex =
-            CM_FindTriangleSoupEdge(edgeCount, collisionSoupBuildEdges,
+            FindEdge(edgeCount, collisionSoupBuildEdges,
                                     third, first);
         triangle->oppositeEdges[1] =
             edgeIndex < 0 ? NULL : &collisionEdges[edgeIndex];
         edgeIndex =
-            CM_FindTriangleSoupEdge(edgeCount, collisionSoupBuildEdges,
+            FindEdge(edgeCount, collisionSoupBuildEdges,
                                     first, second);
         triangle->oppositeEdges[2] =
             edgeIndex < 0 ? NULL : &collisionEdges[edgeIndex];

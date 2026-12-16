@@ -7,6 +7,8 @@
 #include "../client/debug_lines.h"
 #include "../math/vector_math.h"
 #include "../system_fatal.h"
+#include "compat/coduo_fp_conversion.h"
+#include "compat/coduo_native_x87.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -152,7 +154,7 @@ void RE_AddPlume(const vec3_t origin, int32_t labelValue,
     memcpy(plume->origin, origin, sizeof(plume->origin));
     memcpy(plume->color, color, sizeof(vec3_t));
     plume->labelValue = labelValue;
-    plume->startTime = backEnd.refdef.time;
+    plume->startTime = tr.refdef.time;
     plume->duration = duration;
     ++rendererDebugState.plumeCount;
 }
@@ -161,7 +163,8 @@ void RE_AddPlume(const vec3_t origin, int32_t labelValue,
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004e70e0_004e7212.mcode.
  * Name: exact same-module Mac symbol RB_AddPlumeStrings. Active plumes sway
  * four units along the view-right axis, rise at approximately 64 units per
- * second, and fade through the second half of their lifetime. */
+ * second, and fade through the second half of their lifetime. Plume timing and
+ * the sway axis come from the front-end tr.refdef, as in RE_AddPlume. */
 void RB_AddPlumeStrings(void)
 {
     int32_t plumeIndex = 0;
@@ -170,11 +173,11 @@ void RB_AddPlumeStrings(void)
         renderer_plume_t *plume =
             &rendererDebugState.plumes[plumeIndex];
         const int32_t elapsed = (int32_t)(
-            (uint32_t)backEnd.refdef.time -
+            (uint32_t)tr.refdef.time -
             (uint32_t)plume->startTime);
         const int32_t doubledElapsed =
             (int32_t)((uint32_t)elapsed * 2U);
-        float sway;
+        WIDE_FLOAT sway;
         vec3_t labelOrigin;
 
         if (elapsed < 0 || elapsed > plume->duration) {
@@ -187,23 +190,29 @@ void RB_AddPlumeStrings(void)
         if (doubledElapsed > plume->duration) {
             plume->color[3] = (float)(
                 2.0L -
-                ((long double)elapsed * 2.0L) /
-                    (long double)plume->duration);
+                ((WIDE_FLOAT)elapsed * 2.0L) /
+                    (WIDE_FLOAT)plume->duration);
         }
 
-        sway = sinf(
-                   (float)elapsed *
-                       R_PLUME_SWAY_RADIANS_PER_MILLISECOND +
-                   (float)plumeIndex) *
-               R_PLUME_SWAY_DISTANCE;
-        labelOrigin[0] = plume->origin[0] +
-                         backEnd.refdef.viewaxis[1][0] * sway;
-        labelOrigin[1] = plume->origin[1] +
-                         backEnd.refdef.viewaxis[1][1] * sway;
-        labelOrigin[2] = plume->origin[2] +
-                         backEnd.refdef.viewaxis[1][2] * sway +
-                         (float)elapsed *
-                             R_PLUME_RISE_UNITS_PER_MILLISECOND;
+        /* 0x004e715b..0x004e71b4: the FSIN operand, the sway product and the
+         * elapsed time stay on the x87 stack; only the three label lanes are
+         * stored. */
+        sway = coduo_x87_sinl(
+                   (WIDE_FLOAT)elapsed *
+                       (WIDE_FLOAT)R_PLUME_SWAY_RADIANS_PER_MILLISECOND +
+                   (WIDE_FLOAT)plumeIndex) *
+               (WIDE_FLOAT)R_PLUME_SWAY_DISTANCE;
+        labelOrigin[0] = (float)(
+            (WIDE_FLOAT)tr.refdef.viewaxis[1][0] * sway +
+            (WIDE_FLOAT)plume->origin[0]);
+        labelOrigin[1] = (float)(
+            (WIDE_FLOAT)tr.refdef.viewaxis[1][1] * sway +
+            (WIDE_FLOAT)plume->origin[1]);
+        labelOrigin[2] = (float)(
+            ((WIDE_FLOAT)tr.refdef.viewaxis[1][2] * sway +
+             (WIDE_FLOAT)plume->origin[2]) +
+            (WIDE_FLOAT)elapsed *
+                (WIDE_FLOAT)R_PLUME_RISE_UNITS_PER_MILLISECOND);
 
         R_AddDebugString(labelOrigin, plume->color, 0.5f,
                          va("%i", plume->labelValue));
@@ -347,7 +356,7 @@ void RB_DrawDebugPolys(void)
         return;
 
     RB_SelectStorage(R_STATIC_VERTEX_MEMORY_HUNK);
-    GL_Bind(tr.defaultImage);
+    GL_Bind(tr.whiteImage);
     GL_ClientState(GLS_CLIENT_VERTEX_ARRAY);
     qglVertexPointer(3, GL_FLOAT, 0,
                      rendererDebugState.polygonVertices);
@@ -410,7 +419,7 @@ void RB_DrawDebugLines(const renderer_debug_line_t *lines,
     if (lineCount == 0)
         return;
 
-    GL_Bind(tr.defaultImage);
+    GL_Bind(tr.whiteImage);
     RB_BeginImmediateMode();
     qglLoadMatrixf(tr.viewParms.world.modelMatrix);
     qglMatrixMode(GL_PROJECTION);
@@ -491,8 +500,10 @@ void RB_DrawDebugStrings(const renderer_debug_string_t *strings,
                 component = 0.0f;
             else if (component > 1.0f)
                 component = 1.0f;
+            /* Retail truncates the unstored product with _ftol2
+             * (0x004e6d88..0x004e6d93). */
             color[colorIndex] =
-                (uint8_t)(int32_t)(component * 255.0f);
+                coduo_fp_to_u8_extended((WIDE_FLOAT)component * 255.0f);
         }
 
         halfScale = debugString->scale * 0.5f;
@@ -523,8 +534,10 @@ void RB_DrawDebugStrings(const renderer_debug_string_t *strings,
                 currentShaderHandle = glyph->glyph;
                 backEnd.currentEntity = &backEnd.debugEntity;
                 RB_SelectStorage(tr.defaultStorageMode);
+                /* 0x004e6efa indexes tr.shaders (+0x6b10) by the glyph
+                 * shader handle. */
                 RB_BeginSurface(
-                    tr.sortedShaders[currentShaderHandle],
+                    tr.shaders[currentShaderHandle],
                     R_DEBUG_STRING_VERTEX_COMPONENT_COUNT);
             }
 
@@ -535,21 +548,25 @@ void RB_DrawDebugStrings(const renderer_debug_string_t *strings,
             heightOffset[1] = (float)glyph->imageHeight * up[1];
             heightOffset[2] = (float)glyph->imageHeight * up[2];
 
+            /* Retail keeps each product unstored until its add/subtract;
+             * the Z lane also keeps the top-offset sum on the x87 stack
+             * through the diagonal add (0x004e6f51..0x004e6fd2). */
             glyphOrigin[0] =
-                stringOrigin[0] - (float)glyph->imageWidth * right[0];
+                stringOrigin[0] - (WIDE_FLOAT)glyph->imageWidth * right[0];
             glyphOrigin[1] =
-                stringOrigin[1] - (float)glyph->imageWidth * right[1];
+                stringOrigin[1] - (WIDE_FLOAT)glyph->imageWidth * right[1];
             glyphOrigin[2] =
-                stringOrigin[2] - (float)glyph->imageWidth * right[2];
+                stringOrigin[2] - (WIDE_FLOAT)glyph->imageWidth * right[2];
             glyphOrigin[0] +=
-                (glyph->top + glyph->top - (float)glyph->imageHeight) * up[0];
+                ((WIDE_FLOAT)glyph->top + glyph->top - glyph->imageHeight) * up[0];
             glyphOrigin[1] +=
-                (glyph->top + glyph->top - (float)glyph->imageHeight) * up[1];
-            glyphOrigin[2] +=
-                (glyph->top + glyph->top - (float)glyph->imageHeight) * up[2];
+                ((WIDE_FLOAT)glyph->top + glyph->top - glyph->imageHeight) * up[1];
             glyphOrigin[0] += diagonalOffset[0];
             glyphOrigin[1] += diagonalOffset[1];
-            glyphOrigin[2] += diagonalOffset[2];
+            glyphOrigin[2] =
+                (((WIDE_FLOAT)glyph->top + glyph->top - glyph->imageHeight) * up[2] +
+                 glyphOrigin[2]) +
+                diagonalOffset[2];
 
             RB_AddQuadStampExt(glyphOrigin, widthOffset, heightOffset,
                                shadowColor,
@@ -561,9 +578,11 @@ void RB_DrawDebugStrings(const renderer_debug_string_t *strings,
                                glyph->s, glyph->t, glyph->s2, glyph->t2);
 
             advance = glyph->xSkip * -2.0f;
-            stringOrigin[0] += right[0] * advance;
-            stringOrigin[1] += right[1] * advance;
-            stringOrigin[2] += right[2] * advance;
+            /* Products stay unstored until each add
+             * (0x004e7055..0x004e708b). */
+            stringOrigin[0] += (WIDE_FLOAT)right[0] * advance;
+            stringOrigin[1] += (WIDE_FLOAT)right[1] * advance;
+            stringOrigin[2] += (WIDE_FLOAT)right[2] * advance;
             ++text;
         }
     }
@@ -638,26 +657,26 @@ void R_AddScaledDebugString(const vec3_t origin, const vec4_t color,
                             const char *text)
 {
     vec3_t viewDirection;
-    long double distance;
-    long double viewDot;
+    WIDE_FLOAT distance;
+    WIDE_FLOAT viewDot;
     float scale;
 
     viewDirection[0] = origin[0] - tr.viewParms.orientation.origin[0];
     viewDirection[1] = origin[1] - tr.viewParms.orientation.origin[1];
     viewDirection[2] = origin[2] - tr.viewParms.orientation.origin[2];
-    distance = (long double)VectorNormalize(viewDirection);
+    distance = (WIDE_FLOAT)VectorNormalize(viewDirection);
     /* The x87 body accumulates Z, then Y, then X before subtracting the
      * collinearity bias. Preserve that exact association across hosts. */
     viewDot =
-        ((long double)viewDirection[2] *
-             (long double)tr.viewParms.orientation.axis[0][2] +
-         (long double)viewDirection[1] *
-             (long double)tr.viewParms.orientation.axis[0][1]) +
-        (long double)viewDirection[0] *
-            (long double)tr.viewParms.orientation.axis[0][0];
+        ((WIDE_FLOAT)viewDirection[2] *
+             (WIDE_FLOAT)tr.viewParms.orientation.axis[0][2] +
+         (WIDE_FLOAT)viewDirection[1] *
+             (WIDE_FLOAT)tr.viewParms.orientation.axis[0][1]) +
+        (WIDE_FLOAT)viewDirection[0] *
+            (WIDE_FLOAT)tr.viewParms.orientation.axis[0][0];
     scale = (float)(
         distance *
-        (viewDot - (long double)R_SCALED_DEBUG_VIEW_DOT_BIAS));
+        (viewDot - (WIDE_FLOAT)R_SCALED_DEBUG_VIEW_DOT_BIAS));
     if (scale < 1.0f)
         scale = 1.0f;
 

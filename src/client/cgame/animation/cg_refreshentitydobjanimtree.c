@@ -24,7 +24,7 @@
 // dot), only integer engine syscalls and a DObj-registration table. The name
 // CG_RefreshEntityDObjAnimTree is the caller-observed name already recorded in
 // client_recovered.h for 0x30021ea0 (assigned by the CG_General reconstruction),
-// adopted here; the DObj-info table names (cg_dObjInfoKeys/cg_dObjInfoHandles)
+// adopted here; the DObj-info table names (cg.dObjInfoKeys/cg.dObjInfoHandles)
 // follow the same-module cgame PPC accessor cluster CG_SetDObjInfo /
 // CG_CheckDObjInfoMatches / CG_Free*DObjInfo. Exact engine symbol unproven (no
 // cgame syscall-id table recovered); role-named from behavior + call graph.
@@ -40,7 +40,7 @@
 #include "client/cgame/client_recovered.h"
 #include "client/cgame/globals.h"
 
-intptr_t CG_RefreshEntityDObjAnimTree(int32_t entityNum, int32_t eType,
+struct DObj_s *CG_RefreshEntityDObjAnimTree(int32_t entityNum, int32_t eType,
                                       int32_t animTreeParam)
 {
     /* One DObjModel descriptor handed to CG_CLIENT_DOBJ_CREATE. Recovered
@@ -59,8 +59,8 @@ intptr_t CG_RefreshEntityDObjAnimTree(int32_t entityNum, int32_t eType,
      * at this call site. Spell out the implicit stack argument in portable
      * source; otherwise a native 64-bit build passes unrelated stack contents
      * to CG_DOBJ_GET_HANDLE. 30021eb9 then saves the returned handle in EBX. */
-    intptr_t dObjHandle =
-        cgame_syscall(CG_DOBJ_GET_HANDLE, entityNum);
+    struct DObj_s *dObjHandle =
+        trap_GetDObj(entityNum);
 
     /* 30021eb6 PUSH EBP / PUSH 0x32 / CALL -> CG_DOBJ_WRAP_MODEL(modelHandle);
      *   30021ec6 MOV EDI,EAX. Both syscall arg blocks cleaned by ADD ESP,0x10. */
@@ -77,18 +77,18 @@ intptr_t CG_RefreshEntityDObjAnimTree(int32_t entityNum, int32_t eType,
          *   release+clear path. Otherwise compare the cached info; when the cached
          *   (key,handle) already equals (arg0, wrappedModel) there is nothing to do.
          * 30021ece MOV EAX,[ESP+0x20] -> arg0 (eType), the cached key.
-         * 30021ed2 CMP cg_dObjInfoKeys[entityNum],EAX
-         * 30021edb CMP cg_dObjInfoHandles[entityNum],EDI */
+         * 30021ed2 CMP cg.dObjInfoKeys[entityNum],EAX
+         * 30021edb CMP cg.dObjInfoHandles[entityNum],EDI */
         if (wrappedModel == 0 ||
-            cg_dObjInfoKeys[entityNum] != (uint32_t)eType ||
-            cg_dObjInfoHandles[entityNum] != wrappedModel) {
+            cg.dObjInfoKeys[entityNum] != (uint32_t)eType ||
+            cg.dObjInfoHandles[entityNum] != wrappedModel) {
             /* 30021ee8 PUSH 0x1 / PUSH ESI / PUSH 0xa8 / CALL -> release the stale
              *   DObj registration for this index (flag 1). ADD ESP,0xc.
              * 30021ef9 XOR EBX,EBX ; store 0 into both cached table slots. */
-            cgame_syscall(CG_SAFE_CLIENT_DOBJ_FREE, entityNum, 1);
+            trap_SafeClientDObjFree(entityNum, 1);
             dObjHandle = 0;
-            cg_dObjInfoKeys[entityNum] = 0;
-            cg_dObjInfoHandles[entityNum] = 0;
+            cg.dObjInfoKeys[entityNum] = 0;
+            cg.dObjInfoHandles[entityNum] = 0;
         } else {
             /* 30021ee2 JZ 0x30021f94: cached info matches -> return the cached
              *   handle (EAX = EBX = dObjHandle) unchanged. */
@@ -106,7 +106,7 @@ intptr_t CG_RefreshEntityDObjAnimTree(int32_t entityNum, int32_t eType,
 
     /* 30021f11 MOV EBX,[ESP+0x20] -> reload arg0 (eType), reused as the cached key
      *   and (for eType 11) the MG42 branch selector. */
-    intptr_t animTreeInstance = 0; /* 30021f41 XOR EAX,EAX default */
+    XAnimTree *animTreeInstance = NULL; /* 30021f41 XOR EAX,EAX default */
 
     /* 30021f15 CMP EBX,0xb / JNZ 0x30021f41: only the turret/MG42 eType (11)
      *   builds a weapon anim tree. */
@@ -115,14 +115,14 @@ intptr_t CG_RefreshEntityDObjAnimTree(int32_t entityNum, int32_t eType,
          *   &cg_effectSlots[entityNum] (centity_t, stride 0x288), passed in
          *   EAX (register argument) to CG_CreateMG42WeaponAnimTree. Index the typed
          *   cg_entities[] base by entity number, matching the other centity consumers. */
-        intptr_t masterTree = CG_CreateMG42WeaponAnimTree(
+        XAnim *masterTree = CG_CreateMG42WeaponAnimTree(
             cg_entities + entityNum);
 
         /* 30021f2c TEST EAX,EAX / JZ 0x30021f41: only instantiate a non-zero tree.
          * 30021f30 PUSH EAX / PUSH 0x86 / CALL -> CG_XANIM_CREATE_TREE(masterTree)
          *   -> per-entity tree instance handle (kept in EAX). ADD ESP,8. */
-        if (masterTree != 0) {
-            animTreeInstance = cgame_syscall(CG_XANIM_CREATE_TREE, masterTree);
+        if (masterTree != NULL) {
+            animTreeInstance = trap_XAnimCreateTree(masterTree);
         }
     }
 
@@ -140,15 +140,14 @@ intptr_t CG_RefreshEntityDObjAnimTree(int32_t entityNum, int32_t eType,
     /* 30021f43 PUSH ESI / PUSH EAX / PUSH 0x1 / LEA ECX,[ESP+0x18] / PUSH ECX /
      *   PUSH 0xa7 / CALL -> CG_CLIENT_DOBJ_CREATE(&element, 1, animTreeInstance,
      *   entityNum). ADD ESP shared with the following syscall's cleanup. */
-    cgame_syscall(CG_CLIENT_DOBJ_CREATE, (intptr_t)&element, 1,
-                  animTreeInstance, entityNum);
+    trap_ClientDObjCreate(&element, 1, animTreeInstance, entityNum);
 
     /* 30021f70..0x30021f84 publishes both cache words between pushing the
      * entity-number argument and invoking CG_DOBJ_GET_HANDLE. In logical source
      * order, both stores therefore precede the re-acquisition callback. */
-    cg_dObjInfoKeys[entityNum] = (uint32_t)eType;
-    cg_dObjInfoHandles[entityNum] = wrappedModel;
-    intptr_t reacquired = cgame_syscall(CG_DOBJ_GET_HANDLE, entityNum);
+    cg.dObjInfoKeys[entityNum] = (uint32_t)eType;
+    cg.dObjInfoHandles[entityNum] = wrappedModel;
+    struct DObj_s *reacquired = trap_GetDObj(entityNum);
 
     /* 30021f8d.. epilogue: the build path returns via 0x30021f93 (RET) WITHOUT the
      *   `MOV EAX,EBX` that the 0x30021f94 early-return path uses, so EAX still holds

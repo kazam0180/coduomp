@@ -2,12 +2,14 @@
 #include "platform_gamma.h"
 
 #include "../math/vector_math.h"
+#include "math/q_math.h"
 #include "../platform/crt_boundary.h"
 #include "gl_api.h"
 #include "gl_state.h"
 #include "qcommon/com_sprintf.h"
 #include "compat/crt/qsort_compat.h"
 #include "reticle_upscale_compat.h"
+#include "compat/crt/scan_compat.h"
 
 #include <math.h>
 #include <setjmp.h>
@@ -29,6 +31,8 @@ enum {
     R_CUBE_FACE_COUNT = 6,
     R_RENORMALIZE_CUBE_SIZE = 64,
     R_PIXEL_COMPONENT_COUNT = 4,
+    /* A registered cvar starts at modification count 1; a change raises it. */
+    R_DLIGHT_CVAR_INITIAL_MODIFICATION_COUNT = 1,
     /* Original storage 0x038878c0..0x038879bf: 32 eight-byte i386 allocation
      * records. The following 0x100 bytes belong to rendererGammaTable; the
      * active allocation count is discontiguous at 0x0389fec0. */
@@ -163,7 +167,7 @@ _Static_assert(sizeof(renderer_texture_filter_mode_t) == 12,
  * The fixed-width labels are used verbatim by R_FindExistingImage's reuse
  * diagnostic. PE_RELOCATION_VALUES_VERIFIED: all eleven labels match. */
 static const char *const rendererImageTrackNames[R_IMAGE_TRACK_COUNT] = {
-    "misc ", "debug ", "ui    ", "lmap  ", "effect", "hud   ",
+    "misc  ", "debug ", "ui    ", "lmap  ", "effect", "hud   ",
     "vmodel", "model ", "world ", "f/x ", "$tex+?"
 };
 
@@ -632,14 +636,17 @@ static void R_CreateDlightImage(void)
     cvar_t *shift =
         ri.Cvar_Get("r_dlightShift", "0.3162278", CVAR_NONE);
 
-    const float shiftSquared = shift->value * shift->value;
-    const float radiusAndShiftSquared =
-        radius->value * radius->value + shiftSquared;
-    const float shiftedUnitRadius = 1.0f + shiftSquared;
+    /* 0x0050a079..0x0050a10e keeps the squared shift, both reciprocal
+     * falloffs, the offset and every per-texel term on the x87 stack; only
+     * the intensity scale is stored (0x0050a0c1). The offset is the unit
+     * falloff times that stored scale. */
+    const WIDE_FLOAT shiftSquared = (WIDE_FLOAT)shift->value * shift->value;
+    const WIDE_FLOAT unitFalloff = 1.0f / (shiftSquared + 1.0f);
+    const WIDE_FLOAT radiusFalloff =
+        1.0f / ((WIDE_FLOAT)radius->value * radius->value + shiftSquared);
     const float intensityScale =
-        255.0f /
-        (1.0f / radiusAndShiftSquared - 1.0f / shiftedUnitRadius);
-    const float intensityOffset = intensityScale / shiftedUnitRadius;
+        (float)(255.0f / (radiusFalloff - unitFalloff));
+    const WIDE_FLOAT intensityOffset = unitFalloff * intensityScale;
 
     /* Exact Windows float 0x3a841883, mathematically 1/(31.5*31.5). */
     const float normalizedDistanceScale = 0.001007810584269464f;
@@ -647,8 +654,9 @@ static void R_CreateDlightImage(void)
         const float centeredX = 31.5f - (float)x;
         for (int32_t y = 0; y < R_DLIGHT_IMAGE_SIZE; ++y) {
             const float centeredY = 31.5f - (float)y;
-            const float normalizedDistanceSquared =
-                (centeredX * centeredX + centeredY * centeredY) *
+            const WIDE_FLOAT normalizedDistanceSquared =
+                ((WIDE_FLOAT)centeredY * centeredY +
+                 (WIDE_FLOAT)centeredX * centeredX) *
                 normalizedDistanceScale;
             int32_t intensity = (int32_t)(
                 intensityScale /
@@ -673,7 +681,9 @@ static void R_CreateDlightImage(void)
         IMAGE_FLAG_CLAMP_S | IMAGE_FLAG_CLAMP_T,
         R_IMAGE_TRACK_MISC, NULL);
 
-    if (radius->integer > 1 || shift->integer > 1) {
+    /* The diagnostic image is written once either cvar has been changed. */
+    if (radius->modificationCount > R_DLIGHT_CVAR_INITIAL_MODIFICATION_COUNT ||
+        shift->modificationCount > R_DLIGHT_CVAR_INITIAL_MODIFICATION_COUNT) {
         memset(&tga.header, 0, sizeof(tga.header));
         tga.header.imageType = 2;
         tga.header.width[0] = R_DLIGHT_IMAGE_SIZE;
@@ -1360,7 +1370,7 @@ uint8_t *R_MipMap(char *name, uint8_t *pixels,
         uint32_t loadedFormat;
         qboolean mipMapsAvailable;
 
-        while (coduo_crt_isalnum((unsigned char)*suffix))
+        while (coduo_crt_isdigit((unsigned char)*suffix))
             ++suffix;
 
         /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
@@ -1454,7 +1464,7 @@ uint8_t *R_MipMap(char *name, uint8_t *pixels,
     }
 
     const float neighborWeight = (float)(
-        0.25L * (1.0L - (long double)centerWeight));
+        0.25L * (1.0L - (WIDE_FLOAT)centerWeight));
     for (int32_t outputY = 0; outputY < outputHeight; ++outputY) {
         for (int32_t outputX = 0; outputX < outputWidth; ++outputX) {
             for (int32_t channel = 0; channel < 4; ++channel) {
@@ -1464,10 +1474,10 @@ uint8_t *R_MipMap(char *name, uint8_t *pixels,
                     source[sourceRowBytes + channel + 4];
                 destination[channel] =
                     coduo_fp_to_u8_extended(
-                        (long double)centerWeight *
-                            (long double)source[channel] +
-                        (long double)neighborWeight *
-                            (long double)sampleSum);
+                        (WIDE_FLOAT)centerWeight *
+                            (WIDE_FLOAT)source[channel] +
+                        (WIDE_FLOAT)neighborWeight *
+                            (WIDE_FLOAT)sampleSum);
             }
             source += 8;
             destination += 4;
@@ -1726,9 +1736,11 @@ image_t *R_LoadCubeMapImage(const char *name, uint32_t flags,
                         &facePixels[face][
                             (row * R_RENORMALIZE_CUBE_SIZE + column) *
                             R_PIXEL_COMPONENT_COUNT];
-                    pixel[0] = (uint8_t)((normal[0] + 1.0f) * encodeScale);
-                    pixel[1] = (uint8_t)((normal[1] + 1.0f) * encodeScale);
-                    pixel[2] = (uint8_t)((normal[2] + 1.0f) * encodeScale);
+                    /* Stored as float and rounded by FastRound
+                     * (0x00508219..0x0050828c). */
+                    pixel[0] = (uint8_t)FastRound((float)(((WIDE_FLOAT)normal[0] + 1.0L) * (WIDE_FLOAT)encodeScale));
+                    pixel[1] = (uint8_t)FastRound((float)(((WIDE_FLOAT)normal[1] + 1.0L) * (WIDE_FLOAT)encodeScale));
+                    pixel[2] = (uint8_t)FastRound((float)(((WIDE_FLOAT)normal[2] + 1.0L) * (WIDE_FLOAT)encodeScale));
                     pixel[3] = UINT8_MAX;
                 }
             }
@@ -1740,7 +1752,7 @@ image_t *R_LoadCubeMapImage(const char *name, uint32_t flags,
 
         if (baseNameLength + sizeof("_**.tga") - 1 >=
             R_IMAGE_NAME_SIZE) {
-            ri.Error(ERR_DROP, "Cube map name will exceed max qpath\n");
+            ri.Printf(R_PRINT_WARNING, "Cube map name will exceed max qpath\n");
             return NULL;
         }
 
@@ -1767,22 +1779,22 @@ image_t *R_LoadCubeMapImage(const char *name, uint32_t flags,
                 height = faceHeight;
                 commonFormat = faceFormat;
                 if (width != height) {
-                    ri.Error(ERR_DROP,
+                    ri.Printf(R_PRINT_WARNING,
                              "Cube map face images should be square ('%s')\n",
                              faceName);
                     return NULL;
                 }
             } else {
                 if (width != faceWidth || height != faceHeight) {
-                    ri.Error(ERR_DROP,
+                    ri.Printf(R_PRINT_WARNING,
                              "Cube map face images are not all the same size "
                              "('%s')\n",
                              faceName);
                     return NULL;
                 }
                 if (commonFormat != faceFormat) {
-                    ri.Error(
-                        ERR_DROP,
+                    ri.Printf(
+                        R_PRINT_WARNING,
                         "Cube map face images are not all the same format "
                         "('%s')\n",
                         faceName);
@@ -2222,9 +2234,11 @@ void CopyImageTileLevel_DXT1(uint16_t destinationWidth,
                              uint16_t sourceWidth, uint16_t sourceHeight)
 {
     enum { DXT1_BLOCK_BYTES = 8, DXT_BLOCK_DIMENSION = 4 };
+    /* Retail halves the whole row product before adding the column bytes
+     * (0x00508e04..0x00508e25). */
     uint8_t *destination = destinationPixels +
-        ((size_t)destinationY * destinationWidth / DXT_BLOCK_DIMENSION +
-         destinationX) * (DXT1_BLOCK_BYTES / DXT_BLOCK_DIMENSION);
+        (size_t)destinationY * destinationWidth * DXT1_BLOCK_BYTES / (DXT_BLOCK_DIMENSION * DXT_BLOCK_DIMENSION) +
+        (size_t)destinationX * (DXT1_BLOCK_BYTES / DXT_BLOCK_DIMENSION);
 
     if (sourceWidth >= sourceHeight) {
         const size_t sourceRowBytes =
@@ -3154,29 +3168,33 @@ void R_HeightmapImage(uint8_t *pixels, int32_t width, int32_t height,
             const int32_t verticalDifference =
                 pixels[below] + pixels[below + 1] + pixels[below + 2] -
                 pixels[above] - pixels[above + 1] - pixels[above + 2];
-            const long double normalXRaw =
-                (long double)horizontalDifference *
-                (long double)gradientScale;
-            const long double normalYRaw =
-                (long double)verticalDifference *
-                (long double)gradientScale;
+            const WIDE_FLOAT normalXRaw =
+                (WIDE_FLOAT)horizontalDifference *
+                (WIDE_FLOAT)gradientScale;
+            const WIDE_FLOAT normalYRaw =
+                (WIDE_FLOAT)verticalDifference *
+                (WIDE_FLOAT)gradientScale;
             const float normalY = (float)normalYRaw;
             const float normalZSquared = normalZ * normalZ;
             /* 0x00507b3c stores normalY without popping. Its length term is
              * retained-Y times rounded-Y, while X remains wholly retained. */
-            const long double inverseLengthRaw = 1.0L / sqrtl(
-                normalYRaw * (long double)normalY +
+            const WIDE_FLOAT inverseLengthRaw = 1.0L / sqrtl(
+                normalYRaw * (WIDE_FLOAT)normalY +
                 normalXRaw * normalXRaw +
-                (long double)normalZSquared);
+                (WIDE_FLOAT)normalZSquared);
             const float inverseLength = (float)inverseLengthRaw;
 
-            normalPixels[pixel] =
-                (uint8_t)((normalXRaw * inverseLengthRaw + 1.0L) *
-                          (long double)encodeScale);
-            normalPixels[pixel + 1] =
-                (uint8_t)((normalY * inverseLength + 1.0f) * encodeScale);
-            normalPixels[pixel + 2] =
-                (uint8_t)((normalZ * inverseLength + 1.0f) * encodeScale);
+            /* Each channel is stored as float and rounded by FastRound
+             * (0x00507b68..0x00507bd5); the low byte is kept. */
+            normalPixels[pixel] = (uint8_t)FastRound(
+                (float)((normalXRaw * inverseLengthRaw + 1.0L) *
+                        (WIDE_FLOAT)encodeScale));
+            normalPixels[pixel + 1] = (uint8_t)FastRound(
+                (float)(((WIDE_FLOAT)normalY * inverseLength + 1.0L) *
+                        (WIDE_FLOAT)encodeScale));
+            normalPixels[pixel + 2] = (uint8_t)FastRound(
+                (float)(((WIDE_FLOAT)normalZ * inverseLength + 1.0L) *
+                        (WIDE_FLOAT)encodeScale));
             normalPixels[pixel + 3] = pixels[pixel + 3];
         }
     }
@@ -3196,6 +3214,7 @@ void R_UnmangleTextureName(const char *originalName,
                            uint32_t *textureTarget, uint32_t *flags,
                            float colorScale[4], float *heightScale)
 {
+    enum { R_MANGLED_HEIGHT_FIELDS = 1, R_MANGLED_COLOR_FIELDS = 4 };
     const char *mangledTextureName = mangledName + 5;
     const char *separator = strchr(mangledTextureName, ':');
     const size_t textureNameLength = (size_t)(separator - mangledTextureName);
@@ -3216,17 +3235,14 @@ void R_UnmangleTextureName(const char *originalName,
     }
 
     if (strncmp(mangledName, "$h2n", 4) == 0) {
-        (void)sscanf(separator + 1, "%x/%x/%g", textureTarget, flags,
-                     heightScale);
+        (void)coduo_crt_scan_hex_pair_floats(separator + 1, textureTarget, flags, heightScale, R_MANGLED_HEIGHT_FIELDS);
         colorScale[0] = 1.0f;
         colorScale[1] = 1.0f;
         colorScale[2] = 1.0f;
         colorScale[3] = 1.0f;
     } else {
         const int32_t fieldCount =
-            sscanf(separator + 1, "%x/%x/%g/%g/%g/%g", textureTarget,
-                   flags, &colorScale[0], &colorScale[1], &colorScale[2],
-                   &colorScale[3]);
+            coduo_crt_scan_hex_pair_floats(separator + 1, textureTarget, flags, colorScale, R_MANGLED_COLOR_FIELDS);
         if (fieldCount < 3)
             colorScale[0] = 1.0f;
         if (fieldCount < 5) {
@@ -3496,7 +3512,7 @@ void LoadDDS(const char *name, uint8_t **pixels,
     if (loadMode == R_IMAGE_LOAD_METADATA) {
         int32_t fileHandle;
 
-        fileSize = ri.FS_FOpenFileRead(name, &fileHandle, qfalse);
+        fileSize = ri.FS_FOpenFileByMode(name, &fileHandle, FS_READ);
         /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
         if (fileSize <= R_DDS_DATA_OFFSET) {
             if (fileSize >= 0)
@@ -3633,7 +3649,7 @@ void LoadTGA(const char *name, uint8_t **pixels,
 
     if (loadMode == R_IMAGE_LOAD_METADATA) {
         int32_t fileHandle;
-        fileSize = ri.FS_FOpenFileRead(name, &fileHandle, qfalse);
+        fileSize = ri.FS_FOpenFileByMode(name, &fileHandle, FS_READ);
 
         /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
         if (fileSize < (int32_t)sizeof(localHeader)) {
@@ -3670,11 +3686,22 @@ void LoadTGA(const char *name, uint8_t **pixels,
         ri.Error(ERR_DROP,
                  "\x15LoadTGA: %s colormaps not supported\n", name);
     }
-    if ((header->pixelSize != R_TGA_PIXEL_SIZE_RGBA &&
-         header->pixelSize != R_TGA_PIXEL_SIZE_RGB &&
-         header->pixelSize != R_TGA_PIXEL_SIZE_GRAYSCALE) ||
-        (header->imageType != R_TGA_TYPE_UNCOMPRESSED_GRAYSCALE &&
-         header->pixelSize == R_TGA_PIXEL_SIZE_GRAYSCALE)) {
+    /* Retail 0x00506cc4..0x00506cde: a non-grayscale image must be 32 or 24
+     * bit, reported with the .rdata 0x005b6d60 text. */
+    if (header->pixelSize != R_TGA_PIXEL_SIZE_RGBA &&
+        header->pixelSize != R_TGA_PIXEL_SIZE_RGB &&
+        header->imageType != R_TGA_TYPE_UNCOMPRESSED_GRAYSCALE) {
+        ri.Error(ERR_DROP,
+                 "\x15LoadTGA: %s Only 32 or 24 bit images supported "
+                 "(no colormaps)\n",
+                 name);
+    }
+    /* NOT_FROM_ORIGINAL_SOURCE: grayscale images must also use a pixel size
+     * the decoder writes. */
+    if (header->imageType == R_TGA_TYPE_UNCOMPRESSED_GRAYSCALE &&
+        header->pixelSize != R_TGA_PIXEL_SIZE_RGBA &&
+        header->pixelSize != R_TGA_PIXEL_SIZE_RGB &&
+        header->pixelSize != R_TGA_PIXEL_SIZE_GRAYSCALE) {
         ri.Error(ERR_DROP,
                  "\x15LoadTGA: %s Only 24/32 bit RGB or 8 bit grayscale "
                  "images supported (no colormaps)\n",
@@ -3987,9 +4014,19 @@ void LoadJPG(const char *name, uint8_t **pixels,
     const uint64_t outputByteCountWide =
         (uint64_t)decoder.output_width *
         (uint64_t)decoder.output_height * 4u;
+    /* Retail 0x005071a0..0x005071bd and 0x0050739b..0x005073ab: either axis
+     * above 32768 prints the .rdata 0x005b6cec warning and abandons the load. */
+    if (decoder.output_width > R_JPEG_MAX_DIMENSION ||
+        decoder.output_height > R_JPEG_MAX_DIMENSION) {
+        ri.Printf(R_PRINT_WARNING,
+                  "WARNING: image '%s' is larger than %i on at least one side\n",
+                  name, (int32_t)R_JPEG_MAX_DIMENSION);
+        jpeg_destroy_decompress(&decoder);
+        return;
+    }
+    /* NOT_FROM_ORIGINAL_SOURCE: reject empty images and RGBA extents that do
+     * not fit the signed allocation size. */
     if (decoder.output_width == 0 || decoder.output_height == 0 ||
-        decoder.output_width > R_JPEG_MAX_DIMENSION ||
-        decoder.output_height > R_JPEG_MAX_DIMENSION ||
         outputByteCountWide > INT32_MAX) {
         ri.Printf(R_PRINT_WARNING,
                   "WARNING: image '%s' has unsupported JPEG dimensions "
@@ -4141,12 +4178,13 @@ int32_t generateHashValue(const char *name)
 }
 
 /* Source: CoDUOMP.exe 0x0050aa90..0x0050aa97.
- * The original retained helper receives the index in EAX and performs an
- * unchecked lookup in tr.images. No corresponding Mac symbol survived, so
- * the name states the complete proven operation without implying validation. */
-image_t *R_GetImageByIndex(int32_t imageIndex)
+ * The original retained helper receives a GL texture number in EAX and
+ * performs an unchecked lookup in tr.images: `mov eax,[eax*4+0x04888b20]`
+ * addresses tr.images (0x04889b20) less R_IMAGE_FIRST_TEXTURE_ID entries.
+ * No corresponding Mac symbol survived. */
+image_t *R_GetImageByIndex(int32_t texnum)
 {
-    return tr.images[imageIndex];
+    return tr.images[texnum - R_IMAGE_FIRST_TEXTURE_ID];
 }
 
 /* Source: CoDUOMP.exe 0x00506260..0x0050633a.
@@ -4232,9 +4270,9 @@ qboolean R_CreateImageInternal(image_t *image, uint8_t *pixels,
         for (int32_t pixelIndex = 0; pixelIndex < pixelCount; ++pixelIndex) {
             for (int32_t channel = 0; channel < 4; ++channel) {
                 const int32_t componentIndex = pixelIndex * 4 + channel;
-                long double scaled =
-                    (long double)colorScale[channel] *
-                    (long double)pixels[componentIndex];
+                WIDE_FLOAT scaled =
+                    (WIDE_FLOAT)colorScale[channel] *
+                    (WIDE_FLOAT)pixels[componentIndex];
 
                 if (scaled < 0.0L)
                     scaled = 0.0L;

@@ -108,7 +108,6 @@ void Sys_ListFilteredFiles(const char *directory, const char *subdirectory,
                            int32_t *numFiles)
 {
     char searchPath[MAX_OSPATH];
-    char childSubdirectory[MAX_OSPATH];
     char relativePath[MAX_OSPATH];
 
     if (*numFiles >= SYS_LISTFILES_MAX_COUNT)
@@ -132,18 +131,11 @@ void Sys_ListFilteredFiles(const char *directory, const char *subdirectory,
 
         if (entry == NULL)
             break;
+        /* Same listing rule as the Windows path: no descent into
+         * subdirectories, managed directory names skipped. */
         if (Sys_PosixPathIsDirectory(searchPath, entry->d_name) != qfalse &&
-            Sys_IsManagedDirectoryName(entry->d_name) == qfalse) {
-            if (subdirectory[0] != '\0') {
-                Com_sprintf(childSubdirectory, sizeof(childSubdirectory),
-                            "%s/%s", subdirectory, entry->d_name);
-            } else {
-                Com_sprintf(childSubdirectory, sizeof(childSubdirectory),
-                            "%s", entry->d_name);
-            }
-            Sys_ListFilteredFiles(directory, childSubdirectory, filter, list,
-                                  numFiles);
-        }
+            Sys_IsManagedDirectoryName(entry->d_name) != qfalse)
+            continue;
 
         if (*numFiles >= SYS_LISTFILES_MAX_COUNT)
             break;

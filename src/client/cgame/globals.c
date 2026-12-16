@@ -25,25 +25,6 @@ _Static_assert(sizeof(cgame_compat_flame_sprite_load_state) ==
                    sizeof(cg_flameSpriteState),
                "flame sprite load-state template must cover every word");
 
-/* NOT_FROM_ORIGINAL_SOURCE: source-level factoring of CG_Init's original
- * monolithic cgs_t clear. The recovered globals are independent native objects,
- * so crossing from cg_gameState into adjacent linker symbols is not valid C. */
-void cgame_compat_reset_recovered_cgs_state(void)
-{
-#define CG_ZERO_ORIGINAL_OBJECT(object_) memset(&(object_), 0, sizeof(object_))
-#include "recovered_initializers/cg_init_cgs_reset.inc"
-#undef CG_ZERO_ORIGINAL_OBJECT
-}
-
-/* NOT_FROM_ORIGINAL_SOURCE: source-level factoring of CG_Init's original
- * monolithic cg_t clear; see cgame_compat_reset_recovered_cgs_state. */
-void cgame_compat_reset_recovered_cg_state(void)
-{
-#define CG_ZERO_ORIGINAL_OBJECT(object_) memset(&(object_), 0, sizeof(object_))
-#include "recovered_initializers/cg_init_cg_reset.inc"
-#undef CG_ZERO_ORIGINAL_OBJECT
-}
-
 /* NOT_FROM_ORIGINAL_SOURCE: retail reaches dllEntry through a freshly mapped
  * PE image. Native loaders are allowed to retain a closed image, so dllEntry
  * explicitly restores the behavior-bearing load state that CG_Init does not
@@ -63,8 +44,8 @@ void cgame_compat_reset_module_load_state(void)
         bgAnimParseSectionStrings
     };
 
-    cgame_compat_reset_recovered_cgs_state();
-    cgame_compat_reset_recovered_cg_state();
+    memset(&cgs, 0, sizeof(cgs));
+    memset(&cg, 0, sizeof(cg));
 
 #define CG_ZERO_LOAD_OBJECT(object_) memset(&(object_), 0, sizeof(object_))
 #include "recovered_initializers/cgame_module_load_reset.inc"
@@ -279,7 +260,7 @@ _Static_assert(sizeof(cg_turretTagShaderParams) == sizeof(vec2_t) * 4u,
                "turret tag must provide one texture coordinate per vertex");
 /* Source: uo_cgame_mp_x86.dll 0x30071a60 (.rdata); first=0x30037314.
  * cg_scoreboardColumnValueSelect[5] — per-column value-source selector lane read
- * by CG_DrawScoreboardTeamHeader (0x30037314, stride 0x10); see globals.h. The
+ * by CG_DrawScoreboard_ListBanner (0x30037314, stride 0x10); see globals.h. The
  * lane starts at 0x30071a60 (the column table base minus 4): element 0 is the
  * standalone dword 4, elements 1..4 are
  * cg_scoreboardColumns[0..3].nextColumnValueSelect
@@ -489,23 +470,28 @@ const float cg_soundChannelFullVolumes[SND_ALIAS_CHANNEL_COUNT] = {
  * This is the canonical Quake vec3_origin, now defined by src/math. The
  * mechanical export had truncated the run to a single 0x00000000 u32 and
  * mislabeled it; the three-dword read pattern above proves the shared type. */
+/* Source: uo_cgame_mp_x86.dll .rdata 0x30071f64..0x30072093, directly after
+ * vec3_origin: the q_math colour table, as in game (movement.c). Only the
+ * entries below are referenced in cgame (red..medium cyan by
+ * BG_CheckProneValid, white by seven pushes); the unreferenced remainder of the
+ * table is not carried here. */
 /* Source: uo_cgame_mp_x86.dll 0x30071f74..0x30071f83 (.rdata). */
-const vec4_t bg_proneColorRed = { 1.0f, 0.0f, 0.0f, 1.0f };
+const vec4_t colorRed = { 1.0f, 0.0f, 0.0f, 1.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30071f84..0x30071f93 (.rdata). */
-const vec4_t bg_proneColorGreen = { 0.0f, 1.0f, 0.0f, 1.0f };
+const vec4_t colorGreen = { 0.0f, 1.0f, 0.0f, 1.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30071fb4..0x30071fc3 (.rdata). */
-const vec4_t bg_proneColorYellow = { 1.0f, 1.0f, 0.0f, 1.0f };
+const vec4_t colorYellow = { 1.0f, 1.0f, 0.0f, 1.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30071fe4..0x30071ff3 (.rdata). */
-const vec4_t bg_proneColorMagenta = { 1.0f, 0.0f, 1.0f, 1.0f };
+const vec4_t colorMagenta = { 1.0f, 0.0f, 1.0f, 1.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30071ff4..0x30072003 (.rdata). */
-const vec4_t bg_proneColorCyan = { 0.0f, 1.0f, 1.0f, 1.0f };
-/* Source: uo_cgame_mp_x86.dll 0x30072014..0x30072023 (.rdata). Client-specific
- * medium cyan: raw component bits are 0, 0x3f000000, 0x3f000000, 0x3f800000. */
-const vec4_t bg_proneColorMediumCyan = { 0.0f, 0.5f, 0.5f, 1.0f };
+const vec4_t colorCyan = { 0.0f, 1.0f, 1.0f, 1.0f };
+/* Source: uo_cgame_mp_x86.dll 0x30072014..0x30072023 (.rdata). Medium cyan:
+ * raw component bits are 0, 0x3f000000, 0x3f000000, 0x3f800000. */
+const vec4_t colorMdCyan = { 0.0f, 0.5f, 0.5f, 1.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30072034 (.rdata); refs=7 width=imm; first=0x3000ccf6; owner=veh_findvaliddismountspot.
  * Example: 3000ccf6   68 34 20 07 30               PUSH 0x30072034 | 3000cd71   68 34 20 07 30               PUSH 0x30072034 | 30017ebb   68 34 20 07 30               PUSH 0x30072034
  */
-const vec4_t cg_colorWhite = { 1.0f, 1.0f, 1.0f, 1.0f };
+const vec4_t colorWhite = { 1.0f, 1.0f, 1.0f, 1.0f };
 /* Source: uo_cgame_mp_x86.dll 0x3007285c (.rdata); refs=4 width=imm; first=0x300016e5; owner=bg_calculateweaponposition_sway.
  * Example: 300016e5   68 5c 28 07 30               PUSH 0x3007285c | 30005b55   68 5c 28 07 30               PUSH 0x3007285c | 3001e989   68 5c 28 07 30               PUSH 0x3007285c
  */
@@ -647,7 +633,7 @@ const char cg_scriptNumVarsDebugFormat[16] = "num vars:    %d";
  * NUL-terminated .rdata string, not a dword: the mechanical export truncated it
  * to its first dword ("Bad " = 0x20646142). Restored to the real string, proven
  * by its consumer CG_AddCEntity (0x30022170) which pushes it as the
- * Com_ErrorMessage("Bad entity type: %i\n", eType) format for an out-of-range
+ * CG_Error("Bad entity type: %i\n", eType) format for an out-of-range
  * currentState.eType. Bytes verified: 42 61 64 20 65 6e 74 69 74 79 20 74 79 70
  * 65 3a 20 25 69 0a 00 ("Bad entity type: %i\n"). */
 const char cg_badEntityTypeErrorFormat[21] = "Bad entity type: %i\n";
@@ -943,7 +929,7 @@ const char cg_voiceChatTauntCommandName[6] = "taunt";
 const char cg_voiceChatKillInsultCommandName[12] = "kill_insult";
 /* Source: uo_cgame_mp_x86.dll 0x3007a340 (.rdata); refs=2; first=0x300387d0.
  * "Could not load script menu file '%s'\n" — trap(CG_R_REGISTERMENU) load-failure
- * format used by CG_RegisterConfigStringMenu (0x30038790) and its sibling at
+ * format used by CG_PrecacheScriptMenu (0x30038790) and its sibling at
  * 0x30038826. owner=q_stricmp was a wrong size-guess first-touch label.
  */
 const char cg_couldNotLoadScriptMenuFmt[38] = "Could not load script menu file '%s'\n";
@@ -1468,44 +1454,8 @@ vmCvar_t *const cg_shockParamTargets[CG_SHOCK_PARAM_COUNT] = {
     &cg_shockMouseMaxYawSpeed, &cg_shockMouseSensitivityScale,
     &cg_shockMouseFadeTime,
 };
-/* Source: uo_cgame_mp_x86.dll 0x30085ea0 (.data); refs=3 width=imm; first=0x3003f7bb; owner=scr_vehicle_damagescale.
- * Example: 3003f7bb   68 a0 5e 08 30               PUSH 0x30085ea0 | 3003f846   68 a0 5e 08 30               PUSH 0x30085ea0 | 3003f8b8   68 a0 5e 08 30               PUSH 0x30085ea0
- */
-uint32_t cg_vehicleDamageBoundsMinsBits[3] = {
-    0xc0800000u, 0xc0800000u, 0xc0800000u
-};
-/* Source: uo_cgame_mp_x86.dll 0x30085eac (.data); refs=1 width=imm; first=0x3003f7df; owner=scr_vehicle_damagescale.
- * Example: 3003f7df   bb ac 5e 08 30               MOV EBX,0x30085eac
- */
-uint32_t cg_vehicleDamageBoundsMaxsBits[3] = {
-    0x40800000u, 0x40800000u, 0x40800000u
-};
-/* Source: uo_cgame_mp_x86.dll 0x30085eb8 (.data); refs=1 width=imm; first=0x3003fd06; owner=pm_weapon_finishweaponchange.
- * Example: 3003fd06   68 b8 5e 08 30               PUSH 0x30085eb8
- */
-uint32_t cg_weaponChangeBoundsMinsBits[3] = {
-    0xc1000000u, 0xc1000000u, 0xc1000000u
-};
-/* Source: uo_cgame_mp_x86.dll 0x30085ec4 (.data); refs=1 width=imm; first=0x3003fcc0; owner=pm_weapon_finishweaponchange.
- * Example: 3003fcc0   bb c4 5e 08 30               MOV EBX,0x30085ec4
- */
-uint32_t cg_weaponChangeBoundsMaxsBits[3] = {
-    0x41000000u, 0x41000000u, 0x41000000u
-};
 /* Source: uo_cgame_mp_x86.dll 0x30085ed0 (.data). */
 float cg_weaponChangeAngleLimit = 90.0f;
-/* Source: uo_cgame_mp_x86.dll 0x30085ed4 (.data); refs=1 width=imm; first=0x30041d52; owner=pm_ufomove.
- * Example: 30041d52   68 d4 5e 08 30               PUSH 0x30085ed4
- */
-uint32_t cg_ufoMoveBoundsMinsBits[3] = {
-    0xc1000000u, 0xc1000000u, 0xc1000000u
-};
-/* Source: uo_cgame_mp_x86.dll 0x30085ee0 (.data); refs=1 width=imm; first=0x30041d72; owner=pm_ufomove.
- * Example: 30041d72   bb e0 5e 08 30               MOV EBX,0x30085ee0
- */
-uint32_t cg_ufoMoveBoundsMaxsBits[3] = {
-    0x41000000u, 0x41000000u, 0x41000000u
-};
 /* Source: uo_cgame_mp_x86.dll 0x30085eec (.data); refs=6 width=4; first=0x300463f5; owner=item_listbox_paint.
  * Example: 300463f5   8b 15 ec 5e 08 30            MOV EDX,dword ptr [0x30085eec] | 3004642f   8b 0d ec 5e 08 30            MOV ECX,dword ptr [0x30085eec] | 30047e15   8b 04 8d ec 5e 08 30         MOV EAX,dword ptr [ECX*0x4 + 0x30085eec]
  * PE_RELOCATION_VALUES_VERIFIED: six tag-string pointers match the PE.
@@ -1630,7 +1580,7 @@ int32_t bg_ammoClipSizes[MAX_AMMO_TYPES];
 int32_t cg_statsFrameTimes[32] = {0};
 /* Source: uo_cgame_mp_x86.dll 0x300a84b8 (.data); refs=2 width=4; first=0x3001a800.
  * Resolved: last engine-milliseconds tick at which CG_ScreenFade (0x3001a7c0)
- * advanced the cg_fovFade screen-fade animator. Read at 0x3001a800, written at
+ * advanced the cgs.scrFade screen-fade animator. Read at 0x3001a800, written at
  * 0x3001a887; deltaMs = trap_Milliseconds() - cg_screenFadeLastMs gates the fade
  * step. The mechanical owner=vectosignedangles was a rejected size-guess mislabel.
  * Example: 3001a800   8b 15 b8 84 0a 30            MOV EDX,dword ptr [0x300a84b8] | 3001a887   89 0d b8 84 0a 30            MOV dword ptr [0x300a84b8],ECX
@@ -1662,7 +1612,7 @@ renderer_frame_statistics_t cg_rendererStats = {0};
  * 3001d255 MOV EAX,0x300a84e8 | 3001d25a FSTP float ptr [0x300a84f4]. */
 vec4_t cg_fadeColor = { 0.0f, 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x300a84f8..0x300a8503 (.data) — cg_flameSpriteSrcRight vec3.
- * Written by CG_FireFlameChunks (0x30027dbd/dc7/dd3) = cg_refdef.viewaxis[1]; read by
+ * Written by CG_AddFlameChunks (0x30027dbd/dc7/dd3) = cg.refdef.viewaxis[1]; read by
  * CG_AddFlameSpriteToScene (0x30026de7/ded/df2). Retyped from three uint32_t placeholders. */
 vec3_t cg_flameSpriteSrcRight = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x300a8508 (.data); refs=3 width=4; first=0x30027119; owner=cg_addflamespritetoscene.
@@ -1711,13 +1661,13 @@ int32_t cg_flameDamageBestPosTime = 0;
 struct cgFlameSoundLoop_s cg_flameSoundLoops[1024];
 /* Source: uo_cgame_mp_x86.dll 0x300ab718 (.data); refs=46 width=4; first=0x30023d10.
  * RESOLVED: cg_flameTime — the flame subsystem's per-frame time base, computed as
- * round(2 * cg_time) by CG_UpdateFlameTime (0x30023af0) and inlined at the head of
- * CG_AddFlameChunks (0x300272b0) and CG_AddFlameToScene (0x300268e0), and written
- * as `(uint32_t)flameTime` by CG_UpdateFlamethrowerSounds (0x30029210). Read via FILD as
+ * round(2 * cg.time) by CG_UpdateFlameTime (0x30023af0) and inlined at the head of
+ * CG_AddFlameToScene (0x300272b0) and CG_AddFlameSpriteToScene (0x300268e0), and written
+ * as `flameTime` by CG_UpdateFlamethrowerSounds (0x30029210). Read via FILD as
  * an int timestamp by the flame chunk clock consumers (and by the per-frame chunk
  * driver CG_UpdateFlameChunk, which shares this flame clock). The mechanical owner
  * label "cg_playadsanim" was the first-touching function, not the identity. */
-uint32_t cg_flameTime = (uint32_t)0x00000000u;
+int32_t cg_flameTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x300ab71c (.data); refs=5 width=4; first=0x30026dcc; owner=cg_addflamespritetoscene.
  * Example: 30026dcc   bb 1c b7 0a 30               MOV EBX,0x300ab71c | 30026e1a   89 15 1c b7 0a 30            MOV dword ptr [0x300ab71c],EDX | 30026e41   d9 05 1c b7 0a 30            FLD float ptr [0x300ab71c]
  */
@@ -1755,7 +1705,7 @@ vec3_t cg_flameLastSpritePos = {0.0f, 0.0f, 0.0f};
  * Example: 30027279   89 15 40 b7 0a 30            MOV dword ptr [0x300ab740],EDX
  */
 /* Source: uo_cgame_mp_x86.dll 0x300ab744..0x300ab74f (.data) — cg_flameSpriteSrcUp vec3.
- * Written by CG_FireFlameChunks (0x30027ddf/de4/dea) = cg_refdef.viewaxis[2]; read by
+ * Written by CG_AddFlameChunks (0x30027ddf/de4/dea) = cg.refdef.viewaxis[2]; read by
  * CG_AddFlameSpriteToScene (0x30026dfe/e09/e14). Retyped from three uint32_t placeholders. */
 vec3_t cg_flameSpriteSrcUp = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x300ab750 (.data); refs=9 width=4; first=0x300240a3; owner=cg_addflamechunks.
@@ -1961,7 +1911,7 @@ pmove_t cg_pmove = {0};
 char cg_translatedVoiceChatString[MAX_STRING_CHARS] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x300dc9b0 (.data); owner=CG_CalcVehicleViewPos (0x30040810;
  * the mechanical owner=pm_slidemove was that function's rejected size-guess name).
- * Example: 3004109d   89 15 b0 c9 0d 30            MOV dword ptr [0x300dc9b0],cg_time
+ * Example: 3004109d   89 15 b0 c9 0d 30            MOV dword ptr [0x300dc9b0],cg.time
  */
 int32_t cg_vehicleViewSwayPrevTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x300dc9b4/b8/bc (.data); owner=CG_CalcVehicleViewPos.
@@ -1982,7 +1932,7 @@ vec2_t cg_turretViewSwayViewAngles = { 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x300dc9d8 (.data); refs=4 width=4; first=0x300400f6; owner=bg_parseweaponinfospecificfieldtyp.
  * Example: 300400f6   39 35 d8 c9 0d 30            CMP dword ptr [0x300dc9d8],ESI | 30040120   89 35 d8 c9 0d 30            MOV dword ptr [0x300dc9d8],ESI | 30040200   a1 d8 c9 0d 30               MOV EAX,[0x300dc9d8]
  */
-int32_t cg_fovLastVehiclePosition = 0; /* 0x300dc9d8; see globals.h. CG_CalcFov FOV-zoom state. */
+int32_t cg_fovLastVehiclePosition = 0; /* 0x300dc9d8; see globals.h. CG_GetViewFov FOV-zoom state. */
 /* Source: uo_cgame_mp_x86.dll 0x300dc9dc/e0/e4 (.data); owner=CG_CalcVehicleViewPos.
  * BG_CalculateWeaponPosition_Sway positional output (EAX at 0x30040977); read back as float
  * scalars in the thompson-sway blend arm. Consolidated from the per-dword pm_slidemove symbols.
@@ -1998,7 +1948,7 @@ vec3_t cg_vehicleViewSwayPreviousViewAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x300dc9f4 (.data); refs=5 width=4; first=0x300400ea; owner=bg_parseweaponinfospecificfieldtyp.
  * Example: 300400ea   89 15 f4 c9 0d 30            MOV dword ptr [0x300dc9f4],EDX | 30040113   89 15 f4 c9 0d 30            MOV dword ptr [0x300dc9f4],EDX | 30040234   89 15 f4 c9 0d 30            MOV dword ptr [0x300dc9f4],EDX
  */
-int32_t cg_fovTransitionTime = 0; /* 0x300dc9f4; see globals.h. CG_CalcFov FOV-zoom state (holds -1 when idle). */
+int32_t cg_fovTransitionTime = 0; /* 0x300dc9f4; see globals.h. CG_GetViewFov FOV-zoom state (holds -1 when idle). */
 /* Source: uo_cgame_mp_x86.dll 0x300dc9f8/fc (.data); owner=CG_CalcVehicleViewPos.
  * BG_CalculateWeaponPosition_Sway out_angles vec2 output buffer (address at 0x30040972).
  * Example: 30040972   bf f8 c9 0d 30               MOV EDI,0x300dc9f8
@@ -2018,7 +1968,7 @@ vec3_t cg_turretViewSwayOffset = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x300dca10 (.data); refs=3 width=4; first=0x300400ae; owner=bg_parseweaponinfospecificfieldtyp.
  * Example: 300400ae   8b 04 bd 10 ca 0d 30         MOV EAX,dword ptr [EDI*0x4 + 0x300dca10] | 300400e3   89 14 bd 10 ca 0d 30         MOV dword ptr [EDI*0x4 + 0x300dca10],EDX | 30040119   89 14 bd 10 ca 0d 30         MOV dword ptr [EDI*0x4 + 0x300dca10],EDX
  */
-int32_t cg_fovAdsUpdateTime[2] = { 0, 0 }; /* 0x300dca10..0x300dca18; see globals.h. CG_CalcFov FOV-zoom state. */
+int32_t cg_fovAdsUpdateTime[2] = { 0, 0 }; /* 0x300dca10..0x300dca18; see globals.h. CG_GetViewFov FOV-zoom state. */
 /* Source: uo_cgame_mp_x86.dll 0x300dca18 (.data); refs=2 width=4; first=0x30045579; owner=cg_drawplayerstance.
  * Example: 30045579   39 2d 18 ca 0d 30            CMP dword ptr [0x300dca18],EBP | 3004558c   89 2d 18 ca 0d 30            MOV dword ptr [0x300dca18],EBP
  */
@@ -2125,7 +2075,7 @@ int32_t bg_numWeapons = 0;
  */
 weaponInfo_t **bg_weaponInfos = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30134ce0 (.data); refs=3 width=4; first=0x3001d3ce.
- * cg_hudSpinPrevTime — cg_time (ms) at which CG_UpdateHudSpinAngle last advanced the
+ * cg_hudSpinPrevTime — cg.time (ms) at which CG_UpdateHudSpinAngle last advanced the
  * spinning HUD element. All 3 refs live in that one function; owner label
  * pm_beginweaponchange was a size-guess and is rejected. Signed ms time.
  * Example: 3001d3ce   a1 e0 4c 13 30               MOV EAX,[0x30134ce0] | 3001d41f   89 0d e0 4c 13 30            MOV dword ptr [0x30134ce0],ECX | 3001d6ab   89 0d e0 4c 13 30            MOV dword ptr [0x30134ce0],ECX
@@ -2134,7 +2084,7 @@ int32_t cg_hudSpinPrevTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30134ce4 (.data); refs=3 width=4; first=0x3001d6ea; owner=veh_checkpushclients.
  * Example: 3001d6ea   a1 e4 4c 13 30               MOV EAX,[0x30134ce4] | 3001d72d   89 0d e4 4c 13 30            MOV dword ptr [0x30134ce4],ECX | 3001d94b   89 0d e4 4c 13 30            MOV dword ptr [0x30134ce4],ECX
  */
-uint32_t cg_compassSpinPrevTime = (uint32_t)0x00000000u;
+int32_t cg_compassSpinPrevTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30134ce8 (.data); refs=4 width=4; first=0x30025571; owner=hudelem_destroyall.
  * Resolved from the machine code to a heap-buffer base POINTER (not a scalar):
  * the reader at 0x30025571 loads it into EBP and immediately uses it as the
@@ -2432,7 +2382,7 @@ cgWeaponInfo_t cg_weaponInfos[MAX_WEAPONS];
  */
 
 /* 0x30422054..0x3042205b are g_uiDCInstance.cursorx/cursory. CGVM_MOUSE_EVENT
- * copies cgs_cursorX/cgs_cursorY into those fields. */
+ * copies cgs.cursorX/cgs.cursorY into those fields. */
 /* 0x30422064..0x3044028b are owned by g_uiDCInstance fields; no separate storage. */
 /* Source: uo_cgame_mp_x86.dll 0x3044034c (.data); refs=21 width=4; first=0x30022686; owner=vectordistance2d.
  * Example: 30022686   8b 15 4c 03 44 30            MOV EDX,dword ptr [0x3044034c] | 3002ec6b   a1 4c 03 44 30               MOV EAX,[0x3044034c] | 3002edbb   a1 4c 03 44 30               MOV EAX,[0x3044034c]
@@ -2449,51 +2399,46 @@ cgWeaponInfo_t cg_weaponInfos[MAX_WEAPONS];
  * copies 0xe00 eight-byte pairs plus one final dword: exactly 0x7004 bytes.
  * Windows consumers place stringData at +0x2000, proving the complete layout in
  * gameState_t and the exact +0x7000 dataCount field. */
-gameState_t cg_gameState = { { 0 }, { 0 }, 0 };
+/* 0x30440a00..0x3044f180: the client static state object (globals.h cgs_t). */
+cgs_t cgs;
 /* Source: uo_cgame_mp_x86.dll 0x30447a04 (.data): cgs.glconfig, filled by
  * CG_Init's trap 0x4e. vidWidth/vidHeight are at original +0x84/+0x88. */
-glconfig_t cgs_glconfig = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30447aa4 (.data); refs=96; owner=pm_cmdscale label is wrong.
  * cgs.screenXScale (float). Written in the cgs-init path at 0x3002e016 as
  * (float)glconfig.vidWidth * (1.0f/640.0f) [FILD [0x30447a88]; FMUL
  * [0x3007c3f4]=0.0015625]; consumed as a float in every 2D-draw wrapper
  * (e.g. FMUL [0x30447aa4] at 0x30017d3b, and CG_DrawPic at 0x3001cae0, and
- * CG_DrawTurretTagQuad at 0x3001ccf0). Zero-initialized .data (BSS tail).
+ * CG_DrawRotatedQuadPic at 0x3001ccf0). Zero-initialized .data (BSS tail).
  * The 1/640 factor is proven from the writer's .rdata constant 0x3007c3f4.
  */
-float cgs_screenXScale = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x30447aa8 (.data); refs=96; owner=pm_cmdscale label is wrong.
  * cgs.screenYScale (float). Written in the cgs-init path at 0x3002e028 as
  * (float)glconfig.vidHeight * (1.0f/480.0f) [FILD [0x30447a8c]; FMUL
  * [0x3007c3f0]=0.0020833334]; consumed as a float in every 2D-draw wrapper
  * (e.g. FMUL [0x30447aa8] at 0x30017d0f, and CG_DrawPic at 0x3001caa4, and
- * CG_DrawTurretTagQuad at 0x3001ccf0). Zero-initialized .data (BSS tail).
+ * CG_DrawRotatedQuadPic at 0x3001ccf0). Zero-initialized .data (BSS tail).
  * The 1/480 factor is proven from the writer's .rdata constant 0x3007c3f0.
  */
-float cgs_screenYScale = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x30447ab0 (.data); refs=5 width=4; first=0x30018021.
  * cgs.serverCommandSequence — see globals.h. Read as the "cmd:%i" value by
  * CG_DrawSnapshot (0x30018021); written in the cgame init/config path (0x3002dfbb).
  * Example: 30018021   a1 b0 7a 44 30               MOV EAX,[0x30447ab0] | 3002dfbb   a3 b0 7a 44 30               MOV [0x30447ab0],EAX | 3003b476   a1 b0 7a 44 30               MOV EAX,[0x30447ab0]
  */
-int32_t cgs_serverCommandSequence = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447ab4 (.data): cg.processedSnapshotNum — the
  * snapshot number cgame has consumed up through (see globals.h). Signed. Retyped from
  * the mechanical uint32_t (owner=g_runframe was the first-touching function).
  * Example: 3002dfb5   89 15 b4 7a 44 30            MOV dword ptr [0x30447ab4],EDX | 3003d220   a1 b4 7a 44 30               MOV EAX,[0x30447ab4] | 3003d247   a1 b4 7a 44 30               MOV EAX,[0x30447ab4]
  */
-int32_t cg_processedSnapshotNum = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447ab8 (.data); refs=5 width=4; first=0x30018bd0.
- * cgs_localServer — the cgame "config values already registered"
+ * cgs.localServer — the cgame "config values already registered"
  * once-guard. Set nonzero in the cgame config/init path (0x3002b20d, from a trap
  * return value used as a sentinel handle), then read as `if (flag != 0) return;`
  * by every config-value setter to make the registration idempotent:
- * CG_SetConfigValues (0x300383cf, 0x30038437), the sibling setter at 0x300383cf,
+ * CG_ParseWolfinfo (0x300383cf, 0x30038437), the sibling setter at 0x300383cf,
  * and 0x30018bd0. Role name; exact CoD symbol unproven. The mechanical
  * owner=cmd_veh_fireturret label is a wrong first-touch guess and is rejected.
  * Example: 30018bd0   a1 b8 7a 44 30               MOV EAX,[0x30447ab8] | 3002b20d   a3 b8 7a 44 30               MOV [0x30447ab8],EAX | 300383c7   a1 b8 7a 44 30               MOV EAX,[0x30447ab8]
  */
-int32_t cgs_localServer = 0;
 /* cgs serverinfo mirror cluster (see globals.h for full evidence). Filled by
  * CG_ParseServerinfo (0x30038380) from config string 0 via Info_ValueForKey,
  * then read by many cgame consumers. Contiguous: gametype[32], hostname[256],
@@ -2502,164 +2447,129 @@ int32_t cgs_localServer = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447abc (.data). cgs.gametype (g_gametype
  * value, Q_strncpyz size 0x20). Written by CG_ParseServerinfo 0x300383bd; read
  * by 0x3002d5ef/0x30031c40/0x30036361. */
-char cgs_gametype[32] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30447adc (.data). cgs.hostname (sv_hostname
  * value, Q_strncpyz size 0x100). Written by CG_ParseServerinfo 0x300383a1; read
  * by 0x30036757/0x300367cd/0x3003682e. */
-char cgs_hostname[256] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30447bdc (.data). cgs.maxclients
  * (atoi(sv_maxclients)). Written by CG_ParseServerinfo 0x300383fd; read as int
  * by 0x30026344 (CMP) and 0x300327f1 (MOV EBP). */
-int32_t cgs_maxclients = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447be0 (.data). cgs.mapname ("maps/mp/%s.bsp"
  * from serverinfo mapname, Com_sprintf size 0x40). Written by CG_ParseServerinfo
  * 0x30038412; read by 0x3002e0f7..0x3002e1f8 and 0x30036420. */
-char cgs_mapname[MAX_QPATH] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30447c20..0x30447ca0 (.data).
  * cgs red/blue team-name buffers.  They occupy the two 64-byte fields between
  * mapname and the vote state; this build never directly references either field. */
-char cgs_teamNames[2][64] = { { 0 } };
 /* cgame vote HUD display cluster (see globals.h for full evidence). Rebuilt in
  * batch by CG_BuildVoteHudStrings (0x3002ddf0), per-field by the config-string
  * dispatcher (0x30038e70 cases 0x10/0x11/0x12/0x13), drawn by 0x3001b7d0. */
 /* Source: uo_cgame_mp_x86.dll 0x30447ca0 (.data); refs=10 width=4; first=0x3001b814. */
-int32_t cg_voteTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447ca4 (.data); refs=5; first=0x3001bae1.
  * CG_PlayFxOnTag's indexed instruction uses this numerical displacement only
- * because MSVC folded the effect-id ASCII bias into the cg_effectDefs address;
+ * because MSVC folded the effect-id ASCII bias into the cgs.effectDefs address;
  * it does not access the vote object. */
-int32_t cg_voteYes = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447ca8 (.data); refs=4; first=0x3001badb. */
-int32_t cg_voteNo = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447cac (.data); refs=5 width=4; first=0x3001ba0e.
  * cgs.voteModified flag (set by dispatcher 0x30039003, tested/cleared by drawer). */
-qboolean cg_voteModified = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x30447cb0..0x30447daf (.data); refs=5;
  * cgs.voteString[256]. The two byte stores at +255 explicitly terminate the
  * preceding strncpy(...,255); there is no consumer proving a separate flag. */
-char cg_voteString[256] = { 0 };
 /* The standard two-team vote block: four parallel two-int arrays followed by
  * two 256-byte vote strings.  No instruction in this build references the block,
- * but its field sizes exactly fill the interval before cg_timeoutEndTime. */
+ * but its field sizes exactly fill the interval before cgs.timeoutEndTime. */
 /* Source: uo_cgame_mp_x86.dll 0x30447db0..0x30447db8 (.data). */
-int32_t cg_teamVoteTime[2] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30447db8..0x30447dc0 (.data). */
-int32_t cg_teamVoteYes[2] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30447dc0..0x30447dc8 (.data). */
-int32_t cg_teamVoteNo[2] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30447dc8..0x30447dd0 (.data). */
-qboolean cg_teamVoteModified[2] = { qfalse };
 /* Source: uo_cgame_mp_x86.dll 0x30447dd0..0x30447fd0 (.data). */
-char cg_teamVoteString[2][256] = { { 0 } };
 /* Source: uo_cgame_mp_x86.dll 0x30447fd0 (.data); refs=11 width=4; first=0x3001bbd3; owner=pm_reloadclip.
  * Example: 3001bbd3   a1 d0 7f 44 30               MOV EAX,[0x30447fd0] | 3001bc08   8b 0d d0 7f 44 30            MOV ECX,dword ptr [0x30447fd0] | 3002dea3   c7 05 d0 7f 44 30 00 00 00 00 MOV dword ptr [0x30447fd0],0x0
  */
-int32_t cg_timeoutEndTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447fd4 (.data); refs=4 width=4; first=0x3001bc28; owner=pm_reloadclip.
  * Example: 3001bc28   8b 0d d4 7f 44 30            MOV ECX,dword ptr [0x30447fd4] | 3002de97   c7 05 d4 7f 44 30 00 00 00 00 MOV dword ptr [0x30447fd4],0x0 | 3002decd   c7 05 d4 7f 44 30 01 00 00 00 MOV dword ptr [0x30447fd4],0x1
  */
-int32_t cg_timeoutActive = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30447fd8 (.data); refs=3 width=imm; first=0x3001bc31; owner=pm_reloadclip.
  * Example: 3001bc31   68 d8 7f 44 30               PUSH 0x30447fd8 | 3002df0d   68 d8 7f 44 30               PUSH 0x30447fd8 | 30039137   68 d8 7f 44 30               PUSH 0x30447fd8
  * The stores at 0x3002df1a/0x30039144 write the final terminator byte of the
  * same 256-byte string, not a separately consumed dirty flag. */
-char cg_timeoutString[256] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x304480d8 (.data): first signed HUD-stat sibling,
  * initialized from config string 14 by Q_atoi. */
-int32_t cg_hudStat14Value = 0;
 /* Source: uo_cgame_mp_x86.dll 0x304480dc (.data); refs=4 width=4; first=0x30031521.
- * cg_hudStat5Value — middle sibling of the parallel HUD-stat int array
+ * cgs.scores1 — middle sibling of the parallel HUD-stat int array
  * d8/dc/e0 (see globals.h). Signed, compared against the sentinel -9999 by its
  * display emitter CG_DrawRedScore (0x30031521); mechanical
  * owner=menuparse_itemdef label rejected. Zero-initialized .data.
  * Example: 30031521   a1 dc 80 44 30               MOV EAX,[0x304480dc] | 30031b60   a1 dc 80 44 30               MOV EAX,[0x304480dc] | 3003885d   a3 dc 80 44 30               MOV [0x304480dc],EAX
  */
-int32_t cg_hudStat5Value = 0;
 /* Source: uo_cgame_mp_x86.dll 0x304480e0 (.data); refs=4 width=4; first=0x300315f1.
- * cg_hudStat6Value — atoi-parsed system-info HUD integer stat (see globals.h).
+ * cgs.scores2 — atoi-parsed system-info HUD integer stat (see globals.h).
  * Zero-initialized; the mechanical owner=script_orbit label is rejected (HUD state).
  * Example: 300315f1 MOV EAX,[0x304480e0] | 30031bd0 MOV EAX,[0x304480e0] | 3003887b MOV [0x304480e0],EAX
  */
-int32_t cg_hudStat6Value = 0;
 /* Source: uo_cgame_mp_x86.dll 0x304480e4..0x304484e3 (.data).
- * cg_gameModels[256] — registered handles for the CS_MODELS block. The graphics
+ * cgs.gameModels[256] — registered handles for the CS_MODELS block. The graphics
  * registration loop at 0x3002c6fd starts with config string 0x196 and destination
  * 0x304480e8, proving that it fills elements 1..255 and leaves element 0 empty.
  * vmMain command 10 and four entity render paths index the same base directly as
  * [index*4 + 0x304480e4]. The previous split scalar at 0x304480e4 plus an array at
  * 0x304480e8 was therefore one element late. */
-qhandle_t cg_gameModels[CS_MODELS_COUNT] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x304484e4..0x30448624 (.data); the cgame effect-handle
- * table cg_effectDefs[80] (see globals.h). Consumers index cg_effectDefs[id] for
+ * table cgs.effectDefs[80] (see globals.h). Consumers index cgs.effectDefs[id] for
  * 0 < id < 80 (0x300164f1, 0x30021b17, 0x3002272f); the registration loop at
- * 0x3002c760 writes engine effect handles into it starting at &cg_effectDefs[1]
+ * 0x3002c760 writes engine effect handles into it starting at &cgs.effectDefs[1]
  * (0x304484e8). Zero-initialized storage; filled at runtime by the registration
  * pass. Supersedes the mechanical g_data_bg_indexforstring_304484e4 and the
  * spuriously split element-[1] symbol g_data_pm_updateviewangles_304484e8.
  */
-uint32_t cg_effectDefs[80];
 /* Source: uo_cgame_mp_x86.dll 0x30448624 (.data); 124-byte shellshock_t.
- * cg_consoleShellShock: the manual "cg_shellshock" console-command parameter
+ * cgs.shellshocks[0]: the manual "cg_shellshock" console-command parameter
  * block (declared in client_recovered.h). Consumers: CG_ShellShock_f
  * (0x3001755f fills it via CG_SetShellShockParams), scene reader 0x30042160
  * (0x30042508 uses it as the active manual shellshock), and 0x3003921c.
  * The mechanical owner=concatargs label was a wrong size-guess name for
  * 0x300174b0. Zero-initialized .data. */
-shellshock_t cg_consoleShellShock;
 /* Source: uo_cgame_mp_x86.dll 0x304486a0 (.data); refs=1 width=imm; first=0x3002c7af; owner=pm_updateviewangles.
  * Example: 3002c7af   be a0 86 44 30               MOV ESI,0x304486a0
  */
-shellshock_t cg_shellShocks[15];
 /* Source: uo_cgame_mp_x86.dll 0x30448de4 (.data); refs=2 width=4; first=0x3002c641; owner=pm_updateviewangles.
  * Example: 3002c641   a3 e4 8d 44 30               MOV [0x30448de4],EAX | 3002c6b0   a1 e4 8d 44 30               MOV EAX,[0x30448de4]
  */
-int32_t cg_numInlineModels = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30448de8..0x304495e7 (.data); base of an
  * MAX_SUBMODELS-row int32 array indexed
  * by currentState.modelindex. Renamed from the mechanical g_data_matrixmultiply43_30448de8
  * (owner label = the rejected size-guess name of CG_Mover at 0x3001f120; the export
- * captured only the first dword). This is cg_inlineModelHandles[], the registered
+ * captured only the first dword). This is cgs.inlineDrawModel[], the registered
  * handle table for "*N" inline/brush models (see globals.h). Writers/readers:
  * 3001f22e MOV ECX,[EAX*4+0x30448de8] (CG_Mover read) | 3001f388 MOV EAX,[EDX*4+0x30448de8]
  * | 3002c67b MOV [EBP*4+0x30448de8],EAX (registration store).
  * The next proven datum begins at 0x304495e8, so the complete 0x800-byte
  * interval is one 512-entry table. */
-int32_t cg_inlineModelHandles[MAX_SUBMODELS];
 /* Source: uo_cgame_mp_x86.dll 0x304495e8..0x3044ade8 (.data).
  * cgs.inlineModelMidpoints[MAX_SUBMODELS]. CG_RegisterGraphics starts its loop at
  * model 1, hence the immediate 0x304495f4 == &array[1], advances by 0xc per model,
- * and is bounded by cg_numInlineModels.  CG_EntityEffects indexes the same base
+ * and is bounded by cgs.numInlineModels.  CG_EntityEffects indexes the same base
  * at 0x304495e8 with modelindex * 0xc.  The exact interval is 512 vec3_t entries. */
-vec3_t cg_inlineModelMidpoints[MAX_SUBMODELS];
 /* Source: uo_cgame_mp_x86.dll 0x3044ade8 (.data); refs=3; owner=reached_binarymover.
  * cgs.teamChatMsgs — team-chat scroll ring, TEAMCHAT_HEIGHT lines of
  * TEAMCHAT_LINE_BYTES (271 = stride 0x10f). Written by CG_AddToTeamChat
  * (0x30039390); read by the team-info drawer (0x30018770). Mechanically captured
  * as one uint32_t; the 0x10f stride over an 8-entry mod ring proves the array. */
-char teamChatMsgs[TEAMCHAT_HEIGHT][TEAMCHAT_LINE_BYTES] = { { 0 } };
 /* Source: uo_cgame_mp_x86.dll 0x3044b660 (.data); refs=4 width=4; owner=reached_binarymover.
  * cgs.teamChatMsgTimes[TEAMCHAT_HEIGHT] — cg.time stamp per ring line, indexed
- * [teamChatPos % chatHeight]. */
-int teamChatMsgTimes[TEAMCHAT_HEIGHT] = { 0 };
+ * [cgs.teamChatPos % chatHeight]. */
 /* Source: uo_cgame_mp_x86.dll 0x3044b680 (.data); refs=11 width=4; owner=reached_binarymover.
  * cgs.teamChatPos — monotonic ring write cursor (indexed modulo chatHeight). */
-int teamChatPos = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b684 (.data); refs=6 width=4; owner=reached_binarymover.
- * cgs.teamChatLastPos — oldest visible ring line; trails teamChatPos by <=chatHeight. */
-int teamChatLastPos = 0;
+ * cgs.teamChatLastPos — oldest visible ring line; trails cgs.teamChatPos by <=chatHeight. */
 /* The cgs cursor coordinates are copied into g_uiDCInstance.cursorx/cursory by
  * vmMain's CGVM_MOUSE_EVENT command. Their placement immediately after the
  * cgs.teamChat* fields identifies them as the trailing cursor state in cgs. */
 /* Source: uo_cgame_mp_x86.dll 0x3044b688 (.data). */
-int32_t cgs_cursorX = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b68c (.data). */
-int32_t cgs_cursorY = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b69c..0x3044b6a8 (.data); the FOV-zoom fade
  * animator (see cgFovFade_t in globals.h). The mechanical export split it into
  * four uint32 g_data_vectosignedangles_* scalars (wrong first-touch owner);
- * superseded here as one 16-byte struct. Writers: CG_StartFovFade (0x3001ab50),
- * CG_CalcFov (0x3003ffc0). Reader/evaluator: 0x3001a7c0. Zero-initialized. */
-cgFovFade_t cg_fovFade = { 0.0f, 0.0f, 0, 0 };
+ * superseded here as one 16-byte struct. Writers: CG_Fade (0x3001ab50),
+ * CG_GetViewFov (0x3003ffc0). Reader/evaluator: 0x3001a7c0. Zero-initialized. */
 /* Source: uo_cgame_mp_x86.dll 0x3044b6ac (.data); refs=10 width=4; first=0x30018cfa.
  * (owner=cmd_veh_fireturret label is wrong.)
  * cgs.media hudSoftLine shader handle. Registered at 0x3002dfcc as
@@ -2669,92 +2579,76 @@ cgFovFade_t cg_fovFade = { 0.0f, 0.0f, 0, 0 };
  * family: CG_FillRect (0x3001c4e0) and the line drawers at 0x3001c8e0/0x3001c980/
  * 0x3001ca20. Zero-initialized .data (BSS tail); the engine fills it at asset
  * registration. */
-qhandle_t cgs_media_whiteShader = 0;       /* 0x3044b6ac */
-qhandle_t cgs_media_hudSoftLineShader = 0; /* 0x3044b6b0 */
-qhandle_t cgs_media_hudSoftLineHShader = 0;/* 0x3044b6b4 */
+/* 0x3044b6ac */
+/* 0x3044b6b0 */
+/* 0x3044b6b4 */
 /* Source: uo_cgame_mp_x86.dll 0x3044b6b8 (.data); refs=1 width=4; first=0x3002c4d6; owner=pm_updateviewangles.
  * Example: 3002c4d6   a3 b8 b6 44 30               MOV [0x3044b6b8],EAX
  */
-qhandle_t cgs_media_hudAxisIcon = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6bc (.data); refs=1 width=4; first=0x3002c4c5; owner=pm_updateviewangles.
  * Example: 3002c4c5   a3 bc b6 44 30               MOV [0x3044b6bc],EAX
  */
-qhandle_t cgs_media_hudAlliedIcon = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6c0 (.data); refs=3 width=4; first=0x30017e23.
  * cgs.media hudColorBar shader handle (owner=cg_initvote label is wrong). Registered
  * at 0x3002c4b4 with the qhandle_t returned by the "hudColorBar" shader lookup
  * (string 0x30078048). Consumed by CG_DrawTeamBackground (0x30017e23) and 0x3001890c.
  * Example: 30017e23 MOV EAX,[0x3044b6c0] | 3001890c MOV ECX,[0x3044b6c0] | 3002c4b4 MOV [0x3044b6c0],EAX
  */
-qhandle_t cgs_media_hudColorBar = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6c8 (.data); refs=2 width=4; first=0x3002c567.
- * cg_railCoreShader — qhandle_t of the "railCore" shader. Written once by the
+ * cgs.media.railCoreShader — qhandle_t of the "railCore" shader. Written once by the
  * cgame media registration (0x3002c567: EAX = trap_R_RegisterShader("railCore", 2)),
  * read by the rail-trail segment builder (0x30043107 -> refEntity.spriteShaderHandle).
  * Name resolved from the registered shader string; supersedes owner=pm_updateviewangles.
  */
-qhandle_t cg_railCoreShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6cc (.data); refs=3 width=4; first=0x3002c54d; owner=pm_updateviewangles.
  * Example: 3002c54d   a3 cc b6 44 30               MOV [0x3044b6cc],EAX | 3003a02f   8b 0d cc b6 44 30            MOV ECX,dword ptr [0x3044b6cc] | 3003a0bf   a1 cc b6 44 30               MOV EAX,[0x3044b6cc]
  */
-/* cgs_voiceChatIcon: "headiconVoiceChat" shader handle (owner label above is the
+/* cgs.media.voiceChatIcon: "headiconVoiceChat" shader handle (owner label above is the
  * mechanical first-touch and is incorrect). See globals.h. */
 /* Source: uo_cgame_mp_x86.dll 0x3044b6cc. */
-uint32_t cgs_voiceChatIcon = (uint32_t)0x00000000u;
-/* cgs_talkBalloonIcon: "headiconTalkBalloon" shader handle (owner label above is
+/* cgs.media.balloonShader: "headiconTalkBalloon" shader handle (owner label above is
  * the mechanical first-touch and is incorrect). See globals.h.
  * Source: uo_cgame_mp_x86.dll 0x3044b6d0 (.data); refs=2 width=4; first=0x3002c55d.
  * Example: 3002c55d   a3 d0 b6 44 30               MOV [0x3044b6d0],EAX | 30032c0b   a1 d0 b6 44 30               MOV EAX,[0x3044b6d0]
  */
-qhandle_t cgs_talkBalloonIcon = (qhandle_t)0;
-/* cgs_disconnectedIcon: "headiconDisconnected" shader handle (owner label above is
+/* cgs.media.connectionShader: "headiconDisconnected" shader handle (owner label above is
  * the mechanical first-touch and is incorrect). See globals.h.
  * Source: uo_cgame_mp_x86.dll 0x3044b6d4 (.data); refs=2 width=4; first=0x3002bb25.
  * Example: 3002bb25   a3 d4 b6 44 30               MOV [0x3044b6d4],EAX | 30032ba8   a1 d4 b6 44 30               MOV EAX,[0x3044b6d4]
  */
-qhandle_t cgs_disconnectedIcon = (qhandle_t)0;
-/* cgs_youInKillCamIcon: "headiconYouInKillCam" shader handle (owner label above is
+/* cgs.media.youInKillCamIcon: "headiconYouInKillCam" shader handle (owner label above is
  * the mechanical first-touch and is incorrect). See globals.h.
  * Source: uo_cgame_mp_x86.dll 0x3044b6d8 (.data); refs=2 width=4; first=0x3002bb36.
  * Example: 3002bb36   a3 d8 b6 44 30               MOV [0x3044b6d8],EAX | 30032b7f   8b 15 d8 b6 44 30            MOV EDX,dword ptr [0x3044b6d8]
  */
-qhandle_t cgs_youInKillCamIcon = (qhandle_t)0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6dc (.data); refs=1 width=4; first=0x3002bbee; owner=pm_updateviewangles.
  * Example: 3002bbee   a3 dc b6 44 30               MOV [0x3044b6dc],EAX
  */
-qhandle_t cgs_media_selectShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6e4 (.data); refs=3 width=4; first=0x3002bbdd; owner=pm_updateviewangles.
  * Example: 3002bbdd   a3 e4 b6 44 30               MOV [0x3044b6e4],EAX | 30048706   8b 0d e4 b6 44 30            MOV ECX,dword ptr [0x3044b6e4] | 30048870   a1 e4 b6 44 30               MOV EAX,[0x3044b6e4]
  */
-qhandle_t cgs_media_tracerShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6e8 (.data); refs=1 width=4; first=0x3002bb03; owner=pm_updateviewangles.
  * Example: 3002bb03   a3 e8 b6 44 30               MOV [0x3044b6e8],EAX
  */
-qhandle_t cgs_media_lagometerShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6ec (.data); refs=2 width=4; first=0x30018be9; owner=cmd_veh_fireturret.
  * Example: 30018be9   a1 ec b6 44 30               MOV EAX,[0x3044b6ec] | 3002bb14   a3 ec b6 44 30               MOV [0x3044b6ec],EAX
  */
-qhandle_t cgs_lagometerShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6f0 (.data); refs=5 width=4; first=0x3001d1a8; owner=initweaponinfo.
  * Example: 3001d1a8   a1 f0 b6 44 30               MOV EAX,[0x3044b6f0] | 3001d1ba   a1 f0 b6 44 30               MOV EAX,[0x3044b6f0] | 3001d1cf   a1 f0 b6 44 30               MOV EAX,[0x3044b6f0]
  */
-qhandle_t cgs_media_backTileShader = 0; /* 0x3044b6f0; resolved from CG_TileClear (0x3001d160): registered via CG_RegisterShader (0x3003db80) at 0x3002c481, read 5x by CG_TileClear as the background-tile shader handle. */
+/* 0x3044b6f0; resolved from CG_TileClear (0x3001d160): registered via CG_RegisterShader (0x3003db80) at 0x3002c481, read 5x by CG_TileClear as the background-tile shader handle. */
 /* Source: uo_cgame_mp_x86.dll 0x3044b6f4 (.data); refs=2 width=4; first=0x3002c492; owner=pm_updateviewangles.
  * Example: 3002c492   a3 f4 b6 44 30               MOV [0x3044b6f4],EAX | 30046cc9   8b 15 f4 b6 44 30            MOV EDX,dword ptr [0x3044b6f4]
  */
-qhandle_t cgs_media_hudNoWeaponIcon = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044b6f8..0x3044b720 (.data).
  * CG_DrawCursorhint indexes this same shared cursor-hint range; the eight
  * registered shader stores prove elements 2..9 and elements 0..1 remain zero. */
-qhandle_t cgs_media_usableHintShaders[CURSOR_HINT_BUILTIN_ICON_COUNT] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044b720 (.data); refs=3 width=4; first=0x3002bc8a; owner=pm_updateviewangles.
  * Example: 3002bc8a   a3 20 b7 44 30               MOV [0x3044b720],EAX | 300446d7   89 04 9d 20 b7 44 30         MOV dword ptr [EBX*0x4 + 0x3044b720],EAX | 300446e6   89 0c 9d 20 b7 44 30         MOV dword ptr [EBX*0x4 + 0x3044b720],ECX
  */
-qhandle_t cg_weaponHudIcons[MAX_WEAPONS] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044b920 (.data); refs=2 width=4; first=0x3004473b; owner=bg_checkpronevalid.
  * Example: 3004473b   89 04 9d 20 b9 44 30         MOV dword ptr [EBX*0x4 + 0x3044b920],EAX | 3004474a   89 14 9d 20 b9 44 30         MOV dword ptr [EBX*0x4 + 0x3044b920],EDX
  */
-qhandle_t cg_weaponAmmoIcons[MAX_WEAPONS] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044bb24..0x3044bb47 (.data); nine consecutive
  * 4-byte qhandle_t slots. Consolidated from the mechanical
  * g_data_pm_updateviewangles_3044bb{24,28,2c,30,34,38,3c,40,44} (that owner label
@@ -2764,33 +2658,28 @@ qhandle_t cg_weaponAmmoIcons[MAX_WEAPONS] = { 0 };
  *   [4]=hudStanceFlash   [5]=hudFatigueStand [6]=hudFatigueCrouch
  *   [7]=hudFatigueProne  [8]=hudFatigueSprint
  * Read as indexed handles by CG_DrawPlayerStance (0x3002f63b..0x3002f8db). */
-qhandle_t cg_stanceHudShaders[9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044bb48 (.data); refs=1 width=4; first=0x3002bd2b; owner=pm_updateviewangles.
  * Example: 3002bd2b   c7 05 48 bb 44 30 00 00 00 00 MOV dword ptr [0x3044bb48],0x0
  */
-qhandle_t cg_hudObjectiveReserved = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044bb4c..0x3044bb57 (.data); three consecutive
  * 4-byte qhandle_t slots (0x3044bb4c/0x50/0x54). Consolidated from the mechanical
  * g_data_pm_updateviewangles_3044bb4c/50/54 placeholders (owner label was a
  * size-guess and wrong). Written by objective-asset setup at 0x3002bd41/bd52/bd63 via
- * trap_R_RegisterShader(name,5); read as an array by CG_GetObjectiveShaderForDir
+ * trap_R_RegisterShader(name,5); read as an array by CG_ObjectiveIcon
  * (0x3002fe50 MOV EAX,[ESI*4 + 0x3044bb4c]).
  *   3002bd41 MOV [0x3044bb4c],EAX  (= RegisterShader("hudObjective"))
  *   3002bd52 MOV [0x3044bb50],EAX  (= RegisterShader("hudObjectiveUp"))
  *   3002bd63 MOV [0x3044bb54],EAX  (= RegisterShader("hudObjectiveDown"))
  */
-qhandle_t cg_objectiveShaders[3] = { 0, 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044bb58 (.data); refs=2 width=4; first=0x30016b9d; owner=cg_asset_parse.
  * Example: 30016b9d   8b 14 b5 58 bb 44 30         MOV EDX,dword ptr [ESI*0x4 + 0x3044bb58] | 3002bd77   a3 58 bb 44 30               MOV [0x3044bb58],EAX
  */
-qhandle_t cg_compassFriendlyShaders[2] = { 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044bb5c (.data); refs=2 width=4; first=0x30016b80; owner=cg_asset_parse.
  * Example: 30016b80   8b 15 5c bb 44 30            MOV EDX,dword ptr [0x3044bb5c] | 3002bd88   a3 5c bb 44 30               MOV [0x3044bb5c],EAX
  */
 /* Source: uo_cgame_mp_x86.dll 0x3044bb60 (.data); refs=2 width=4; first=0x30017193; owner=cg_drawcompasstanks.
  * Example: 30017193   8b 0d 60 bb 44 30            MOV ECX,dword ptr [0x3044bb60] | 3002bd92   a3 60 bb 44 30               MOV [0x3044bb60],EAX
  */
-qhandle_t cg_compassTankShaders[3] = { 0, 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044bb64 (.data); refs=2 width=4; first=0x300171c7; owner=cg_drawcompasstanks.
  * Example: 300171c7   a1 64 bb 44 30               MOV EAX,[0x3044bb64] | 3002bdaa   a3 64 bb 44 30               MOV [0x3044bb64],EAX
  */
@@ -2800,45 +2689,37 @@ qhandle_t cg_compassTankShaders[3] = { 0, 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044bb6c (.data); refs=2 width=4; first=0x3001aac9; owner=cg_ejectweaponbrass.
  * Example: 3001aac9   8b 0d 6c bb 44 30            MOV ECX,dword ptr [0x3044bb6c] | 3002bdc5   a3 6c bb 44 30               MOV [0x3044bb6c],EAX
  */
-qhandle_t cg_hitDirectionShader = 0; /* 0x3044bb6c; "hudHitDirection" 2D shader handle. See globals.h. */
+/* 0x3044bb6c; "hudHitDirection" 2D shader handle. See globals.h. */
 /* Source: uo_cgame_mp_x86.dll 0x3044bb70 (.data); first=0x30017cfb.
- * cg_numberShaders[11] — HUD bitmap-number shader handles ('0'..'9', then '-');
+ * cgs.media.numberShaders[11] — HUD bitmap-number shader handles ('0'..'9', then '-');
  * registered by the loop at 0x3002bad1 and read by the digit drawer 0x30031300.
  * See globals.h. The mechanical export captured only element 0; superseded as the
  * full qhandle_t[11] array. owner=pm_cmdscale (a first-toucher) rejected.
  * Example: 3002badf   89 86 70 bb 44 30            MOV dword ptr [ESI + 0x3044bb70],EAX | 3003146f   8b 0c b5 70 bb 44 30         MOV ECX,dword ptr [ESI*0x4 + 0x3044bb70]
  */
-qhandle_t cg_numberShaders[11] = {0};
 /* Source: uo_cgame_mp_x86.dll 0x3044bb9c (.data); refs=2 width=4; first=0x3002c5e4; owner=pm_updateviewangles.
  * Example: 3002c5e4   a3 9c bb 44 30               MOV [0x3044bb9c],EAX | 30032d55   8b 15 9c bb 44 30            MOV EDX,dword ptr [0x3044bb9c]
  */
-qhandle_t cgs_media_markShadowShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044bba0 (.data); refs=1 width=4; first=0x3002c4a3; owner=pm_updateviewangles.
  * Example: 3002c4a3   a3 a0 bb 44 30               MOV [0x3044bba0],EAX
  */
-qhandle_t cgs_media_flareShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044bba4 (.data); refs=2 width=4; first=0x3002c5fd; owner=pm_updateviewangles.
  * Example: 3002c5fd   a3 a4 bb 44 30               MOV [0x3044bba4],EAX | 30032f3e   a1 a4 bb 44 30               MOV EAX,[0x3044bba4]
  */
-qhandle_t cgs_media_wakeMarkShader = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044bba8 (.data); refs=1 width=4; first=0x3002c503; owner=pm_updateviewangles.
  * Example: 3002c503   a3 a8 bb 44 30               MOV [0x3044bba8],EAX
  */
-qhandle_t cgs_media_headiconAlliesFlag = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbac (.data); refs=1 width=4; first=0x3002c4e7; owner=pm_updateviewangles.
  * Example: 3002c4e7   a3 ac bb 44 30               MOV [0x3044bbac],EAX
  */
-qhandle_t cgs_media_headiconAxisFlag = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbb0 (.data); refs=1 width=4; first=0x3002b615; owner=playercmd_finishplayerdamage.
  * Example: 3002b615   a3 b0 bb 44 30               MOV [0x3044bbb0],EAX
  */
-const char *cg_soundPlayerGib = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbb4 (.data); refs=1 width=4; first=0x3002b62a; owner=playercmd_finishplayerdamage.
  * Example: 3002b62a   a3 b4 bb 44 30               MOV [0x3044bbb4],EAX
  */
-const char *cg_soundPlayerGibBounce = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbb8 (.data); refs=3 width=4; first=0x30022eab.
- * cg_soundOutOfAmmo: the registered "player_out_of_ammo" local-sound identifier.
+ * cgs.media.soundOutOfAmmo: the registered "player_out_of_ammo" local-sound identifier.
  * The cgame sound-registration pass (0x3002b560) registers "player_out_of_ammo"
  * (string 0x30078794) via engine syscall 0xc3 and stores the returned handle here:
  * the store MOV [0x3044bbb8],EAX at 0x3002b654 captures the result of the syscall
@@ -2848,280 +2729,215 @@ const char *cg_soundPlayerGibBounce = NULL;
  * function, not the identity) to const char * to match CG_PlaySoundAliasByName.
  * Example: 30034a8a   a1 b8 bb 44 30               MOV EAX,[0x3044bbb8]
  */
-const char *cg_soundOutOfAmmo = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbbc (.data); refs=2 width=4; first=0x30022a4f; owner=cmd_callvote_f.
  * Example: 30022a4f   8b 0d bc bb 44 30            MOV ECX,dword ptr [0x3044bbbc] | 3002b67e   a3 bc bb 44 30               MOV [0x3044bbbc],EAX
  */
-const char *cg_soundLandDamage = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbc0 (.data); refs=1 width=4; first=0x300234bc; owner=cmd_callvote_f.
  * Example: 300234bc   a1 c0 bb 44 30               MOV EAX,[0x3044bbc0]
  */
-const char *cg_soundDeath = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbc4 (.data); refs=1 width=4; first=0x3002318f; owner=cmd_callvote_f.
  * Example: 3002318f   8b 0d c4 bb 44 30            MOV ECX,dword ptr [0x3044bbc4]
  */
-const char *cg_soundPlayerTeleportIn = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbc8 (.data); refs=1 width=4; first=0x300231a9; owner=cmd_callvote_f.
  * Example: 300231a9   a1 c8 bb 44 30               MOV EAX,[0x3044bbc8]
  */
-const char *cg_soundPlayerTeleportOut = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbcc (.data); refs=1 width=4; first=0x300231ce; owner=cmd_callvote_f.
  * Example: 300231ce   8b 15 cc bb 44 30            MOV EDX,dword ptr [0x3044bbcc]
  */
-const char *cg_soundItemRespawn = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbd0 (.data); refs=4 width=4; first=0x3001ba2b; owner=cg_drawtracer.
  * Example: 3001ba2b   a1 d0 bb 44 30               MOV EAX,[0x3044bbd0] | 3002b669   a3 d0 bb 44 30               MOV [0x3044bbd0],EAX | 3003ade6   8b 15 d0 bb 44 30            MOV EDX,dword ptr [0x3044bbd0]
  */
-const char *cgs_media_playerTalkSound = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044bbd4 (.data); refs=2 width=4; first=0x30023257; owner=cmd_callvote_f.
  * Example: 30023257   8b 04 85 d4 bb 44 30         MOV EAX,dword ptr [EAX*0x4 + 0x3044bbd4] | 3002b7a0   bf d4 bb 44 30               MOV EDI,0x3044bbd4
  */
-const char *cg_grenadeBounceSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bc30 (.data); refs=2 width=4; first=0x30023417; owner=cmd_callvote_f.
  * Example: 30023417   8b 04 bd 30 bc 44 30         MOV EAX,dword ptr [EDI*0x4 + 0x3044bc30] | 3002b7b4   bf 30 bc 44 30               MOV EDI,0x3044bc30
  */
-const char *cg_grenadeExplodeSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bc8c..0x3044bce8 (.data).
  * One dormant 23-surface handle bank in the contiguous media layout. */
-const char *cg_unusedSurfaceSoundSet0[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bce8 (.data); refs=1 width=imm; first=0x3002b7c3; owner=playercmd_finishplayerdamage.
  * Example: 3002b7c3   bf e8 bc 44 30               MOV EDI,0x3044bce8
  */
-const char *cg_rocketExplodeSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bd44..0x3044bda0 (.data).
  * One dormant 23-surface handle bank in the contiguous media layout. */
-const char *cg_unusedSurfaceSoundSet1[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bda0 (.data); refs=1 width=imm; first=0x3002b7e1; owner=playercmd_finishplayerdamage.
  * Example: 3002b7e1   bf a0 bd 44 30               MOV EDI,0x3044bda0
  */
-const char *cg_artilleryExplodeSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bdfc (.data); refs=1 width=imm; first=0x3002b7d2; owner=playercmd_finishplayerdamage.
  * Example: 3002b7d2   bf fc bd 44 30               MOV EDI,0x3044bdfc
  */
-const char *cg_mortarExplodeSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044be58 (.data); refs=1 width=imm; first=0x3002b7f0; owner=playercmd_finishplayerdamage.
  * Example: 3002b7f0   bf 58 be 44 30               MOV EDI,0x3044be58
  */
-const char *cg_tankExplodeSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044beb4..0x3044bf10 (.data).
  * A 23-surface handle bank. CG_EntityEvent indexes it through the compiler's
  * base-minus-four form [event*4 + 0x3044bf0c] for event values 0x46..0x5c. */
-const char *cg_eventSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bf10 (.data); refs=3 width=4; first=0x3002b7ff; owner=playercmd_finishplayerdamage.
  * Example: 3002b7ff   bf 10 bf 44 30               MOV EDI,0x3044bf10 | 30048f11   8b 04 95 10 bf 44 30         MOV EAX,dword ptr [EDX*0x4 + 0x3044bf10] | 3004906b   8b 04 b5 10 bf 44 30         MOV EAX,dword ptr [ESI*0x4 + 0x3044bf10]
  */
-const char *cg_bulletSmallSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bf6c (.data); refs=3 width=4; first=0x3002b80e; owner=playercmd_finishplayerdamage.
  * Example: 3002b80e   bf 6c bf 44 30               MOV EDI,0x3044bf6c | 30048f04   8b 04 95 6c bf 44 30         MOV EAX,dword ptr [EDX*0x4 + 0x3044bf6c] | 30049074   8b 04 b5 6c bf 44 30         MOV EAX,dword ptr [ESI*0x4 + 0x3044bf6c]
  */
-const char *cg_bulletLargeSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044bfc8 (.data); refs=1 width=imm; first=0x3002b81d; owner=playercmd_finishplayerdamage.
  * Example: 3002b81d   bf c8 bf 44 30               MOV EDI,0x3044bfc8
  */
-const char *cg_stepSprintSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044c024 (.data); refs=1 width=imm; first=0x3002b82c; owner=playercmd_finishplayerdamage.
  * Example: 3002b82c   bf 24 c0 44 30               MOV EDI,0x3044c024
  */
-const char *cg_stepRunSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044c080 (.data); refs=1 width=imm; first=0x3002b83b; owner=playercmd_finishplayerdamage.
  * Example: 3002b83b   bf 80 c0 44 30               MOV EDI,0x3044c080
  */
-const char *cg_stepWalkSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044c0dc (.data); refs=1 width=imm; first=0x3002b84a; owner=playercmd_finishplayerdamage.
  * Example: 3002b84a   bf dc c0 44 30               MOV EDI,0x3044c0dc
  */
-const char *cg_stepProneSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044c138 (.data); refs=1 width=imm; first=0x3002b859; owner=playercmd_finishplayerdamage.
  * Example: 3002b859   bf 38 c1 44 30               MOV EDI,0x3044c138
  */
-const char *cg_shellFlashSurfaceSounds[23];
 /* Source: uo_cgame_mp_x86.dll 0x3044c194 (.data); refs=2 width=4; first=0x300232fa; owner=cmd_callvote_f.
  * Example: 300232fa   8b 04 b5 94 c1 44 30         MOV EAX,dword ptr [ESI*0x4 + 0x3044c194] | 3002b86a   89 35 94 c1 44 30            MOV dword ptr [0x3044c194],ESI
  */
-const char *cg_shellFlashSounds[8];
 /* Source: uo_cgame_mp_x86.dll 0x3044c1b4 (.data); refs=2 width=4; first=0x3002332f; owner=cmd_callvote_f.
  * Example: 3002332f   8b 04 b5 b4 c1 44 30         MOV EAX,dword ptr [ESI*0x4 + 0x3044c1b4] | 3002b8b0   89 35 b4 c1 44 30            MOV dword ptr [0x3044c1b4],ESI
  */
-const char *cg_barrageIncomingSounds[8];
 /* Source: uo_cgame_mp_x86.dll 0x3044c1d4 (.data); refs=2 width=4; first=0x30022910; owner=cmd_callvote_f.
  * Example: 30022910   a1 d4 c1 44 30               MOV EAX,[0x3044c1d4] | 3002b8ff   a3 d4 c1 44 30               MOV [0x3044c1d4],EAX
  */
-const char *cg_soundGearRattleSprint = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1d8 (.data); refs=3 width=4; first=0x300228c4; owner=cmd_callvote_f.
  * Example: 300228c4   a1 d8 c1 44 30               MOV EAX,[0x3044c1d8] | 300229bc   a1 d8 c1 44 30               MOV EAX,[0x3044c1d8] | 3002b914   a3 d8 c1 44 30               MOV [0x3044c1d8],EAX
  */
-const char *cg_soundGearRattleRun = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1dc (.data); refs=2 width=4; first=0x3002295c; owner=cmd_callvote_f.
  * Example: 3002295c   a1 dc c1 44 30               MOV EAX,[0x3044c1dc] | 3002b929   a3 dc c1 44 30               MOV [0x3044c1dc],EAX
  */
-const char *cg_soundGearRattleWalk = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1e0 (.data); refs=2 width=4; first=0x30022b09; owner=cmd_callvote_f.
  * Example: 30022b09   8b 0d e0 c1 44 30            MOV ECX,dword ptr [0x3044c1e0] | 3002b93e   a3 e0 c1 44 30               MOV [0x3044c1e0],EAX
  */
-const char *cg_soundMovementFoliage = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1e4 (.data); refs=2 width=4; first=0x3002b953; owner=playercmd_finishplayerdamage.
  * Example: 3002b953   a3 e4 c1 44 30               MOV [0x3044c1e4],EAX | 30048203   a1 e4 c1 44 30               MOV EAX,[0x3044c1e4]
  */
-const char *cg_soundWhizby = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1e8 (.data); refs=2 width=4; first=0x3002312e; owner=cmd_callvote_f.
  * Example: 3002312e   8b 15 e8 c1 44 30            MOV EDX,dword ptr [0x3044c1e8] | 3002b9d4   a3 e8 c1 44 30               MOV [0x3044c1e8],EAX
  */
-const char *cg_soundMeleeSwingLarge = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1ec (.data); refs=2 width=4; first=0x30023115; owner=cmd_callvote_f.
  * Example: 30023115   a1 ec c1 44 30               MOV EAX,[0x3044c1ec] | 3002b9e9   a3 ec c1 44 30               MOV [0x3044c1ec],EAX
  */
-const char *cg_soundMeleeSwingSmall = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1f0 (.data); refs=2 width=4; first=0x30023157; owner=cmd_callvote_f.
  * Example: 30023157   8b 0d f0 c1 44 30            MOV ECX,dword ptr [0x3044c1f0] | 3002b9fe   a3 f0 c1 44 30               MOV [0x3044c1f0],EAX
  */
-const char *cg_soundMeleeHit = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1f4 (.data); refs=2 width=4; first=0x30022b3c; owner=cmd_callvote_f.
  * Example: 30022b3c   8b 15 f4 c1 44 30            MOV EDX,dword ptr [0x3044c1f4] | 3002b968   a3 f4 c1 44 30               MOV [0x3044c1f4],EAX
  */
-const char *cg_soundFatigueBreath = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1f8 (.data); refs=2 width=4; first=0x30022b23; owner=cmd_callvote_f.
  * Example: 30022b23   a1 f8 c1 44 30               MOV EAX,[0x3044c1f8] | 3002b980   a3 f8 c1 44 30               MOV [0x3044c1f8],EAX
  */
-const char *cg_soundSprintBreathLast = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c1fc (.data); refs=2 width=4; first=0x30023298; owner=cmd_callvote_f.
  * Example: 30023298   a1 fc c1 44 30               MOV EAX,[0x3044c1fc] | 3002b995   a3 fc c1 44 30               MOV [0x3044c1fc],EAX
  */
-const char *cg_soundUsGrenadeLever = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c200 (.data); refs=2 width=4; first=0x3002324a; owner=cmd_callvote_f.
  * Example: 3002324a   a1 00 c2 44 30               MOV EAX,[0x3044c200] | 3002b7aa   a3 00 c2 44 30               MOV [0x3044c200],EAX
  */
-const char *cg_soundSatchelBounce = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c204 (.data); refs=2 width=4; first=0x300232d6; owner=cmd_callvote_f.
  * Example: 300232d6   a1 04 c2 44 30               MOV EAX,[0x3044c204] | 3002b9aa   a3 04 c2 44 30               MOV [0x3044c204],EAX
  */
-const char *cg_soundMgOverheat = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c208 (.data); refs=2 width=4; first=0x300232c1; owner=cmd_callvote_f.
  * Example: 300232c1   a1 08 c2 44 30               MOV EAX,[0x3044c208] | 3002b9bf   a3 08 c2 44 30               MOV [0x3044c208],EAX
  */
-const char *cg_soundMgOverheatVehicle = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c20c (.data); refs=2 width=4; first=0x3002ba13; owner=playercmd_finishplayerdamage.
  * Example: 3002ba13   a3 0c c2 44 30               MOV [0x3044c20c],EAX | 3003ada8   8b 0d 0c c2 44 30            MOV ECX,dword ptr [0x3044c20c]
  */
-const char *cg_soundGameMessage = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c210 (.data); refs=1 width=4; first=0x3002ba2b; owner=playercmd_finishplayerdamage.
  * Example: 3002ba2b   a3 10 c2 44 30               MOV [0x3044c210],EAX
  */
-const char *cg_soundObjectiveComplete = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c214 (.data); refs=1 width=4; first=0x3002b5be; owner=playercmd_finishplayerdamage.
  * Example: 3002b5be   a3 14 c2 44 30               MOV [0x3044c214],EAX
  */
-const char *cg_soundMpAnnounceGTwoMinutes = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c218 (.data); refs=1 width=4; first=0x3002b5d3; owner=playercmd_finishplayerdamage.
  * Example: 3002b5d3   a3 18 c2 44 30               MOV [0x3044c218],EAX
  */
-const char *cg_soundMpAnnounceATwoMinutes = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c21c (.data); refs=1 width=4; first=0x3002b5eb; owner=playercmd_finishplayerdamage.
  * Example: 3002b5eb   a3 1c c2 44 30               MOV [0x3044c21c],EAX
  */
-const char *cg_soundMpAnnounceGThirtySeconds = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c220 (.data); refs=1 width=4; first=0x3002b600; owner=playercmd_finishplayerdamage.
  * Example: 3002b600   a3 20 c2 44 30               MOV [0x3044c220],EAX
  */
-const char *cg_soundMpAnnounceAThirtySeconds = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c224 (.data); refs=2 width=4; first=0x30022cff; owner=cmd_callvote_f.
  * Example: 30022cff   8b 0d 24 c2 44 30            MOV ECX,dword ptr [0x3044c224] | 3002b696   a3 24 c2 44 30               MOV [0x3044c224],EAX
  */
-const char *cg_soundPlayerWaterIn = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c228 (.data); refs=2 width=4; first=0x30022d19; owner=cmd_callvote_f.
  * Example: 30022d19   a1 28 c2 44 30               MOV EAX,[0x3044c228] | 3002b6ab   a3 28 c2 44 30               MOV [0x3044c228],EAX
  */
-const char *cg_soundPlayerWaterOut = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c22c (.data); refs=1 width=4; first=0x3002b714; owner=playercmd_finishplayerdamage.
  * Example: 3002b714   a3 2c c2 44 30               MOV [0x3044c22c],EAX
  */
-const char *cg_soundDebrisBounce = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c230 (.data); refs=2 width=4; first=0x3001a150; owner=veh_playercollision.
  * Example: 3001a150   8b 14 bd 30 c2 44 30         MOV EDX,dword ptr [EDI*0x4 + 0x3044c230] | 3002b6c0   a3 30 c2 44 30               MOV [0x3044c230],EAX
  */
-const char *cg_soundGrenadePulse[4];
 /* Source: uo_cgame_mp_x86.dll 0x3044c240 (.data); refs=1 width=4; first=0x3002ba3b; owner=playercmd_finishplayerdamage.
  * Example: 3002ba3b   a3 40 c2 44 30               MOV [0x3044c240],EAX
  */
-const char *cg_soundSpotlightSpark = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c244 (.data); refs=3 width=4; first=0x30029546; owner=cg_updateflamethrowersounds.
  * Example: 30029546   a1 44 c2 44 30               MOV EAX,[0x3044c244] | 3002955a   a1 44 c2 44 30               MOV EAX,[0x3044c244] | 3002b741   a3 44 c2 44 30               MOV [0x3044c244],EAX
- * RESOLVED cg_flameFireSound: alias-name pointer stored from cgame_syscall(0xc3,
+ * RESOLVED cgs.media.flameFireSound: alias-name pointer stored from cgame_syscall(0xc3,
  * "flamethrower_fire") at 0x3002b741.
  */
-const char *cg_flameFireSound = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c24c (.data); refs=2 width=4; first=0x3002522c; owner=cg_addflamechunks.
- * cg_flameStartSound: flame start-sound qhandle (writer 0x3002b756; consumed by
- * CG_EmitPlayerFlameChunks 0x3002522c). RESOLVED (role) on consume. */
-const char *cg_flameStartSound = NULL;
+ * cgs.media.flameStartSound: flame start-sound qhandle (writer 0x3002b756; consumed by
+ * CG_FireFlameChunks 0x3002522c). RESOLVED (role) on consume. */
 /* Source: uo_cgame_mp_x86.dll 0x3044c250 (.data); refs=2 width=4; first=0x300294d2; owner=cg_updateflamethrowersounds.
  * Example: 300294d2   8b 15 50 c2 44 30            MOV EDX,dword ptr [0x3044c250] | 3002b76b   a3 50 c2 44 30               MOV [0x3044c250],EAX
- * RESOLVED cg_flameStreamSound: alias-name pointer stored from cgame_syscall(0xc3,
+ * RESOLVED cgs.media.flameStreamSound: alias-name pointer stored from cgame_syscall(0xc3,
  * "flamethrower_stream") at 0x3002b76b.
  */
-const char *cg_flameStreamSound = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c258 (.data); refs=3 width=4; first=0x30029645; owner=cg_updateflamethrowersounds.
  * Example: 30029645   8b 0d 58 c2 44 30            MOV ECX,dword ptr [0x3044c258] | 300296e8   8b 0d 58 c2 44 30            MOV ECX,dword ptr [0x3044c258] | 3002b795   a3 58 c2 44 30               MOV [0x3044c258],EAX
- * RESOLVED cg_flameCooldownSound: alias-name pointer stored from cgame_syscall(0xc3,
+ * RESOLVED cgs.media.flameCooldownSound: alias-name pointer stored from cgame_syscall(0xc3,
  * "flamethrower_cooldown") at 0x3002b795.
  */
-const char *cg_flameCooldownSound = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c25c (.data); refs=1 width=4; first=0x3002b780; owner=playercmd_finishplayerdamage.
  * Example: 3002b780   a3 5c c2 44 30               MOV [0x3044c25c],EAX
  */
-const char *cg_soundPlayerBoneBounce = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c260 (.data); refs=1 width=4; first=0x3002b729; owner=playercmd_finishplayerdamage.
  * Example: 3002b729   a3 60 c2 44 30               MOV [0x3044c260],EAX
  */
-const char *cg_soundDebrisHitPlayer = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c264 (.data); refs=2 width=4; first=0x300231e8; owner=cmd_callvote_f.
  * Example: 300231e8   8b 0d 64 c2 44 30            MOV ECX,dword ptr [0x3044c264] | 3002b63f   a3 64 c2 44 30               MOV [0x3044c264],EAX
  */
-const char *cg_soundFlameBarrelBounce = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3044c268 (.data); refs=1 width=4; first=0x3002bffe; owner=pm_updateviewangles.
  * Example: 3002bffe   a3 68 c2 44 30               MOV [0x3044c268],EAX
  */
-qhandle_t cgs_media_checkboxClear = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044c26c (.data); refs=1 width=4; first=0x3002c232; owner=pm_updateviewangles.
  * Example: 3002c232   a3 6c c2 44 30               MOV [0x3044c26c],EAX
  */
-qhandle_t cgs_media_checkboxChecked = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044c270 (.data); refs=1 width=4; first=0x3002c470; owner=pm_updateviewangles.
  * Example: 3002c470   a3 70 c2 44 30               MOV [0x3044c270],EAX
  * Resolved from the binary (fixes a mechanical name-address collision that had labeled this
- * cgs_media_backTileShader): at 0x3002c459 the media-init (CG_RegisterGraphics 0x3002ba50)
+ * cgs.media.backTileShader): at 0x3002c459 the media-init (CG_RegisterGraphics 0x3002ba50)
  * pushes the string "ui/assets/checkbox_fail" (0x30078080) with trap id 0x59 and stores the
  * trap return here (0x3002c470). So 0x3044c270 is the checkbox-fail UI material handle. The
- * real cgs_media_backTileShader is 0x3044b6f0 (registered from "gfx/2d/backtile" @0x30078070
+ * real cgs.media.backTileShader is 0x3044b6f0 (registered from "gfx/2d/backtile" @0x30078070
  * via CG_RegisterShader, read by CG_TileClear). Binary-adjudicated. */
-qhandle_t cgs_media_checkboxFail = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044c274 (.data); one contiguous array spanning
  * 0x3044c274..0x3044cab4 (== 0x3044c274 + 22*24*4). RESOLVED as
- * cg_impactEffects[CG_IMPACT_EFFECT_TYPES][CG_IMPACT_SURFACE_TYPES], superseding the
+ * cgs.media.impactEffects[CG_IMPACT_EFFECT_TYPES][CG_IMPACT_SURFACE_TYPES], superseding the
  * mechanical export which split this single array into 22 `g_trypushingentity`
  * scalars plus three overlapping `[0x400]` tables (0x3044c6f4/754/7b4) and one
- * interior `cmd_callvote_f` symbol (0x3044c7b0 == &cg_impactEffects[13][23]). The
+ * interior `cmd_callvote_f` symbol (0x3044c7b0 == &cgs.media.impactEffects[13][23]). The
  * mislabeled `g_trypushingentity` owner is FUN_3001dfb0's rejected size-guess name;
  * its real name is CG_RegisterImpactEffects, which fills each of the 22 rows with 24
  * surface handles (row bases pushed at 0x3001e09b..0x3001e182, each 0x60 apart).
  * Read flat as [row][weapon + surface*24] by CG_EntityEvent (0x30022810) and by the
  * weapon renderer at 0x30048f21/0x30048f27. Zero-initialized. */
-qhandle_t cg_impactEffects[CG_IMPACT_EFFECT_TYPES][CG_IMPACT_SURFACE_TYPES];
 /* Source: uo_cgame_mp_x86.dll 0x3044cab4 (.data); refs=2 width=4; first=0x3002c836; owner=pm_updateviewangles.
  * Example: 3002c836   a3 b4 ca 44 30               MOV [0x3044cab4],EAX | 30048f3c   8b 3d b4 ca 44 30            MOV EDI,dword ptr [0x3044cab4]
  */
-qhandle_t cgs_media_fleshImpactEffect = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044cab8 (.data); refs=1 width=4; first=0x30027a7f; owner=bg_finditem.
  * Example: 30027a7f   a3 b8 ca 44 30               MOV [0x3044cab8],EAX
- * Retyped/renamed cg_flameSmokeEffect (effect handle for smoke_flamethrower.efx). */
-qhandle_t cg_flameSmokeEffect = 0;
+ * Retyped/renamed cgs.media.flameSmokeEffect (effect handle for smoke_flamethrower.efx). */
 /* Source: uo_cgame_mp_x86.dll 0x3044cabc (.data); refs=1 width=4; first=0x30027a94; owner=bg_finditem.
  * Example: 30027a94   a3 bc ca 44 30               MOV [0x3044cabc],EAX
- * Retyped/renamed cg_flameSmokeEffectLarge (handle for smoke_flamethrower_lg.efx). */
-qhandle_t cg_flameSmokeEffectLarge = 0;
+ * Retyped/renamed cgs.media.flameSmokeEffectLarge (handle for smoke_flamethrower_lg.efx). */
 /* Source: uo_cgame_mp_x86.dll 0x3044cac0 (.data); refs=2 width=4; first=0x30021251; owner=bg_animparseanimscript.
  * Example: 30021251   8b 04 9d c0 ca 44 30         MOV EAX,dword ptr [EBX*0x4 + 0x3044cac0] | 300212df   8b 14 9d c0 ca 44 30         MOV EDX,dword ptr [EBX*0x4 + 0x3044cac0]
  */
-qhandle_t cgs_media_vehicleTreadEffects[VEH_TREAD_EFFECT_COUNT] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044cac4 (.data); refs=1 width=4; first=0x3002c860; owner=pm_updateviewangles.
  * Example: 3002c860   a3 c4 ca 44 30               MOV [0x3044cac4],EAX
  */
@@ -3161,13 +2977,10 @@ qhandle_t cgs_media_vehicleTreadEffects[VEH_TREAD_EFFECT_COUNT] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3044caf4 (.data); refs=5 width=4; first=0x3001b8ac; owner=cg_drawtracer.
  * Example: 3001b8ac   a1 f4 ca 44 30               MOV EAX,[0x3044caf4] | 3001b949   a1 f4 ca 44 30               MOV EAX,[0x3044caf4] | 3001b96f   8b 0d f4 ca 44 30            MOV ECX,dword ptr [0x3044caf4]
  */
-int32_t cg_complaintClientNum = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044caf8 (.data); refs=5 width=4; first=0x3001b7e8; owner=cg_drawtracer.
  * Example: 3001b7e8   a1 f8 ca 44 30               MOV EAX,[0x3044caf8] | 3001b8a0   39 0d f8 ca 44 30            CMP dword ptr [0x3044caf8],ECX | 30039553   89 35 f8 ca 44 30            MOV dword ptr [0x3044caf8],ESI
  */
-int32_t cg_complaintEndTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3044cafc (.data): random startup value in [-1,1). */
-float cg_initialRandomValue = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3044cb00 (.data); base of a 0x4d0-stride
  * clientInfo_t table indexed by (corpse entity number - 0x40). All three
  * mechanical refs use this base identically after `SUB idx,0x40; IMUL idx,idx,0x4d0`:
@@ -3178,7 +2991,6 @@ float cg_initialRandomValue = 0.0f;
  * Eight retail records are proven by the +0x4c4 field walk and the next
  * independent datum after the array. Coordinated mod builds may configure a
  * larger shared PLAYER_CLONE_COUNT for both game and cgame. */
-clientInfo_t cg_corpseInfo[PLAYER_CLONE_COUNT];
 /* Source: uo_cgame_mp_x86.dll 0x3044f18c (.data); the renderer-stats HUD detail
  * level read by CG_DrawFPS (>1 gates the detailed lines) and by an adjacent
  * unreconstructed reader at 0x3001874f. owner=cg_drawweapreticle was a rejected
@@ -3209,7 +3021,7 @@ clientInfo_t cg_corpseInfo[PLAYER_CLONE_COUNT];
 
 /* Source: uo_cgame_mp_x86.dll 0x3044fa8c (.data); refs=3 width=4; first=0x30019ba3.
  * cg_drawCrosshair_vmCvar.integer: externally-set (cvar-integer) HUD/3D-view draw-enable
- * gate read by CG_DrawWeaponIcon3D (0x30019ba3) and two sibling view draws; see
+ * gate read by CG_DrawTurretCrossHair (0x30019ba3) and two sibling view draws; see
  * globals.h. Mechanical owner=pm_viewheighttablelerp was a first-touch mislabel. */
 
 /* Source: uo_cgame_mp_x86.dll 0x3044fba8 (.data); refs=1 width=4; first=0x3003020f; owner=clientendframe.
@@ -3235,7 +3047,7 @@ clientInfo_t cg_corpseInfo[PLAYER_CLONE_COUNT];
  * this vmCvar_t as cl_serverloadmap; consumers read .string at +0x10. */
 vmCvar_t cl_serverloadmap;
 /* Source: uo_cgame_mp_x86.dll 0x30450148 (.data); refs=1 width=4; first=0x30025419; owner=cg_addflamechunks.
- * timescale_vmCvar.value: float divisor consumed by CG_EmitPlayerFlameChunks
+ * timescale_vmCvar.value: float divisor consumed by CG_FireFlameChunks
  * (0x30025419). RESOLVED (role) on consume; retyped uint32_t -> float. */
 
 /* Source: uo_cgame_mp_x86.dll 0x3045014c (.data); refs=2 width=4; first=0x3002de90; owner=g_dobjcalcpose.
@@ -3342,7 +3154,7 @@ vmCvar_t pmove_msec = {0};
  */
 /* 0x30451c48; damage-direction arrow icon width. See globals.h. */
 /* Source: uo_cgame_mp_x86.dll 0x30451e8c (.data); refs=2 width=4; first=0x3001c401.
- * cg_skybox_vmCvar.integer — boolean gating the cg_refdef.rdflags bit 0x10 (draw-world vs
+ * cg_skybox_vmCvar.integer — boolean gating the cg.refdef.rdflags bit 0x10 (draw-world vs
  * no-world-model) before trap_R_RenderScene in CG_DrawActive (0x3001c3fb); also read
  * by the refdef builder at 0x30041e53. Role name; owner=g_getnonpvsfriendlyinfo was
  * a wrong size-match. */
@@ -3360,7 +3172,7 @@ vmCvar_t pmove_msec = {0};
 vmCvar_t cg_objectiveText;
 /* Source: uo_cgame_mp_x86.dll 0x30452428 (.data); refs=4 width=4; first=0x30019c21.
  * cg_crosshairAlpha_vmCvar.value: externally-set view/HUD fade or blend fraction,
- * gated < 0.01f by CG_DrawWeaponIcon3D and scaled by sibling view draws; see
+ * gated < 0.01f by CG_DrawTurretCrossHair and scaled by sibling view draws; see
  * globals.h. Mechanical owner=pm_viewheighttablelerp was a first-touch mislabel. */
 
 /* Source: uo_cgame_mp_x86.dll 0x30452548 (.data); refs=10 width=4; first=0x30016a2c; owner=cg_asset_parse.
@@ -3437,13 +3249,13 @@ itemInfo_t cg_items[256];
 
 /* Source: uo_cgame_mp_x86.dll 0x30455908 (.data); refs=2 width=4; first=0x300455f3.
  * cg_tracerchancelmg_vmCvar.value — the per-shot tracer spawn probability [0..1] used for the
- * "mode A" ammo types (ammoType 3/4/5: LMG/HMG/UMG). CG_SpawnTracer
+ * "mode A" ammo types (ammoType 3/4/5: LMG/HMG/UMG). CG_BulletTrajectoryEffects
  * (0x30048d60) overrides its default chance (cg_tracerchance_vmCvar.value, 0x30456208) with this
  * value when bg_weaponInfos[weapon]->ammoType is 3, 4, or 5, then draws the tracer
  * only when rand()/32768 < chance. Read (never written in this DLL; runtime/cvar-like
  * init outside .text) as a float. Type repaired uint32_t->float; the mechanical
  * owner=cg_drawplayerstance label was only the first toucher (0x30045550 reads the
- * same twin pair). Exact CoD source name unproven; role name from CG_SpawnTracer.
+ * same twin pair). Exact CoD source name unproven; role name from CG_BulletTrajectoryEffects.
  * Example: 30048dee   8b 0d 08 59 45 30   MOV ECX,dword ptr [0x30455908] */
 
 /* Source: uo_cgame_mp_x86.dll 0x30455fc8 (.data): cg_crosshairAlphaMin_vmCvar.value —
@@ -3455,14 +3267,14 @@ itemInfo_t cg_items[256];
  */
 
 /* Source: uo_cgame_mp_x86.dll 0x30456208 (.data); refs=3 width=4; first=0x30045556.
- * cg_tracerchance_vmCvar.value — the default per-shot tracer spawn probability [0..1]. CG_SpawnTracer
+ * cg_tracerchance_vmCvar.value — the default per-shot tracer spawn probability [0..1]. CG_BulletTrajectoryEffects
  * (0x30048d60) first gates the whole routine on cg_tracerchance_vmCvar.value > 0.0 (no tracers when
  * <= 0), uses it as the default spawn chance for non-{3,4,5} weapon classes, then draws
  * the tracer only when rand()/32768 < chance (FLD chance; FMUL 32768.0; FCOMPP vs
  * (float)rand()). Read (never written in this DLL; runtime/cvar-like init outside .text)
  * as a float. Type repaired uint32_t->float; the mechanical owner=cg_drawplayerstance
  * label was only the first toucher (0x30045550 reads the same twin pair). Exact CoD
- * source name unproven; role name from CG_SpawnTracer.
+ * source name unproven; role name from CG_BulletTrajectoryEffects.
  * Example: 30048d60   d9 05 08 62 45 30   FLD float ptr [0x30456208] */
 /* 0x3045632c: cg_norender_vmCvar.integer.integer; cvar-table entry 0x30085880. */
 
@@ -3611,51 +3423,46 @@ vmCvar_t cl_serverloadgametype;
 
 /* 0x30459140: cg.clientFrame. Incremented once by CG_DrawActiveFrame; flame
  * emitter records use it as a last-touched frame stamp. */
-int32_t cg_clientFrame = 0;
+/* 0x30459140..0x3048c007: the client game state object (globals.h cg_t). */
+cg_t cg;
 /* Source: uo_cgame_mp_x86.dll 0x30459144 (.data); refs=5 width=4; first=0x30022477.
  * cg.clientNum — installed from CG_Init's clientNum argument, used to index
- * bgs.clientinfo[] (0x30022477), and compared to cg_snap->clientNum
+ * bgs.clientinfo[] (0x30022477), and compared to cg.snap->clientNum
  * by the trap-54 HUD digit emitter (0x30031321) and 0x30037498. See globals.h.
  * Retyped uint32_t->int32_t; owner=scr_vehicle_think (a first-toucher) superseded.
  * Example: 30022477   8b 15 44 91 45 30            MOV EDX,dword ptr [0x30459144] | 3002dfaf   89 0d 44 91 45 30            MOV dword ptr [0x30459144],ECX | 30031321   3b 05 44 91 45 30            CMP EAX,dword ptr [0x30459144]
  */
-int32_t cg_clientNum = 0;
-/* cg_demoPlayback (0x30459148): written by the active-frame driver from its
+/* cg.demoPlayback (0x30459148): written by the active-frame driver from its
  * demoPlayback argument and read as the live-input/prediction suppression gate. */
-qboolean cg_demoPlayback = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x3045914c (.data); refs=1 width=4; first=0x3001bfe1; owner=fire_lead.
  * Example: 3001bfe1   a1 4c 91 45 30               MOV EAX,[0x3045914c]
  */
-uint32_t g_cgScreenSuppressFlag = (uint32_t)0x00000000u;
 /* Source: uo_cgame_mp_x86.dll 0x30459150 (.data); refs=5 width=4.
- * cg_lockedViewFace — the locked/cube-face render selector: 0 means "normal view",
+ * cg.lockedViewFace — the locked/cube-face render selector: 0 means "normal view",
  * 1..6 select one of six axis-aligned camera orientations. The refdef dispatcher
  * (0x30041a30) tests it != 0 to branch into the locked-view builder (0x30040360),
  * which uses (value-1) as a 6-entry jump-table index picking the viewaxis basis.
  * Named by that proven role; exact source field name unresolved and other
  * consumers (0x3001bfee) not yet reconstructed. owner=fire_lead was the mechanical
  * first-toucher and is not the identity. */
-int32_t cg_lockedViewFace = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30459154 (.data); refs=3 width=4.
- * cg_lockedViewSize — the locked-view square viewport base size (int). The
+ * cg.lockedViewSize — the locked-view square viewport base size (int). The
  * locked-view builder (0x30040360) sets refdef width == height == (this + 2) and
  * derives the square fov from atan2(size+2, size). Written together with
- * cg_lockedViewFace by the request setter at 0x300421b8. Named by proven role;
+ * cg.lockedViewFace by the request setter at 0x300421b8. Named by proven role;
  * exact source field name unresolved. owner=cg_spawntracer was a size-collision
- * mislabel (the 0x30040360 builder is not CG_SpawnTracer). */
-int32_t cg_lockedViewSize = 0;
+ * mislabel (the 0x30040360 builder is not CG_BulletTrajectoryEffects). */
 /* Source: uo_cgame_mp_x86.dll 0x30459158 (.data); refs=6 width=4; first=0x30018026.
  * cg.latestSnapshotNum — see globals.h. Written by CG_ProcessSnapshots (0x3003d30a)
  * next to the "n < cg.latestSnapshotNum" error string; read as the "snap:%i" value
  * by CG_DrawSnapshot (0x30018026).
  * Example: 30018026   8b 0d 58 91 45 30            MOV ECX,dword ptr [0x30459158] | 3003d225   8b 0d 58 91 45 30            MOV ECX,dword ptr [0x30459158] | 3003d241   8b 0d 58 91 45 30            MOV ECX,dword ptr [0x30459158]
  */
-int32_t cg_latestSnapshotNum = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3045915c (.data); refs=3 width=4; first=0x3003d2d4.
- * cg_latestSnapshotServerTime — the engine server time (ms) of the most recent
+ * cg.latestSnapshotTime — the engine server time (ms) of the most recent
  * snapshot. Written by CG_ProcessSnapshots (0x3003d2d0), which passes its address as
  * the second out-parameter of cgame_syscall(CG_GET_CURRENT_SNAPSHOT_NUMBER, &n,
- * &cg_latestSnapshotServerTime) and then mirrors it into cg_effectAnimTime
+ * &cg.latestSnapshotTime) and then mirrors it into cg_effectAnimTime
  * (0x3003d31c: MOV [0x3053a034],ECX). Read as a "snapshot time" base to form elapsed
  * deltas from cg.time by two consumers: the lagometer/ping ring writer at 0x30018a10
  * (cg.time - it) and 0x300421e5 (SUB EAX, it). Superseded from the size-guessed
@@ -3663,36 +3470,31 @@ int32_t cg_latestSnapshotNum = 0;
  * was a wrong size-match; this is a cgame client datum, not a server GSC builtin).
  * Example: 3003d2d4   68 5c 91 45 30               PUSH 0x3045915c | 3003d316   8b 0d 5c 91 45 30            MOV ECX,dword ptr [0x3045915c] | 300421e5   2b 05 5c 91 45 30            SUB EAX,dword ptr [0x3045915c]
  */
-int32_t cg_latestSnapshotServerTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30459160 (.data); refs=137 width=4; first=0x300177a5; owner=pm_interuptweaponwithsprintmove.
  * Example: 300177a5   a1 60 91 45 30               MOV EAX,[0x30459160] | 3001802c   8b 15 60 91 45 30            MOV EDX,dword ptr [0x30459160] | 30018acc   8b 15 60 91 45 30            MOV EDX,dword ptr [0x30459160]
  */
-/* cg_snap: the current client snapshot pointer. CG_InstallSnapshotResetEffects
+/* cg.snap: the current client snapshot pointer. CG_SetInitialSnapshot
  * (FUN_3003c9d0) stores the installed snapshot here; the transition loop
  * (FUN_3003d2d0) reads snap->snapFlags (+0x00) and snap->serverTime (+0x08)
  * through it. Retyped from the mechanical uint32_t/void* to snapshot_t *. */
 /* Source: uo_cgame_mp_x86.dll 0x30459160. */
-snapshot_t *cg_snap = NULL;
-/* cg_nextSnap (0x30459164, .data): the next/incoming client snapshot pointer,
- * paired with cg_snap. CG_BuildSolidList (0x30035030) reads it and walks
+/* cg.nextSnap (0x30459164, .data): the next/incoming client snapshot pointer,
+ * paired with cg.snap. CG_BuildSolidList (0x30035030) reads it and walks
  * snap->entities[] to rebuild the per-frame mark lists. Retyped from the mechanical
  * uint32_t (the owner=cg_asset_parse label was the first-touching function, not the
  * identity). refs=32.
  * Example: 30016570   8b 0d 64 91 45 30            MOV ECX,dword ptr [0x30459164] | 3003503a first MOV EDI,[0x30459164] read by the mark-list builder */
-snapshot_t *cg_nextSnap = NULL;
-/* Source: uo_cgame_mp_x86.dll 0x30459168 (.data): cg_activeSnapshots[0] — first
+/* Source: uo_cgame_mp_x86.dll 0x30459168 (.data): cg.activeSnapshots[0] — first
  * double-buffered snapshot slot (see globals.h). The mechanical export captured only
  * the first dword of this large snapshot_t; retyped to the full object. Its address
- * is taken as the trap_GetSnapshot destination and compared against cg_snap.
+ * is taken as the trap_GetSnapshot destination and compared against cg.snap.
  * Example: 3003d260   81 3d 60 91 45 30 68 91 45 30 CMP dword ptr [0x30459160],0x30459168 | 3003d271   be 68 91 45 30               MOV ESI,0x30459168
  */
-snapshot_t cg_activeSnapshots0;
-/* Source: uo_cgame_mp_x86.dll 0x3046e188 (.data): cg_activeSnapshots[1] — second
+/* Source: uo_cgame_mp_x86.dll 0x3046e188 (.data): cg.activeSnapshots[1] — second
  * double-buffered snapshot slot (see globals.h). Truncated to its first dword by the
  * mechanical export; retyped to the full snapshot_t object.
  * Example: 3003d26a   be 88 e1 46 30               MOV ESI,0x3046e188
  */
-snapshot_t cg_activeSnapshots1;
 /* Source: uo_cgame_mp_x86.dll 0x304831a8 (.data); refs=16 width=4; first=0x3001ea35; owner=fire_artillery.
  * cg.frameInterpolation: the [0,1) inter-snapshot lerp fraction. Written by
  * CG_SetFrameInterpolation (0x3001f710) and read as a float lerp weight by ~16
@@ -3701,86 +3503,71 @@ snapshot_t cg_activeSnapshots1;
  * the owner=fire_artillery label was the first-touching function, not the identity.
  * Example: 3001ea35   8b 15 a8 31 48 30            MOV EDX,dword ptr [0x304831a8] | 3001eae9   8b 15 a8 31 48 30            MOV EDX,dword ptr [0x304831a8] | 3001ebac   a1 a8 31 48 30               MOV EAX,[0x304831a8]
  */
-float cg_frameInterpolation = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x304831ac (.data). cg.frametime — the current client
  * frame's elapsed time in ms (see globals.h). Retyped from the mechanical uint32_t
  * to int32_t; (owner=finishspawningitem) was the first-touching function, not the
  * identity. Consumed across ~38 sites as an int->float per-frame delta. */
-int32_t cg_frametime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x304831b0 (.data); refs=146 width=4; first=0x30016605; owner=cg_asset_parse.
  * Example: 30016605   8b 15 b0 31 48 30            MOV EDX,dword ptr [0x304831b0] | 30016643   a1 b0 31 48 30               MOV EAX,[0x304831b0] | 30016684   8b 0d b0 31 48 30            MOV ECX,dword ptr [0x304831b0]
  */
-uint32_t cg_time = (uint32_t)0x00000000u;
 /* Source: uo_cgame_mp_x86.dll 0x304831b4 (.data); refs=7 width=4; first=0x30035b1c; owner=pmovesingle.
  * Example: 30035b1c   8b 15 b4 31 48 30            MOV EDX,dword ptr [0x304831b4] | 30035cfa   8b 15 b4 31 48 30            MOV EDX,dword ptr [0x304831b4] | 3003c9e3   a3 b4 31 48 30               MOV [0x304831b4],EAX
  */
-int32_t cg_physicsTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x304831b8 (.data); refs=6 width=4; first=0x30035132; owner=cg_registerimpacteffects.
  * Example: 30035132   a1 b8 31 48 30               MOV EAX,[0x304831b8] | 30035146   a1 b8 31 48 30               MOV EAX,[0x304831b8] | 3003557f   b8 b8 31 48 30               MOV EAX,0x304831b8
  */
-int32_t cg_latestSnapshotTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x304831bc (.data); refs=4 width=4; first=0x30034d4a; owner=cg_addscalefade.
  * Example: 30034d4a   89 15 bc 31 48 30            MOV dword ptr [0x304831bc],EDX | 30039580   c7 05 bc 31 48 30 01 00 00 00 MOV dword ptr [0x304831bc],0x1 | 3003d009   a1 bc 31 48 30               MOV EAX,[0x304831bc]
  */
-qboolean cg_initialSnapshotPending = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x304831c0 (.data); refs=17 width=4; first=0x30019bdd; owner=pm_viewheighttablelerp.
  * A boolean view/render-state flag written only as 0/1 at 0x30042558/0x30042564 (from a
  * `mode >= 6` compare). Consumers disagree on its exact meaning (a "not third-person"
  * effect-tag gate in CG_mg42_DoControllers vs. a "not ready" bail in
- * CG_LatchOverlaySource), so it is left mechanical until its writer (0x30042540) is
+ * CG_CheckForCursorHints), so it is left mechanical until its writer (0x30042540) is
  * reconstructed.
  * Example: 30019bdd MOV EAX,[0x304831c0] | 30042558 MOV [0x304831c0],0 | 30042564 MOV [0x304831c0],1
  */
-qboolean cg_thirdPerson = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x304831c4 (.data); refs=31 width=4; first=0x3001a26a.
  * Example: 3001a26a   b9 c4 31 48 30               MOV ECX,0x304831c4 | 3001fa11   bf c4 31 48 30               MOV EDI,0x304831c4 | 3002081c   be c4 31 48 30               MOV ESI,0x304831c4
  * RESOLVED: cg.predictedPlayerState base object. Its address is
  * &cg.predictedPlayerState, passed to BG/CG helpers (e.g. CG_TouchItem hands it to
  * BG_PlayerTouchesItem and BG_CanItemBeGrabbed). owner=veh_playercollision was only
  * the first toucher, not the identity. */
-playerState_t cg_predictedPlayerState = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x304876c8..0x30487950 (.data).
  * Complete predicted local-player centity. Its nextState, interpolated fields,
  * event latches, and voice-chat fields are all members of this one object. */
-centity_t cg_predictedEventEntity = {0};
 /* Source: uo_cgame_mp_x86.dll 0x30487950 (.data); refs=7 width=4; first=0x30034e01.
- * RESOLVED: cg_prevAdsFraction — previous frame's ADS zoom fraction, read/written
+ * RESOLVED: cg.weaponPosition.prevAdsFraction — previous frame's ADS zoom fraction, read/written
  * as a float scalar by CG_TrackAdsZoomDirection (0x30045480) to detect this frame's
- * zoom direction, then updated to the current cg_predictedPlayerState.adsFraction. The
+ * zoom direction, then updated to the current cg.predictedPlayerState.adsFraction. The
  * owner=cg_addscalefade label was only the first toucher: CG_AddScaleFade
  * (0x30034d40) STOSD-zero-fills a 12-dword scratch block starting here (resets it).
  * Retyped from the mislabeled uint32 placeholder to float.
  * Example: 30034e01   bf 50 79 48 30               MOV EDI,0x30487950 | 300454d0   d9 05 50 79 48 30            FLD float ptr [0x30487950] | 3004552b   a3 50 79 48 30               MOV [0x30487950],EAX
  */
-float cg_prevAdsFraction = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x30487954 (.data); refs=5 width=4; first=0x30019560.
- * RESOLVED: cg_adsZoomingIn — qboolean written each frame at 0x30045521/0x30045533
- * (1 when adsFraction rose above cg_prevAdsFraction this frame, else 0) and read by
- * CG_CalcAdsOverlayFrac (0x30019520) to select adsZoomInFrac vs adsZoomOutFrac.
+ * RESOLVED: cg.weaponPosition.adsZoomingIn — qboolean written each frame at 0x30045521/0x30045533
+ * (1 when adsFraction rose above cg.weaponPosition.prevAdsFraction this frame, else 0) and read by
+ * CG_GetWeapReticleZoom (0x30019520) to select adsZoomInFrac vs adsZoomOutFrac.
  * The owner=sp_trigger_mount_no_brush label was a wrong size-based auto-name.
  * Example: 30019560   a1 54 79 48 30               MOV EAX,[0x30487954] | 30045521   a3 54 79 48 30               MOV [0x30487954],EAX
  */
-qboolean cg_adsZoomingIn = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x30487958..0x30487963 (.data); three consecutive
  * width-4 floats. Superseded the mechanical uint32 triple
- * g_data_com_dprintf_30487958/5c/60: 0x30045070 (CG_ApplyWeaponMovementAngles) writes v[0],
+ * g_data_com_dprintf_30487958/5c/60: 0x30045070 (CG_CalculateWeaponPosition_BasePosition) writes v[0],
  * v[1], v[2] of a scratch vec3 into these three slots as one vector store
  * (300450a5 MOV [58],EAX | 300450aa MOV [5c],ECX | 300450b0 MOV [60],EDX), so
  * this is a single vec3_t, not three scalars. It records the weapon-movement view
  * angle offset computed and applied this frame (the "owner=com_dprintf" label
  * was a wrong size-based auto-name). Sole writer; role-proven provisional name.
  */
-vec3_t cg_weaponMovementAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487964 (.data); refs=2 width=4; first=0x3004670d; owner=bg_playerstatetoentitystate.
  * Example: 3004670d   8b 15 64 79 48 30            MOV EDX,dword ptr [0x30487964] | 3004686c   89 15 64 79 48 30            MOV dword ptr [0x30487964],EDX
  */
-float cg_weaponPositionMoveScale = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x30487968..0x30487973 (.data). */
-vec3_t cg_weaponMoveAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487974 (.data); refs=2 width=4; first=0x300466cd; owner=bg_playerstatetoentitystate.
  * Example: 300466cd   8b 15 74 79 48 30            MOV EDX,dword ptr [0x30487974] | 3004684f   89 15 74 79 48 30            MOV dword ptr [0x30487974],EDX
  */
-vec3_t cg_weaponPositionPrevAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487978 (.data); refs=2 width=4; first=0x300466c8; owner=bg_playerstatetoentitystate.
  * Example: 300466c8   a1 78 79 48 30               MOV EAX,[0x30487978] | 30046859   a3 78 79 48 30               MOV [0x30487978],EAX
  */
@@ -3788,54 +3575,44 @@ vec3_t cg_weaponPositionPrevAngles = { 0.0f, 0.0f, 0.0f };
  * Example: 300466dd   8b 0d 7c 79 48 30            MOV ECX,dword ptr [0x3048797c] | 30046862   89 0d 7c 79 48 30            MOV dword ptr [0x3048797c],ECX
  */
 /* Source: uo_cgame_mp_x86.dll 0x30487980 (.data); refs=28 width=4; first=0x3001952c.
- * RESOLVED: cg_currentWeaponInfo — pointer to the current predicted weapon's
+ * RESOLVED: cg.currentWeaponInfo — pointer to the current predicted weapon's
  * weaponInfo_t record. Cached once per predicted frame at 0x30034d79 from
  * bg_weaponInfos[cg.predictedPlayerState.currentWeapon] (0x30034d64 loads the
  * bg_weaponInfos table, indexes by currentWeapon at 0x3048329c, stores the pointer
  * here). Read across cgame view/HUD code via typed field access, e.g.
- * CG_CalcAdsOverlayFrac (0x30019520): adsZoomInFrac +0x278, adsOverlayShader +0x280.
+ * CG_GetWeapReticleZoom (0x30019520): adsZoomInFrac +0x278, adsOverlayShader +0x280.
  * The owner=sp_trigger_mount_no_brush label was a wrong size-based auto-name.
  * Example: 3001952c   8b 15 80 79 48 30            MOV EDX,dword ptr [0x30487980] | 30034d79   a3 80 79 48 30               MOV [0x30487980],EAX
  */
-weaponInfo_t *cg_currentWeaponInfo = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30487984: prediction-error decay timestamp. */
-int32_t cg_predictedErrorTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30487988..0x30487993: three-component
  * positional prediction error. */
-vec3_t cg_predictedError = { 0.0f, 0.0f, 0.0f };
-/* Source: uo_cgame_mp_x86.dll 0x30487994 (.data). RESOLVED: cg_predictedEventSequence,
+/* Source: uo_cgame_mp_x86.dll 0x30487994 (.data). RESOLVED: cg.eventSequence,
  * the predicted-event counter incremented by CG_CheckPlayerstateEvents. See
  * globals.h. Supersedes the mechanical owner=sp_script_vehicle. */
-int32_t cg_predictedEventSequence = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30487998..0x304879d8 (.data). RESOLVED:
- * cg_predictedEvents[MAX_PREDICTED_EVENTS], the predicted-event id ring written by
+ * cg.predictableEvents[MAX_PREDICTED_EVENTS], the predicted-event id ring written by
  * CG_CheckPlayerstateEvents. See globals.h. Supersedes the mechanical single-dword
  * owner=sp_script_vehicle; the 16-entry array occupies the previously-zero span up
  * to the next mechanical entry at 0x304879d8. */
-int32_t cg_predictedEvents[MAX_PREDICTED_EVENTS] = {0};
 /* Source: uo_cgame_mp_x86.dll 0x304879d8 (.data); refs=7 width=4; first=0x30022c76; owner=cmd_callvote_f (first-touch artifact; real owner is CG_EntityEvent).
  * FLD/FMUL/FSTP-accessed float (retyped from uint32_t).
  * Example: 30022c76   d8 0d d8 79 48 30            FMUL float ptr [0x304879d8] | 30022ca1   d9 1d d8 79 48 30            FSTP float ptr [0x304879d8] | 30022ca9   d9 05 d8 79 48 30            FLD float ptr [0x304879d8]
  */
-float cg_weaponChangeViewOffset = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x304879dc (.data); refs=5 width=4; first=0x30022c58; owner=cmd_callvote_f (first-touch artifact; real owner is CG_EntityEvent).
  * Example: 30022c58   8b 35 dc 79 48 30            MOV ESI,dword ptr [0x304879dc] | 30022cc6   89 0d dc 79 48 30            MOV dword ptr [0x304879dc],ECX | 30022cf1   89 0d dc 79 48 30            MOV dword ptr [0x304879dc],ECX
  */
-int32_t cg_weaponChangeViewOffsetTime = 0;
-/* Source: uo_cgame_mp_x86.dll 0x304879e0 (.data): cg_impactViewKick, the signed
+/* Source: uo_cgame_mp_x86.dll 0x304879e0 (.data): cg.landChange, the signed
  * local bullet/body-hit impulse applied by the view and weapon kick envelopes. */
-float cg_impactViewKick = 0.0f;
-/* Source: uo_cgame_mp_x86.dll 0x304879e4 (.data): cg_impactViewKickTime, the
- * cg.time stamp paired with cg_impactViewKick. */
-int32_t cg_impactViewKickTime = 0;
+/* Source: uo_cgame_mp_x86.dll 0x304879e4 (.data): cg.landTime, the
+ * cg.time stamp paired with cg.landChange. */
 /* Source: uo_cgame_mp_x86.dll 0x304879e8..0x30487a77 (.data); owner=finishspawningitem
- * (first-touch size-guess). cg_dobjPreviewOrientations[3] — three per-frame scratch
- * orientations rebuilt from cg_time by CG_AddPacketEntities (0x3001f810). See
+ * (first-touch size-guess). cg.dobjPreviewOrientations[3] — three per-frame scratch
+ * orientations rebuilt from cg.time by CG_AddPacketEntities (0x3001f810). See
  * globals.h for the full record layout and evidence. This single typed array
  * supersedes the ~25 mechanical g_data_finishspawningitem_* dwords that captured
  * only the individually-xref'd words of one contiguous 0x90-byte scratch block.
  * Zero-initialized in the exported image; rebuilt each frame. */
-cgDObjPreviewOrientation_t cg_dobjPreviewOrientations[CG_DOBJ_PREVIEW_ORIENTATION_COUNT] = {0};
 /* Source: uo_cgame_mp_x86.dll 0x30487a78 (.data); refs=16 width=4; first=0x3001967e; owner=stuckinclient.
  * Example: 3001967e   da 05 78 7a 48 30            FIADD dword ptr [0x30487a78] | 300198cc   da 05 78 7a 48 30            FIADD dword ptr [0x30487a78] | 30019cd6   da 05 78 7a 48 30            FIADD dword ptr [0x30487a78]
  */
@@ -3854,7 +3631,7 @@ cgDObjPreviewOrientation_t cg_dobjPreviewOrientations[CG_DOBJ_PREVIEW_ORIENTATIO
 /* Source: uo_cgame_mp_x86.dll 0x30487a8c (.data); refs=7 width=4; first=0x3001945f; owner=cg_parseimpacteffects.
  * Example: 3001945f   d9 05 8c 7a 48 30            FLD float ptr [0x30487a8c] | 300194e1   d9 05 8c 7a 48 30            FLD float ptr [0x30487a8c] | 30019fbd   d8 35 8c 7a 48 30            FDIV float ptr [0x30487a8c]
  */
-/* Source: uo_cgame_mp_x86.dll 0x30487a90..0x30487a9b (.data) — cg_refdef.vieworg,
+/* Source: uo_cgame_mp_x86.dll 0x30487a90..0x30487a9b (.data) — cg.refdef.vieworg,
  * the current client view/camera origin vec3 (.x@0x30487a90, .y@0x30487a94,
  * .z@0x30487a98). Mechanical owner=bg_indexforstring is the first-touching-function
  * label and is wrong. Proven vec3: written as a 3-dword copy from a stack vec3
@@ -3864,9 +3641,9 @@ cgDObjPreviewOrientation_t cg_dobjPreviewOrientations[CG_DOBJ_PREVIEW_ORIENTATIO
  * three prior uint32_t g_data_bg_indexforstring_30487a{90,94,98} placeholders
  * (one vec3, not three ints). Exact original cg field name not fully proved.
  */
-/* Source: uo_cgame_mp_x86.dll 0x30487a9c..0x30487aa7 (.data) — cg_refdef.viewaxis[0],
+/* Source: uo_cgame_mp_x86.dll 0x30487a9c..0x30487aa7 (.data) — cg.refdef.viewaxis[0],
  * the view/aim forward direction vec3 (.x@0x30487a9c, .y@0x30487aa0, .z@0x30487aa4),
- * stored right after cg_refdef.vieworg. Proven vec3: written as unit axis vectors by
+ * stored right after cg.refdef.vieworg. Proven vec3: written as unit axis vectors by
  * 0x300403e1.. and FLD'd as a 3-dword triple by CG_ScanForCrosshairEntity
  * (0x3001a4d3/508/525) to form the crosshair trace endpoint, and by the tracer/fire
  * paths (0x30026c88/0x30034c45). The mechanical owner=cg_parseimpacteffects was only
@@ -3874,17 +3651,17 @@ cgDObjPreviewOrientation_t cg_dobjPreviewOrientations[CG_DOBJ_PREVIEW_ORIENTATIO
  * three ints); exact CoD field name unproven, role and shape proven.
  * Example: 3001a4d3   d9 05 9c 7a 48 30   FLD float ptr [0x30487a9c] | 3001a508 FLD [0x30487aa0] | 3001a525 FLD [0x30487aa4]
  */
-/* Source: uo_cgame_mp_x86.dll 0x30487aa8..0x30487ab3 (.data) — cg_refdef.viewaxis[1],
+/* Source: uo_cgame_mp_x86.dll 0x30487aa8..0x30487ab3 (.data) — cg.refdef.viewaxis[1],
  * the second row of cg.refdef.viewaxis (Q3 viewaxis[1], the "left" basis vector),
- * a vec3 stored right after cg_refdef.viewaxis[0] (viewaxis[0]). Proven vec3: the
+ * a vec3 stored right after cg.refdef.viewaxis[0] (viewaxis[0]). Proven vec3: the
  * locked/cube-face refdef builder (0x30040360) writes .aa8/.aac/.ab0 as one of six
  * axis-aligned unit rows via its jump-table switch, and consumers FLD the three
  * consecutive dwords in order. Supersedes the three prior uint32_t
  * g_data_cg_parseimpacteffects_30487a{a8,ac,b0} placeholders (one vec3, not three
  * ints); owner=cg_parseimpacteffects was only the first toucher. */
-/* Source: uo_cgame_mp_x86.dll 0x30487ab4..0x30487abf (.data) — cg_refdef.viewaxis[2],
+/* Source: uo_cgame_mp_x86.dll 0x30487ab4..0x30487abf (.data) — cg.refdef.viewaxis[2],
  * the third row of cg.refdef.viewaxis (Q3 viewaxis[2], the "up" basis vector), a
- * vec3 stored right after cg_refdef.viewaxis[1]. Proven vec3: the locked/cube-face
+ * vec3 stored right after cg.refdef.viewaxis[1]. Proven vec3: the locked/cube-face
  * refdef builder (0x30040360) writes .ab4/.ab8/.abc as one of six axis-aligned unit
  * rows via its jump-table switch. Supersedes the three prior uint32_t
  * g_data_cg_parseimpacteffects_30487a{b4,b8,bc} placeholders (one vec3, not three
@@ -3893,23 +3670,20 @@ cgDObjPreviewOrientation_t cg_dobjPreviewOrientations[CG_DOBJ_PREVIEW_ORIENTATIO
  * Example: 300420e7   a3 c0 7a 48 30               MOV [0x30487ac0],EAX | 3004264e   89 0d c0 7a 48 30            MOV dword ptr [0x30487ac0],ECX
  */
 /* Source: uo_cgame_mp_x86.dll 0x30487ac4 (.data); refs=11 width=4; first=0x3001c3fb.
- * cg_refdef.rdflags — rdflags bitfield of the cg.refdef block (base 0x30487a78 + 0x4c)
+ * cg.refdef.rdflags — rdflags bitfield of the cg.refdef block (base 0x30487a78 + 0x4c)
  * submitted to trap_R_RenderScene. Toggled per cg_skybox_vmCvar.integer in CG_DrawActive
  * (bit 0x10) and by the refdef builders in the 0x30040/0x30042 cluster (bit 0x8).
  * Role name; owner=g_getnonpvsfriendlyinfo was a wrong size-match. */
 /* Source: uo_cgame_mp_x86.dll 0x30487a78..0x30487ac7 (.data): the contiguous
  * renderer refdef prefix saved and restored as 0x50 bytes by CG_DrawSkyBoxPortal. */
-refdef_t cg_refdef = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30487ac8..0x30487ad3 (.data).
- * cg_refdefViewAngles — contiguous pitch/yaw/roll Euler vector. CG_CalcVehicleViewPos
+ * cg.refdefViewAngles — contiguous pitch/yaw/roll Euler vector. CG_CalcVehicleViewPos
  * passes its base to AnglesToAxisNegRight at 0x30040f1c; CG_CalcViewShake updates all
  * three components at 0x3001b6ba..0x3001b716. */
-vec3_t cg_refdefViewAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487ad4 (.data); previous view angles passed
  * on the stack to BG_CalculateWeaponPosition_Sway at 0x30044c9c.
  * Example: 30034d9e   89 15 d4 7a 48 30            MOV dword ptr [0x30487ad4],EDX | 30044c9c   68 d4 7a 48 30               PUSH 0x30487ad4
  */
-vec3_t cg_weaponSwayViewAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487ad8 (.data); refs=1 width=4; first=0x30034d98; owner=cg_addscalefade.
  * Example: 30034d98   89 15 d8 7a 48 30            MOV dword ptr [0x30487ad8],EDX
  */
@@ -3919,7 +3693,6 @@ vec3_t cg_weaponSwayViewAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487ae0 (.data); refs=3 width=4; first=0x30034db0; owner=cg_addscalefade.
  * Example: 30034db0   89 15 e0 7a 48 30            MOV dword ptr [0x30487ae0],EDX | 30044ca1   bf e0 7a 48 30               MOV EDI,0x30487ae0 | 30046777   8b 0d e0 7a 48 30            MOV ECX,dword ptr [0x30487ae0]
  */
-vec3_t cg_weaponSwayAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487ae4 (.data); refs=2 width=4; first=0x30034daa; owner=cg_addscalefade.
  * Example: 30034daa   89 15 e4 7a 48 30            MOV dword ptr [0x30487ae4],EDX | 30046781   8b 15 e4 7a 48 30            MOV EDX,dword ptr [0x30487ae4]
  */
@@ -3930,7 +3703,6 @@ vec3_t cg_weaponSwayAngles = { 0.0f, 0.0f, 0.0f };
  * in EAX to BG_CalculateWeaponPosition_Sway at 0x30044ca6.
  * Example: 30034dc2   89 15 ec 7a 48 30            MOV dword ptr [0x30487aec],EDX | 30044ca6   b8 ec 7a 48 30               MOV EAX,0x30487aec
  */
-vec3_t cg_weaponSwayOffset = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x30487af0 (.data); refs=2 width=4; first=0x30034dbc; owner=cg_addscalefade.
  * Example: 30034dbc   89 15 f0 7a 48 30            MOV dword ptr [0x30487af0],EDX | 300453d8   d8 25 f0 7a 48 30            FSUB float ptr [0x30487af0]
  */
@@ -3945,71 +3717,60 @@ vec3_t cg_weaponSwayOffset = { 0.0f, 0.0f, 0.0f };
  *   300163e4  MOV [ESI*4 + 0x30487af8],EDI   (CG_FreeRegisteredHandlesLow, null)
  *   3001648e  MOV [ESI*4 + 0x30487af8],EDI   (CG_FreeRegisteredHandlesHigh, null)
  *   30021ed2  CMP [ESI*4 + 0x30487af8],EAX   (CG_UpdateEntityDObjModel, match) */
-uint32_t cg_dObjInfoKeys[ENTITYNUM_NONE];
 /* Source: uo_cgame_mp_x86.dll 0x30488af4 (.data); the "DObj info" model table, 1023
- * dwords indexed by ESI*4 (immediately follows cg_dObjInfoKeys; next datum at
- * 0x30489af0). Same repair as cg_dObjInfoKeys above. Writers seen:
+ * dwords indexed by ESI*4 (immediately follows cg.dObjInfoKeys; next datum at
+ * 0x30489af0). Same repair as cg.dObjInfoKeys above. Writers seen:
  *   300163ee  MOV [ESI*4 + 0x30488af4],EDI   (free helper, null)
  *   30016498  MOV [ESI*4 + 0x30488af4],EDI   (free helper, null)
  *   30021edb  CMP [ESI*4 + 0x30488af4],EDI   (CG_UpdateEntityDObjModel, match) */
-XModel *cg_dObjInfoHandles[ENTITYNUM_NONE];
 /* Source: uo_cgame_mp_x86.dll 0x30489af0 (.data); refs=2 width=4; first=0x30040358; owner=veh_setupcollmap.
  * Example: 30040358   d9 1d f0 9a 48 30            FSTP float ptr [0x30489af0] | 300426be   a1 f0 9a 48 30               MOV EAX,[0x30489af0]
  */
-float cg_zoomSensitivity = 0.0f; /* 0x30489af0; see globals.h. */
 /* Source: uo_cgame_mp_x86.dll 0x30489af4..0x30489ef3 (.data); 0x400 bytes; first=0x3002ba98.
- * cg_loadingScratch[1024] — "LOADING... %s" status scratch buffer; see globals.h. Spans
+ * cg.infoScreenText[1024] — "LOADING... %s" status scratch buffer; see globals.h. Spans
  * exactly to 0x30489ef3 (element [0x3ff], the forced NUL) with the next global at 0x30489ef4.
  * Supersedes the mechanical g_data_pm_updateviewangles_30489af4 (dword) and _30489ef3 (byte)
  * placeholders, which were two views of this one array.
  */
-char cg_loadingScratch[MAX_STRING_CHARS] = {0};
-/* Source: uo_cgame_mp_x86.dll 0x30489ef4 (.data); refs=3 width=4 — cg_vehicleViewReset, a
+/* Source: uo_cgame_mp_x86.dll 0x30489ef4 (.data); refs=3 width=4 — cg.vehicleViewReset, a
  * qboolean latch: CG_SnapshotTransitionStage2 (0x30034df2) sets it to 1 on a snapshot reset;
- * CG_CalcVehicleViewValues (0x30040580) reads it (0x30040675), reseeds cg_vehicleViewPrevAxis
+ * CG_CalcVehicleViewValues (0x30040580) reads it (0x30040675), reseeds cg.vehicleViewPrevAxis
  * when set, and clears it back to 0 (0x3004068c). owner=cg_addscalefade was a first-toucher.
  * See globals.h. */
-int32_t cg_vehicleViewReset = 0;
-/* Source: uo_cgame_mp_x86.dll 0x30489ef8..0x30489f1b (.data) — cg_vehicleViewPrevAxis, the
+/* Source: uo_cgame_mp_x86.dll 0x30489ef8..0x30489f1b (.data) — cg.vehicleViewPrevAxis, the
  * previous frame's vehicle/turret tag orientation basis (axis_t, 3x3). Read/written only by
  * CG_CalcVehicleViewValues (0x30040580) for view-angle smoothing; owner=convertquattomat was a
  * mechanical first-toucher. See globals.h. */
-axis_t cg_vehicleViewPrevAxis = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } };
 /* Source: uo_cgame_mp_x86.dll 0x30489f1c (.data); refs=2 width=4; first=0x30037dd7; owner=yawvectors.
  * Example: 30037dd7   8b 0d 1c 9f 48 30            MOV ECX,dword ptr [0x30489f1c] | 30037df3   a3 1c 9f 48 30               MOV [0x30489f1c],EAX
  */
-int32_t cgs_scoreboardTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30489f20 (.data); refs=9 width=4; first=0x30036ea8.
- * cg_scoreboardNumClients — see globals.h. Signed row-count clamped to
+ * cg.numScores — see globals.h. Signed row-count clamped to
  * MAX_CLIENTS by the scoreboard build routine at 0x30038000.
  * Example: 30036ea8   8b 15 20 9f 48 30            MOV EDX,dword ptr [0x30489f20] | 3003808c   c7 05 20 9f 48 30 40 00 00 00   MOV dword ptr [0x30489f20],0x40
  */
-int32_t cg_scoreboardNumClients = 0;
 /* Source: uo_cgame_mp_x86.dll 0x30489f24..0x30489f33 (.data), 16 bytes.
- * cg_scoreboardTeamScores[TEAM_COUNT] — per-team scores sent as server-command args 2/3
+ * cg.teamScores[TEAM_COUNT] — per-team scores sent as server-command args 2/3
  * and drawn in the score column; see globals.h. Supersedes the mechanical
  * per-element split (0x30489f28/0x30489f2c
  * as cg_entitypreevent, 0x30489f30 as g_touchtriggers): one team-indexed int
  * array, not four scalars. Team-indexed store 0x300380a1 MOV [0x30489f24],EAX and
  * loads 0x3003732d MOV EAX,[EBX*4 + 0x30489f24] (header) / 0x30037c0c-c11 (body).
  */
-int32_t cg_scoreboardTeamScores[TEAM_COUNT] = { 0, 0, 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30489f34..0x30489f43 (.data), 16 bytes.
- * cg_scoreboardTeamPings[TEAM_COUNT] — per-team ping sum, then integer average (totals-row
+ * cg.scoreboardTeamPings[TEAM_COUNT] — per-team ping sum, then integer average (totals-row
  * ping column); see globals.h. Supersedes the mechanical per-element split (0x30489f38/
  * 0x30489f3c/0x30489f40 as g_touchtriggers): one team-indexed int array, not four
  * scalars. Team-indexed accumulate 0x300382a2 ADD [EAX*4 + 0x30489f34],ECX and
  * load 0x30037336 MOV EAX,[EBX*4 + 0x30489f34] (header).
  */
-int32_t cg_scoreboardTeamPings[TEAM_COUNT] = { 0, 0, 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30489f44..0x30489f53 (.data); refs=6+4+4+4 width=4.
- * cg_scoreboardTeamCount[team_t] — see globals.h. Proven as a 4-element int
+ * cg.scoreboardTeamCount[team_t] — see globals.h. Proven as a 4-element int
  * array indexed by team by 0x30038295 (`inc [0x30489f44 + eax*4]`) and
  * 0x30037121 (`mov eax,[ebx*4 + 0x30489f44]`).
  */
-int32_t cg_scoreboardTeamCount[TEAM_COUNT] = { 0, 0, 0, 0 };
 /* Source: uo_cgame_mp_x86.dll 0x30489f54..0x3048a553 (.data), 0x600 bytes.
- * cg_scoreboardEntries[64] — collected scoreboard rows (cgScore_t, stride 0x18),
+ * cg.scores[64] — collected scoreboard rows (cgScore_t, stride 0x18),
  * see globals.h. Supersedes the mechanical single-dword symbol
  * g_data_item_correctedtextrect_30489f54: the build routine at 0x30038060 `rep
  * stosd`s 0x180 dwords here (0x600 == 64*0x18, ending exactly at 0x3048a554), so
@@ -4019,37 +3780,30 @@ int32_t cg_scoreboardTeamCount[TEAM_COUNT] = { 0, 0, 0, 0 };
  *          300380ff   bf 54 9f 48 30   MOV EDI,0x30489f54 (build STOSD base) |
  *          30038154   be 54 9f 48 30   MOV ESI,0x30489f54 (build fill base)
  */
-cgScore_t cg_scoreboardEntries[64];
 /* Source: uo_cgame_mp_x86.dll 0x3048a554 (.data); refs=7 width=4; first=0x3001af19; owner=bytetodir.
  * Example: 3001af19   a1 54 a5 48 30               MOV EAX,[0x3048a554] | 3001afd3   a1 54 a5 48 30               MOV EAX,[0x3048a554] | 3001bd35   c7 05 54 a5 48 30 01 00 00 00 MOV dword ptr [0x3048a554],0x1
  */
-qboolean cg_scoreboardShowing = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x3048a55c (.data); refs=5 width=4; first=0x3001af46; owner=bytetodir.
  * Example: 3001af46   8b 15 5c a5 48 30            MOV EDX,dword ptr [0x3048a55c] | 3001afec   8b 15 5c a5 48 30            MOV EDX,dword ptr [0x3048a55c] | 3001bd30   a3 5c a5 48 30               MOV [0x3048a55c],EAX
  */
-int32_t cg_scoreboardShowTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048a560 (.data); refs=13 width=4; first=0x300327c3; owner=com_parseonline.
  * Example: 300327c3   a1 60 a5 48 30               MOV EAX,[0x3048a560] | 300327d2   a3 60 a5 48 30               MOV [0x3048a560],EAX | 300327d9   c7 05 60 a5 48 30 00 00 00 00 MOV dword ptr [0x3048a560],0x0
  */
-int32_t cg_scoreboardScrollPos = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048a564 (.data); refs=6 width=4; first=0x300370a2.
- * cg_scoreboardOverflowed — the scoreboard "flowed off the bottom" latch; see
+ * cg.scoreboardOverflowed — the scoreboard "flowed off the bottom" latch; see
  * globals.h. Read at 0x300370a2 / 0x30037420, set to 1 at 0x300370f0, cleared per
  * frame by the body drawer. Mechanical owner=g_damage was a wrong size-match guess.
  * Example: 300370a2   a1 64 a5 48 30               MOV EAX,[0x3048a564] | 300370f0   c7 05 64 a5 48 30 01 00 00 00 MOV dword ptr [0x3048a564],0x1 | 30037420   a1 64 a5 48 30               MOV EAX,[0x3048a564]
  */
-qboolean cg_scoreboardOverflowed = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x3048a568 (.data); the scoreboard "fragged by" name
  * buffer char[0x20]. Supersedes the mis-captured cg_scoreboardFadedOut byte and the
  * aliased 0x3048a587 terminator symbol (both were byte slices of this one string).
  * Example: 3002251d PUSH 0x3048a568 (strncpy dest) | 30031a90 MOV AL,[0x3048a568]
  * (name[0] gate) | 30031aaa PUSH 0x3048a568 (va %s). See globals.h for the full
  * proof (strncpy count 0x1f + terminator zero at 0x3048a587). */
-char cg_fraggedByName[32] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3048a588..0x3048a9ac (.data).
  * Dormant spectator/HUD fields in the cg aggregate. The preceding name buffer
  * has a proven bound, and no instruction or relocation addresses this interval. */
-uint8_t cg_unreferencedSpectatorState[1060];
 /* cg.centerPrint* HUD state. Resolved from CG_PriorityCenterPrint (0x30019050,
  * "Center Print" tag @0x30076cdc) and the renderer at 0x300191b0. Contiguous
  * layout: time(4) @a9ac, charWidth(4) @a9b0, y(4) @a9b4,
@@ -4057,38 +3811,30 @@ uint8_t cg_unreferencedSpectatorState[1060];
  * lines(4) @adb8, priority(4) @adbc. (Mechanical owner=pm_weapon_allowreload
  * was a size-guess mislabel; 0x3048adb7 was the last byte of the string buffer,
  * not a separate datum.) */
-/* Source: uo_cgame_mp_x86.dll 0x3048a9ac (.data). Written cg_time+2000 @0x30019102. */
-int32_t cg_centerPrintTime = 0;
+/* Source: uo_cgame_mp_x86.dll 0x3048a9ac (.data). Written cg.time+2000 @0x30019102. */
 /* Source: uo_cgame_mp_x86.dll 0x3048a9b0 (.data). (int)charWidth @0x3001911b; FILD @0x30019220. */
-int32_t cg_centerPrintCharWidth = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048a9b4 (.data). (int)y @0x30019111; FILD @0x30019256. */
-int32_t cg_centerPrintY = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048a9b8 (.data). Q_strncpyz dest, destsize 1024;
  * last byte @0x3048adb7 forced to 0 at 0x3001909d. */
-char cg_centerPrintString[MAX_STRING_CHARS] = {0};
 /* Source: uo_cgame_mp_x86.dll 0x3048adb8 (.data). Set 1 @0x30019127; INC @0x30019157/0x30019175. */
-int32_t cg_centerPrintLines = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048adbc (.data). Read @0x30019060; written @0x30019090. */
-int32_t cg_centerPrintPriority = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048adc0..0x3048ade4 (.bss, zero-init).
- * cg_screenFade: the full-screen fade/flash overlay state block. The mechanical export
+ * cg.screenFade: the full-screen fade/flash overlay state block. The mechanical export
  * split it into ten g_data_script_func_getangledelta_* dwords with a bogus owner/name
  * (the rejected size-guess). The sole consumer, CG_DrawFade (0x3001ab90), proves the
- * real shape: endTime (int, cg_time ms) at +0x00, rate (float, 0 => inactive) at +0x04,
+ * real shape: endTime (int, cg.time ms) at +0x00, rate (float, 0 => inactive) at +0x04,
  * a current RGBA at +0x08, and a stored source RGBA at +0x18. Superseded to one typed
  * struct. See cg_screen_fade_t in globals.h. */
-cg_screen_fade_t cg_screenFade = {0};
 /* Source: uo_cgame_mp_x86.dll 0x3048ade8 (.data); refs=3 width=4; first=0x30034a76.
- * cg_outOfAmmoState: persistent low/out-of-ammo warning state, owned solely by
+ * cg.lowAmmoWarning: persistent low/out-of-ammo warning state, owned solely by
  * CG_OutOfAmmoChange (0x30034a00). 0 = has ammo / not warned; 1 = warned with some
  * ammo remaining; 2 = warned with zero ammo. Reset to 0 when the scaled ammo total
  * reaches threshold. Retyped from the mechanical uint32_t (owner=quateigentrace was
  * the first-touching function label, not the identity).
  * Example: 30034a76   8b 0d e8 ad 48 30            MOV ECX,dword ptr [0x3048ade8] | 30034aa1   89 0d e8 ad 48 30            MOV dword ptr [0x3048ade8],ECX | 30034ab0   c7 05 e8 ad 48 30 00 00 00 00 MOV dword ptr [0x3048ade8],0x0
  */
-int32_t cg_outOfAmmoState = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048adec (.data); refs=4 width=4; first=0x3001a59c.
- * RESOLVED (role): cg_crosshairEntNum — the client/entity number under the crosshair.
+ * RESOLVED (role): cg.crosshairClientNum — the client/entity number under the crosshair.
  * CG_ScanForCrosshairEntity (0x3001a4d0) writes the traced entity number here
  * (0x3001a59c MOV [0x3048adec],ECX) after gating on hittable contents, != local
  * clientNum, and < MAX_CLIENTS; the crosshair-name HUD drawer (0x3001a65a/0x3001a6ea)
@@ -4096,93 +3842,76 @@ int32_t cg_outOfAmmoState = 0;
  * only the first-touching label and is itself a wrong name-guess (see
  * CG_ScanForCrosshairEntity). Exact CoD symbol unconfirmed; named by proven role.
  */
-int32_t cg_crosshairEntNum = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048adf0 (.data); refs=3 width=4; first=0x3001a5a2.
- * RESOLVED (role): cg_crosshairEntTime — the cg_time latched when the crosshair
- * entity was last acquired. CG_ScanForCrosshairEntity stores cg_time here
+ * RESOLVED (role): cg.crosshairClientTime — the cg.time latched when the crosshair
+ * entity was last acquired. CG_ScanForCrosshairEntity stores cg.time here
  * (0x3001a5a2 MOV [0x3048adf0],EAX); the drawer at 0x3001a640 uses it as the
  * CG_FadeColor start time so the name fades after the target is lost. Provisional
  * role name; exact CoD symbol unconfirmed.
  */
-int32_t cg_crosshairEntTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048adfc (.data); refs=2 width=4; first=0x3001a6f0.
- * cg_crosshairHealthEntNum — entity whose health is latched for the crosshair-name
- * tint; written at 0x3003cfab, compared to cg_crosshairEntNum at 0x3001a6f0.
+ * cg.crosshairHealthEntNum — entity whose health is latched for the crosshair-name
+ * tint; written at 0x3003cfab, compared to cg.crosshairClientNum at 0x3001a6f0.
  * Example: 3001a6f0   3b 15 fc ad 48 30            CMP EDX,dword ptr [0x3048adfc] | 3003cfab   a3 fc ad 48 30               MOV [0x3048adfc],EAX
  */
-int32_t cg_crosshairHealthEntNum = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae00 (.data); refs=2 width=4; first=0x3001a6f8.
- * cg_crosshairHealth — latched health (0..100) of cg_crosshairHealthEntNum;
+ * cg.crosshairHealth — latched health (0..100) of cg.crosshairHealthEntNum;
  * written at 0x3003cfb6, FILDed and scaled by 0.01 at 0x3001a6f8 for the name tint.
  * Example: 3001a6f8   db 05 00 ae 48 30            FILD dword ptr [0x3048ae00] | 3003cfb6   89 0d 00 ae 48 30            MOV dword ptr [0x3048ae00],ECX
  */
-int32_t cg_crosshairHealth = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae08 (.data); refs=5 width=4; first=0x3001a5e6; owner=pm_jumpforsurface.
  * Example: 3001a5e6   89 0d 08 ae 48 30            MOV dword ptr [0x3048ae08],ECX | 300303e0   8b 35 08 ae 48 30            MOV ESI,dword ptr [0x3048ae08] | 3003042e   89 3d 08 ae 48 30            MOV dword ptr [0x3048ae08],EDI
  */
-cursorHint_t cg_usableHintKind = CURSOR_HINT_OFF; /* 0x3048ae08 */
 /* Source: uo_cgame_mp_x86.dll 0x3048ae0c (.data); refs=4 width=4; first=0x3001a5d4; owner=pm_jumpforsurface.
  * Example: 3001a5d4   89 0d 0c ae 48 30            MOV dword ptr [0x3048ae0c],ECX | 3003040c   8b 15 0c ae 48 30            MOV EDX,dword ptr [0x3048ae0c] | 3003049c   a1 0c ae 48 30               MOV EAX,[0x3048ae0c]
  */
-/* CG_FadeColor start time (startMsec): latched from cg_time by
- * CG_LatchOverlaySource (0x3001a5d4) and consumed as the fade start by the
- * drawer's CG_FadeColor call (FUN_3001d200 does cg_time - startTime). */
+/* CG_FadeColor start time (startMsec): latched from cg.time by
+ * CG_CheckForCursorHints (0x3001a5d4) and consumed as the fade start by the
+ * drawer's CG_FadeColor call (FUN_3001d200 does cg.time - startTime). */
 /* Source: uo_cgame_mp_x86.dll 0x3048ae0c. */
-uint32_t cg_overlayFadeStartTime = (uint32_t)0x00000000u;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae10 (.data); refs=3 width=4; first=0x3001a5da; owner=pm_jumpforsurface.
  * Example: 3001a5da   89 15 10 ae 48 30            MOV dword ptr [0x3048ae10],EDX | 30030406   8b 0d 10 ae 48 30            MOV ECX,dword ptr [0x3048ae10] | 30039543   89 35 10 ae 48 30            MOV dword ptr [0x3048ae10],ESI
  */
-/* CG_FadeColor duration (totalMsec): latched by CG_LatchOverlaySource and
+/* CG_FadeColor duration (totalMsec): latched by CG_CheckForCursorHints and
  * consumed as the fade length by the drawer's CG_FadeColor call. */
 /* Source: uo_cgame_mp_x86.dll 0x3048ae10. */
-uint32_t cg_overlayFadeDuration = (uint32_t)0x00000000u;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae14 (.data); refs=3 width=4; first=0x3001a5f2; owner=pm_jumpforsurface.
  * Example: 3001a5f2   89 15 14 ae 48 30            MOV dword ptr [0x3048ae14],EDX | 30030be1   a1 14 ae 48 30               MOV EAX,[0x3048ae14] | 30030c08   db 05 14 ae 48 30            FILD dword ptr [0x3048ae14]
  */
-int32_t cg_usableHintColorByte = 0; /* 0x3048ae14 */
 /* Source: uo_cgame_mp_x86.dll 0x3048ae18 (.data); refs=2 width=4; first=0x3001a5fe; owner=pm_jumpforsurface.
  * Example: 3001a5fe   a3 18 ae 48 30               MOV [0x3048ae18],EAX | 30030973   a1 18 ae 48 30               MOV EAX,[0x3048ae18]
  */
-int32_t cg_usableHintCommandIndex = 0; /* 0x3048ae18 */
-/* Source: uo_cgame_mp_x86.dll 0x3048ae24 (.data) — cg_damageFeedbackTime: cg.time
- * latched at the very top of CG_DamageFeedback (0x30034acc copies cg_time here
+/* Source: uo_cgame_mp_x86.dll 0x3048ae24 (.data) — cg.damageFeedbackTime: cg.time
+ * latched at the very top of CG_DamageFeedback (0x30034acc copies cg.time here
  * unconditionally on every hit). Write-only in this DLL (refs=1, no reader here);
  * a "time of last damage-feedback" latch. The owner=cg_addpacketentities label was
  * a size-match artifact; renamed by proven role.
  * Example: 30034acc   a3 24 ae 48 30               MOV [0x3048ae24],EAX
  */
-uint32_t cg_damageFeedbackTime = (uint32_t)0x00000000u;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae28 (.data); refs=2 width=4; first=0x3001ab00; owner=pm_weapon_finishweaponbreakdown.
  * Example: 3001ab00   a1 28 ae 48 30               MOV EAX,[0x3048ae28] | 3001ab44   c7 05 28 ae 48 30 00 00 00 00 MOV dword ptr [0x3048ae28],0x0
  */
-uint32_t s_voiceMenuStartTime = (uint32_t)0x00000000u;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae38 (.data); refs=1 width=4; first=0x30022666; owner=vectordistance2d.
  * Example: 30022666   a3 38 ae 48 30               MOV [0x3048ae38],EAX
  */
-int32_t cg_lastRequestedWeapon = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae3c (.data); refs=2 width=4; first=0x30022678; owner=vectordistance2d.
  * Example: 30022678   89 0d 3c ae 48 30            MOV dword ptr [0x3048ae3c],ECX | 3003953d   89 35 3c ae 48 30            MOV dword ptr [0x3048ae3c],ESI
  */
-int32_t cg_weaponSelectTimeA = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae40 (.data); refs=1 width=4; first=0x3002267e; owner=vectordistance2d.
  * Example: 3002267e   89 0d 40 ae 48 30            MOV dword ptr [0x3048ae40],ECX
  */
-int32_t cg_weaponSelectTimeB = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae44 (.data); width=4.
- * cg_weaponSelectTime — cg.time (ms) of the last weapon (re)selection; drives the
+ * cg.weaponSelectTime — cg.time (ms) of the last weapon (re)selection; drives the
  * fading weapon-name overlay (see globals.h). Zero-initialized in .data. Written by
  * the weapon-select cluster and read as CG_FadeColor's startMsec. The mechanical
  * owner=vectordistance2d label was only a first-touch artifact. */
-int32_t cg_weaponSelectTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048ae50 (.data); refs=2 width=4; first=0x300395af; owner=cg_drawsoundoverlay.
  * Example: 300395af   a3 50 ae 48 30               MOV [0x3048ae50],EAX | 3004734f   81 fd 50 ae 48 30            CMP EBP,0x3048ae50
  */
-float cg_weaponSelectSlotScale[8];
 /* Source: uo_cgame_mp_x86.dll 0x3048ae70 (.data); refs=3 width=4; first=0x300395e3; owner=cg_drawsoundoverlay.
  * Example: 300395e3   89 35 70 ae 48 30            MOV dword ptr [0x3048ae70],ESI | 30046bbb   8b 15 70 ae 48 30            MOV EDX,dword ptr [0x3048ae70] | 30046bc9   a3 70 ae 48 30               MOV [0x3048ae70],EAX
  */
-int32_t cg_weaponSelectLastTime = 0;
-/* Source: uo_cgame_mp_x86.dll 0x3048ae74..0x3048aed3 (.data) — cg_damageDirIndicators[8],
+/* Source: uo_cgame_mp_x86.dll 0x3048ae74..0x3048aed3 (.data) — cg.damageDirIndicators[8],
  * the active damage-direction HUD arrow ring (serverTime/duration/yaw per slot).
  * Registered by CG_AddDamageDirection (0x30034ac0), drawn by CG_DrawDamageDirectionIndicators
  * (0x3001a980), zeroed on reset (0x30039595 / 0x30034e36). Supersedes the mechanical
@@ -4190,123 +3919,100 @@ int32_t cg_weaponSelectLastTime = 0;
  * field placeholders (a brass/shell size-guess; this is a 2D indicator ring). See globals.h.
  * Example: 3001aa1c   be 74 ae 48 30               MOV ESI,0x3048ae74 | 30034ca1   89 86 74 ae 48 30            MOV dword ptr [ESI + 0x3048ae74],EAX
  */
-cg_damageDirIndicator_t cg_damageDirIndicators[CG_DAMAGE_DIRECTION_SLOT_COUNT] = {{0, 0, 0.0f}};
-/* Source: uo_cgame_mp_x86.dll 0x3048aed4 (.data) — cg_damageDirLatestServerTime, latched
+/* Source: uo_cgame_mp_x86.dll 0x3048aed4 (.data) — cg.damageDirLatestServerTime, latched
  * right after the array (writer 0x30034d28). Mechanical owner=cg_ejectweaponbrass rejected.
  * Example: 3001aaeb   81 fe d4 ae 48 30            CMP ESI,0x3048aed4 | 30034d28   89 0d d4 ae 48 30            MOV dword ptr [0x3048aed4],ECX
  */
-int32_t cg_damageDirLatestServerTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048aee8 (.data); refs=2 width=4; first=0x3001a13c; owner=veh_playercollision.
  * Example: 3001a13c   a1 e8 ae 48 30               MOV EAX,[0x3048aee8] | 3001a170   89 35 e8 ae 48 30            MOV dword ptr [0x3048aee8],ESI
  */
-int32_t cg_grenadePulseLastSpecialTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048aeec (.data); refs=1 width=4; first=0x3002e54b.
- * cg_suppressMarksGate: nonzero => CG_ImpactMark returns without making a
+ * cg.suppressMarksGate: nonzero => CG_ImpactMark returns without making a
  * mark. Exact source name unresolved (single reader, no recovered writer); address
  * suffix retained as the disambiguator. owner=veh_unlinkplayer label rejected.
  * Example: 3002e54b   a1 ec ae 48 30               MOV EAX,[0x3048aeec]
  */
-int32_t cg_suppressMarksGate = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048af0c (.data); refs=3 width=4; first=0x3001a8f0; owner=dynasink (rejected).
- * cg_damageFlashEndTime: consumed by CG_DrawFlashDamage (0x3001a8e0), set to
- * cg_time+500 by the trigger path (0x30034d1e) and zeroed by reset (0x3003959d).
+ * cg.v_dmg_time: consumed by CG_DrawFlashDamage (0x3001a8e0), set to
+ * cg.time+500 by the trigger path (0x30034d1e) and zeroed by reset (0x3003959d).
  */
-int32_t cg_damageFlashEndTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048af10 (.data); refs=6 width=4; first=0x3001a90d; owner=dynasink (rejected).
- * cg_damageFlashScale: signed float magnitude of the damage flash; FMUL'd into the
+ * cg.v_dmg_pitch: signed float magnitude of the damage flash; FMUL'd into the
  * fade alpha by CG_DrawFlashDamage (0x3001a90d), written by 0x30034b3c/0x30034c6b.
  */
-float cg_damageFlashScale = 0.0f;
-/* Source: uo_cgame_mp_x86.dll 0x3048af14 (.data) — cg_damageFlashX: the horizontal
- * component of the directional damage blend, paired with cg_damageFlashScale (the
+/* Source: uo_cgame_mp_x86.dll 0x3048af14 (.data) — cg.v_dmg_roll: the horizontal
+ * component of the directional damage blend, paired with cg.v_dmg_pitch (the
  * value/magnitude at 0x3048af10). CG_DamageFeedback (0x30034ac0) writes them as a
- * {X, value} pair: X = -DotProduct(cg_refdef.viewaxis[1], damageDir)*kick (0x30034c3f),
+ * {X, value} pair: X = -DotProduct(cg.refdef.viewaxis[1], damageDir)*kick (0x30034c3f),
  * and the all-directions special case (yaw==255 && pitch==255) sets X=0 (0x30034b30).
- * A float, read together with cg_damageFlashScale by the damage-blend renderers
+ * A float, read together with cg.v_dmg_pitch by the damage-blend renderers
  * (0x3003fbba, 0x30046729) and cleared by the effect reset (0x30034e13). This is the
  * classic Quake3/CoD cg.damageX. owner=cg_addpacketentities was a size-match artifact.
  * Example: 30034b30   c7 05 14 af 48 30 00 00 00 00 MOV dword ptr [0x3048af14],0x0 | 30034c3f   d9 1d 14 af 48 30            FSTP float ptr [0x3048af14] | 30034e13   a3 14 af 48 30               MOV [0x3048af14],EAX
  */
-float cg_damageFlashX = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048af18: current bobCycle phase in radians. */
-float cg_bobCyclePhase = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048af1c (.data); refs=7 width=4; first=0x30034dec; owner=cg_addscalefade.
  * Example: 30034dec   89 15 1c af 48 30            MOV dword ptr [0x3048af1c],EDX | 3003fbb0   8b 0d 1c af 48 30            MOV ECX,dword ptr [0x3048af1c] | 3003fd50   8b 35 1c af 48 30            MOV ESI,dword ptr [0x3048af1c]
  */
-float cg_weaponMoveSpeed = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048af20..0x3048b000 (.data).
  * Unreferenced loader-zero view/weapon state in the original cg aggregate. */
-uint8_t cg_unreferencedViewWeaponStateA[224];
 /* Source: uo_cgame_mp_x86.dll 0x3048b000 (.data); refs=1 width=4; first=0x300465f4; owner=bg_playerstatetoentitystate.
  * Example: 300465f4   39 35 00 b0 48 30            CMP dword ptr [0x3048b000],ESI
  */
-qboolean cg_viewWeaponSuppressed = qfalse;
 /* Source: uo_cgame_mp_x86.dll 0x3048b004..0x3048b057 (.bss, zero-initialized).
  * The fxTest command state shared by CG_FxTest (0x3003f430) and the periodic
  * emitter (0x30042110): a 64-byte effect-name string, world origin, last emit
  * time, and interval. Q_strncpyz(..., 63) plus the explicit NUL store at +0x3f
  * proves that 0x3048b004 is char[64], not an effectDef_t payload. */
-char         cg_periodicEffectName[MAX_QPATH]; /* 0x3048b004: name handed to CG_FX_REGISTER_EFFECT */
-vec3_t      cg_periodicEffectOrigin;      /* 0x3048b044: origin handed to CG_PLAY_EFFECT_ORIGIN */
-int32_t     cg_periodicEffectLastTime;    /* 0x3048b050: cg.time at last emit */
-int32_t     cg_periodicEffectInterval;    /* 0x3048b054: min ms between emits (>=1 gate) */
-/* Source: uo_cgame_mp_x86.dll 0x3048b058..0x3048b063 (.data) — cg_viewKickVel,
+/* Source: uo_cgame_mp_x86.dll 0x3048b058..0x3048b063 (.data) — cg.viewKickVel,
  * the view-kick angular-velocity vec3 (.x@0x3048b058, .y@0x3048b05c, .z@0x3048b060).
  * CG_UpdateViewKick (0x3003f9f0) iterates it as a 3-float array in lockstep with
- * cg_viewKickAngles (integrates a centering acceleration into each component,
+ * cg.viewKickAngles (integrates a centering acceleration into each component,
  * zeroes a component on center/clamp). Init function (0x30034de6/de0/dda) zeroes
  * all three; 0x30042592/88/7e also zeroes them as a unit. Consolidates the three
  * uint32_t g_data_cg_addscalefade_3048b05{8,c}/3048b060 placeholders into one vec3.
  */
-vec3_t cg_viewKickVel = { 0.0f, 0.0f, 0.0f };
-/* Source: uo_cgame_mp_x86.dll 0x3048b064..0x3048b06f (.data) — cg_viewKickAngles,
+/* Source: uo_cgame_mp_x86.dll 0x3048b064..0x3048b06f (.data) — cg.viewKickAngles,
  * the view-kick angular-offset vec3 (.x@0x3048b064, .y@0x3048b068, .z@0x3048b06c)
  * added to the view during first-person rendering. CG_UpdateViewKick (0x3003f9f0)
- * integrates cg_viewKickVel into it, clamps each component to +/-10.0 deg, and
+ * integrates cg.viewKickVel into it, clamps each component to +/-10.0 deg, and
  * resets to 0 on a zero crossing. Other view code reads the components (FADD
  * [0x3048b064] at 0x300426f7, [0x3048b068] at 0x3004270a, [0x3048b06c] at
  * 0x3004271a). Consolidates the three uint32_t g_data_cg_addscalefade_3048b06{4,8,c}
  * placeholders into one vec3.
  */
-vec3_t cg_viewKickAngles = { 0.0f, 0.0f, 0.0f };
-/* Source: uo_cgame_mp_x86.dll 0x3048b070..0x3048b07b (.data) — cg_adsViewErrorAngles,
+/* Source: uo_cgame_mp_x86.dll 0x3048b070..0x3048b07b (.data) — cg.adsViewErrorAngles,
  * the persistent ADS view-error (idle aim-wander) angular-offset vec3
  * (.x@0x3048b070, .y@0x3048b074, .z@0x3048b078). CG_UpdateAdsViewError (0x30036070)
  * steps .x and .y (FADD/FSTP [0x3048b070] at 0x30036180/0x3003618e, [0x3048b074] at
  * 0x3003619c/0x300361aa); the sway integrator at 0x30041746 writes .z. The view
- * builder at 0x300426ed adds this vec3 to cg_viewKickAngles (FLD [0x3048b070] +
+ * builder at 0x300426ed adds this vec3 to cg.viewKickAngles (FLD [0x3048b070] +
  * [0x3048b064] at 0x300426ed/0x300426f7, and the parallel .y/.z at 0x30042704/
  * 0x30042714). Consolidates the three uint32_t g_data_*_3048b07{0,4,8} placeholders
  * into one vec3; the scriptent_moveaxis / g_moverpush owner labels were mechanical
  * first-touchers and are wrong.
  */
-vec3_t cg_adsViewErrorAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x3048b07c..0x3048b0b8 (.data).
  * Five dormant vec3-sized lanes in the contiguous view-kick/ADS state block. */
-vec3_t cg_unreferencedViewVectors[5];
 /* Source: uo_cgame_mp_x86.dll 0x3048b0b8 (.data); refs=4 width=4; first=0x30019379; owner=cg_parseimpacteffects.
  * Example: 30019379   a1 b8 b0 48 30               MOV EAX,[0x3048b0b8] | 3004680f   d9 1d b8 b0 48 30            FSTP float ptr [0x3048b0b8] | 30046838   a3 b8 b0 48 30               MOV [0x3048b0b8],EAX
  */
-float cg_effectProjAnglePitch = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b0bc (.data); refs=4 width=4; first=0x30019373; owner=cg_parseimpacteffects.
  * Example: 30019373   8b 0d bc b0 48 30            MOV ECX,dword ptr [0x3048b0bc] | 30046822   d9 1d bc b0 48 30            FSTP float ptr [0x3048b0bc] | 3004683d   89 0d bc b0 48 30            MOV dword ptr [0x3048b0bc],ECX
  */
-float cg_effectProjAngleYaw = 0.0f;
-/* Source: uo_cgame_mp_x86.dll 0x3048b0c0..0x3048b0cb (.data) — cg_adsViewOffset,
+/* Source: uo_cgame_mp_x86.dll 0x3048b0c0..0x3048b0cb (.data) — cg.adsViewOffset,
  * the ADS view-relative offset vec3 (.x@0x3048b0c0, .y@0x3048b0c4, .z@0x3048b0c8).
  * CG_CalcAdsViewOffset (0x300451a0) writes it as one vec3 —
- * out[i] = (pos[i] - cg_refdef.vieworg[i]) * adsFraction — and both it and
+ * out[i] = (pos[i] - cg.refdef.vieworg[i]) * adsFraction — and both it and
  * 0x30046a00 zero all three dwords when ADS is inactive. Supersedes the three
  * prior uint32_t g_data_script_method_scriptbuiltin_setrig_3048b0c{0,4,8}
  * placeholders (one vec3, not three ints). Exact original cg field name not
  * fully proved.
  * Example: 300451d9   d9 1d c0 b0 48 30            FSTP float ptr [0x3048b0c0] | 30045206   c7 05 c0 b0 48 30 00 00 00 00 MOV dword ptr [0x3048b0c0],0x0
  */
-vec3_t cg_adsViewOffset = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x3048b0cc (.data); refs=3 width=4; first=0x30034e22; owner=cg_addscalefade.
  * Example: 30034e22   a3 cc b0 48 30               MOV [0x3048b0cc],EAX | 30046734   8b 0d cc b0 48 30            MOV ECX,dword ptr [0x3048b0cc] | 30046876   a3 cc b0 48 30               MOV [0x3048b0cc],EAX
  */
-vec3_t cg_weaponPositionBaseAngles = { 0.0f, 0.0f, 0.0f };
 /* Source: uo_cgame_mp_x86.dll 0x3048b0d0 (.data); refs=3 width=4; first=0x30034e1d; owner=cg_addscalefade.
  * Example: 30034e1d   a3 d0 b0 48 30               MOV [0x3048b0d0],EAX | 30046747   8b 15 d0 b0 48 30            MOV EDX,dword ptr [0x3048b0d0] | 3004687f   89 0d d0 b0 48 30            MOV dword ptr [0x3048b0d0],ECX
  */
@@ -4320,8 +4026,7 @@ vec3_t cg_weaponPositionBaseAngles = { 0.0f, 0.0f, 0.0f };
  * Example: 30034e2c   a3 dc b0 48 30               MOV [0x3048b0dc],EAX | 30046764   8b 15 dc b0 48 30            MOV EDX,dword ptr [0x3048b0dc] | 3004689b   89 0d dc b0 48 30            MOV dword ptr [0x3048b0dc],ECX
  */
 /* Source: uo_cgame_mp_x86.dll 0x3048b0d8..0x3048b0e3 (.data). */
-vec3_t cg_weaponRecoilAngles = { 0.0f, 0.0f, 0.0f };
-/* cg_specialTagPlacement — supersedes the 13 mechanical
+/* cg.specialTagPlacement — supersedes the 13 mechanical
  * g_data_pm_beginreloadloop_3048b0{e4..110} scalars (the "pm_beginreloadloop" owner
  * was only the first toucher, not the subsystem). One fixed entity placement, laid
  * out as orientation_t across 0x3048b0e4..0x3048b113 (0x30 bytes):
@@ -4333,20 +4038,14 @@ vec3_t cg_weaponRecoilAngles = { 0.0f, 0.0f, 0.0f };
  * Zero-initialized in the exported image; written as a unit by the tag/effect setup
  * around 0x300460b0.. and read as origin+axis by CG_GetEntityOriginAxis (0x3002adb0)
  * and 0x3001fec0. Provisional name by role. */
-orientation_t cg_specialTagPlacement = {
-    { 0.0f, 0.0f, 0.0f },
-    { { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f } },
-};
 /* Source: uo_cgame_mp_x86.dll 0x3048b114 (.data); refs=5 width=4; first=0x3001bffb; owner=fire_lead.
  * Example: 3001bffb   a1 14 b1 48 30               MOV EAX,[0x3048b114] | 30034511   8b 0d 14 b1 48 30            MOV ECX,dword ptr [0x3048b114] | 30034d8c   89 15 14 b1 48 30            MOV dword ptr [0x3048b114],EDX
  */
-uint32_t g_cgScreenReadyState = (uint32_t)0x00000000u;
 /* Source: uo_cgame_mp_x86.dll 0x3048b118..0x3048b52c (.data).
  * Loader-zero, unreferenced tail of the cg view/effect aggregate before the
  * separately proven camera-shake array. */
-uint8_t cg_unreferencedViewEffectState[1044];
 /* Source: uo_cgame_mp_x86.dll 0x3048b52c..0x3048b5bc (.data): the fixed 4-slot
- * camera-shake table, cg_shakeSource_t cg_shakeSources[4] (stride 0x24). This
+ * camera-shake table, cg_shakeSource_t cg.shakeSources[4] (stride 0x24). This
  * supersedes the mechanical per-dword captures the exporter made inside the
  * array: 0x3048b52c (slot0.startMsec, MOV ECX,0x3048b52c / LEA EDI,[EDI*4+base]),
  * 0x3048b548/0x3048b56c/0x3048b590/0x3048b5b4 (slots 0..3 scaledAmplitude, the
@@ -4354,64 +4053,49 @@ uint8_t cg_unreferencedViewEffectState[1044];
  * by CG_AddCameraShake (0x3001b420, REP MOVSD of a 0x24 stack copy), read by
  * CG_EvaluateCameraShakeSource (0x3001b390) and the aggregate walker (0x3001b550).
  */
-cg_shakeSource_t cg_shakeSources[4] = {
-    { 0, 0.0f, 0.0f, 0.0f, { 0.0f, 0.0f, 0.0f }, 0.0f, 0.0f },
-    { 0, 0.0f, 0.0f, 0.0f, { 0.0f, 0.0f, 0.0f }, 0.0f, 0.0f },
-    { 0, 0.0f, 0.0f, 0.0f, { 0.0f, 0.0f, 0.0f }, 0.0f, 0.0f },
-    { 0, 0.0f, 0.0f, 0.0f, { 0.0f, 0.0f, 0.0f }, 0.0f, 0.0f },
-};
 /* Source: uo_cgame_mp_x86.dll 0x3048b5bc (.data); refs=5 width=4; first=0x3001b4ac.
- * cg_shakeSpinPhase — the random phase offset (radians) applied to the camera-shake
- * sway. NOT part of cg_shakeSources[4] (that array ends at 0x3048b5bc); the array's
+ * cg.shakeSpinPhase — the random phase offset (radians) applied to the camera-shake
+ * sway. NOT part of cg.shakeSources[4] (that array ends at 0x3048b5bc); the array's
  * end address is only used as the loop-end bound in CG_AddCameraShake (CMP at
  * 0x3001b4ac). Proven float: CG_CalcViewShake (0x3001b550) FSTPs a fresh random phase
  * in [-PI, PI) here on frames with no active shake (0x3001b606) and FADDs it as the
  * phase argument of the three FSIN sway terms (0x3001b6a5/6d0/6fb). Type repaired
  * uint32_t->float; mechanical owner=script_method_scriptbuiltin_viewki rejected. */
-float cg_shakeSpinPhase = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5c0 (.data); refs=3 width=4; first=0x3001b5b1.
- * cg_shakeExternAmplitude — an externally-supplied shake amplitude (float) written by
+ * cg.shakeExternAmplitude — an externally-supplied shake amplitude (float) written by
  * 0x3001f901 (MOV [0x3048b5c0],EBP) and merged into the shake maximum by
  * CG_CalcViewShake: 0x3001b5b1 FLDs it and FCOMPs it against the running max of the
  * table's scaledAmplitude values, adopting it when larger. Type repaired
  * uint32_t->float; mechanical owner=item_slider_paint size-match rejected.
  * Example: 3001b5b1   d9 05 c0 b5 48 30            FLD float ptr [0x3048b5c0] | 3001b5c2   8b 15 c0 b5 48 30            MOV EDX,dword ptr [0x3048b5c0] | 3001f901   89 2d c0 b5 48 30            MOV dword ptr [0x3048b5c0],EBP
  */
-float cg_shakeExternAmplitude = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5c4 (.data); refs=1 width=4; first=0x30039597; owner=cg_drawsoundoverlay.
  * Example: 30039597   89 35 c4 b5 48 30            MOV dword ptr [0x3048b5c4],ESI
  */
-int32_t cg_shakeRestartLatch = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5c8 (.data); refs=3 width=4; first=0x3001d391.
- * cg_hudSpinBaseTime — the spinning-HUD animation base time (float). Writers FSTP a
+ * cg.hudSpinBaseTime — the spinning-HUD animation base time (float). Writers FSTP a
  * float here from atof of config string 11 (CG_ConfigString11Modified 0x3001d391 and
  * 0x3002e350); the sole consumer CG_UpdateHudSpinAngle FSUBs it (0x3001d3aa). Type
  * repaired uint32_t->float; mechanical owner=bg_getweapontypename size-match rejected. */
-float cg_hudSpinBaseTime = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5cc (.data); refs=5 width=4; first=0x3001d412; owner=pm_beginweaponchange.
  * Example: 3001d412   a1 cc b5 48 30               MOV EAX,[0x3048b5cc] | 3001d68a   d9 1d cc b5 48 30            FSTP float ptr [0x3048b5cc] | 3001d69b   89 2d cc b5 48 30            MOV dword ptr [0x3048b5cc],EBP
  */
-float cg_hudSpinAngle = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5d0 (.data); refs=29 width=4; first=0x3001d481.
- * cg_hudSpinVel — angular velocity (float, deg/s) of the spinning HUD element
- * (angle = cg_hudSpinAngle at 0x3048b5cc). All 29 refs live in CG_UpdateHudSpinAngle,
+ * cg.hudSpinVel — angular velocity (float, deg/s) of the spinning HUD element
+ * (angle = cg.hudSpinAngle at 0x3048b5cc). All 29 refs live in CG_UpdateHudSpinAngle,
  * which integrates/damps/clamps it. Type repaired uint32_t->float (all x87). owner
  * label pm_beginweaponchange was a size-guess and is rejected.
  * Example: 3001d481   d9 05 d0 b5 48 30            FLD float ptr [0x3048b5d0] | 3001d49a   d9 05 d0 b5 48 30            FLD float ptr [0x3048b5d0] | 3001d514   d8 2d d0 b5 48 30            FSUBR float ptr [0x3048b5d0]
  */
-float cg_hudSpinVel = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5d4 (.data); refs=10 width=4; first=0x300168c5; owner=cg_asset_parse.
  * Example: 300168c5   d8 25 d4 b5 48 30            FSUB float ptr [0x3048b5d4] | 30016942   d8 25 d4 b5 48 30            FSUB float ptr [0x3048b5d4] | 30016ee8   d8 25 d4 b5 48 30            FSUB float ptr [0x3048b5d4]
  */
-float cg_compassRefYaw = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5d8 (.data); refs=18 width=4; first=0x3001b5a9; owner=item_slider_paint.
  * Example: 3001b5a9   81 ff d8 b5 48 30            CMP EDI,0x3048b5d8 | 3001d7ad   d9 05 d8 b5 48 30            FLD float ptr [0x3048b5d8] | 3001d7c6   d9 05 d8 b5 48 30            FLD float ptr [0x3048b5d8]
  */
-float cg_compassRefVel = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048b5dc (.data); refs=3 width=4; first=0x30016617; owner=cg_asset_parse.
  * Example: 30016617   89 91 dc b5 48 30            MOV dword ptr [ECX + 0x3048b5dc],EDX | 30016693   89 8f dc b5 48 30            MOV dword ptr [EDI + 0x3048b5dc],ECX | 300167f2   be dc b5 48 30               MOV ESI,0x3048b5dc
  */
-cgCompassBlip_t cg_compassFriendlies[CG_COMPASS_BLIP_COUNT] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3048b5e0 (.data); refs=4 width=4; first=0x30016623; owner=cg_asset_parse.
  * Example: 30016623   89 91 e0 b5 48 30            MOV dword ptr [ECX + 0x3048b5e0],EDX | 3001674e   d9 9f e0 b5 48 30            FSTP float ptr [EDI + 0x3048b5e0] | 3001677b   89 97 e0 b5 48 30            MOV dword ptr [EDI + 0x3048b5e0],EDX
  */
@@ -4427,7 +4111,6 @@ cgCompassBlip_t cg_compassFriendlies[CG_COMPASS_BLIP_COUNT] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3048badc (.data); refs=3 width=4; first=0x30016cbb; owner=cg_drawcompasstanks.
  * Example: 30016cbb   89 91 dc ba 48 30            MOV dword ptr [ECX + 0x3048badc],EDX | 30016d38   89 87 dc ba 48 30            MOV dword ptr [EDI + 0x3048badc],EAX | 30016e37   bd dc ba 48 30               MOV EBP,0x3048badc
  */
-cgCompassBlip_t cg_compassTanks[CG_COMPASS_BLIP_COUNT] = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x3048bae0 (.data); refs=5 width=4; first=0x30016bcd; owner=cg_asset_parse.
  * Example: 30016bcd   81 ff e0 ba 48 30            CMP EDI,0x3048bae0 | 30016cc7   89 91 e0 ba 48 30            MOV dword ptr [ECX + 0x3048bae0],EDX | 30016dbd   d9 9f e0 ba 48 30            FSTP float ptr [EDI + 0x3048bae0]
  */
@@ -4447,37 +4130,33 @@ cgCompassBlip_t cg_compassTanks[CG_COMPASS_BLIP_COUNT] = { 0 };
  * (0x30044c3e MOV ECX,[0x3048bfdc]; 0x30044c4a MOV ECX,[ECX] -> duration). The
  * writer CG_DrawActiveFrame (0x300424e0) sets it either to the default params row
  * (0x30448624) or to an indexed entry of the shell-shock params table
- * (imul idx,0x7c; add 0x30448624). Grouped with cg_shellShockSwayStartTime /
- * cg_shellShockSwayDuration, which the same writer stores together. The mechanical
+ * (imul idx,0x7c; add 0x30448624). Grouped with cg.shellShockSwayStartTime /
+ * cg.shellShockSwayDuration, which the same writer stores together. The mechanical
  * owner=g_getnonpvsfriendlyinfo label was only the first toucher, not the identity.
  * Example: 3004250d MOV [0x3048bfdc],EBX | 30044c4a MOV ECX,[ECX]. */
-shellshock_t *cg_shellShockSwayParams = NULL;
 /* Source: uo_cgame_mp_x86.dll 0x3048bfe0 (.data); refs=5 width=4; first=0x300171ec.
  * RESOLVED (on consume by CG_WeaponSway_ApplyShellShock, 0x30044c10): the
  * shell-shock sway start time (signed ms). The sway scaler forms the eased
- * envelope's remaining = cg_shellShockSwayDuration - cg.time + cg_shellShockSwayStartTime
+ * envelope's remaining = cg.shellShockSwayDuration - cg.time + cg.shellShockSwayStartTime
  * (0x30044c21..0x30044c34). Written together with the params pointer / duration by
  * CG_DrawActiveFrame (0x300424e0). Mechanical owner=cg_drawcompasstanks was only a
  * first toucher; retyped uint32->int32 for the signed time arithmetic.
  * Example: 30042513 MOV [0x3048bfe0],EAX | 30044c27 MOV ESI,[0x3048bfe0]. */
-int32_t cg_shellShockSwayStartTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048bfe4 (.data); refs=3 width=4; first=0x3001c45d.
  * Active shellshock duration (signed ms). CG_WeaponSway_ApplyShellShock computes
- * startTime + duration - cg.time from this and cg_shellShockSwayStartTime. Written
+ * startTime + duration - cg.time from this and cg.shellShockSwayStartTime. Written
  * together with the params pointer by CG_DrawActiveFrame (0x300424e0). Mechanical
  * owner=g_getnonpvsfriendlyinfo was only a first toucher; retyped uint32->int32.
  * Example: 3004253b MOV [0x3048bfe4],EDI | 30044c21 MOV EAX,[0x3048bfe4]. */
-int32_t cg_shellShockSwayDuration = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048bfe8 (.data); refs=5; first=0x3003c122.
  * Shellshock looping-sound end time (a signed millisecond timestamp; 0 = no
  * shellshock sound active). Mechanical uint32/owner=player_getmethod repaired: the
  * writer in CG_UpdateShellShockSound (0x3003c4ef) stores a computed future
- * cg_time-relative deadline (entity+0x64 - startTime + cg_time + duration), and
- * readers there compare cg_time against it (0x3003c4ac JGE) to decide whether the
+ * cg.time-relative deadline (entity+0x64 - startTime + cg.time + duration), and
+ * readers there compare cg.time against it (0x3003c4ac JGE) to decide whether the
  * sound has finished. CG_EndShellShockSound (0x3003c0f0) tests it for nonzero,
  * and when a sound is active registers "shellshock_end_abort" and plays it, then
  * clears this to 0. Retyped to int32_t for the signed time comparison. */
-int32_t cg_shellshockSoundEndTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048bfec (.data). Shellshock mouse-sensitivity
  * scale. Retyped uint32 -> float: all accesses are x87 (FLD/FSTP/FCOMP), and
  * the writers store the float bit patterns 0x3f800000 (1.0f) and computed floats,
@@ -4487,39 +4166,33 @@ int32_t cg_shellshockSoundEndTime = 0;
  * owner/width) on consume by CG_EndShellShock.
  * Example: 3003c1f5 MOV dword ptr [0x3048bfec],0x3f800000 (=1.0f) | 3003c559 mouse update writes the interpolated sensitivity.
  */
-float cg_shellshockMouseSensitivityScale = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048bff0 (.data). Shellshock screen-blur amount,
  * component X. Retyped uint32 -> float (x87 FLD/FUCOMP accesses). Raw .data value
  * 0. Renamed from mechanical g_data_pm_jump_3048bff0 on consume by CG_EndShellShock.
  * Example: 3003b679 FLD float ptr [0x3048bff0] | 3003c20b MOV dword ptr [0x3048bff0],0x0 (=0.0f).
  */
-float cg_shellshockScreenBlurX = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048bff4 (.data). Shellshock screen-blur amount,
  * component Y. Retyped uint32 -> float (x87 FLD/FUCOMP accesses). Raw .data value
  * 0. Renamed from mechanical g_data_pm_jump_3048bff4 on consume by CG_EndShellShock.
  * Example: 3003b68e FLD float ptr [0x3048bff4] | 3003c215 MOV dword ptr [0x3048bff4],0x0 (=0.0f).
  */
-float cg_shellshockScreenBlurY = 0.0f;
 /* Source: uo_cgame_mp_x86.dll 0x3048bff8 (.data); refs=3 width=4; first=0x3003b833.
- * cg_fadeOverlayActive: CG_UpdateFadeOverlay's (0x3003b7e0) "drew overlay last frame"
+ * cg.fadeOverlayActive: CG_UpdateFadeOverlay's (0x3003b7e0) "drew overlay last frame"
  * latch; it is the only accessor of all 3 refs. Mechanical owner=itemparse_forecolor
  * label was a size-guess and is corrected here.
  * Example: 3003b833   a1 f8 bf 48 30               MOV EAX,[0x3048bff8] | 3003b858   a3 f8 bf 48 30               MOV [0x3048bff8],EAX | 3003b861   c7 05 f8 bf 48 30 00 00 00 00 MOV dword ptr [0x3048bff8],0x0
  */
-int32_t cg_fadeOverlayActive = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048bffc (.data); width=4.
- * cg_shellShockStartTime: cg.time (ms) captured when "cg_shellshock" triggers.
+ * cg.shellShockStartTime: cg.time (ms) captured when "cg_shellshock" triggers.
  * Written by CG_ShellShock_f (0x30017572) and read by scene reader 0x30042160
  * (0x300424fd). The mechanical owner=concatargs label was a wrong size-guess
  * name for 0x300174b0. */
-int32_t cg_shellShockStartTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3048c000 (.data); width=4.
- * cg_shellShockDuration: shellshock duration (ms) for "cg_shellshock". Written
+ * cg.shellShockDuration: shellshock duration (ms) for "cg_shellshock". Written
  * by CG_ShellShock_f (0x30017577) and read by scene reader 0x30042160
  * (0x30042502). The mechanical owner=concatargs label was a wrong size-guess
  * name for 0x300174b0. */
-int32_t cg_shellShockDuration = 0;
-/* Source: uo_cgame_mp_x86.dll 0x3048c004 (.data) — cg_adsViewErrorLatched, the
+/* Source: uo_cgame_mp_x86.dll 0x3048c004 (.data) — cg.adsViewErrorLatched, the
  * one-shot latch guarding the ADS view-error step in CG_UpdateAdsViewError
  * (0x30036070): the step runs only while this is 0, then sets it to 1 (0x30036110);
  * a frame that fails the scope/overlay gate clears it to 0 (0x300361b8), re-arming
@@ -4527,7 +4200,6 @@ int32_t cg_shellShockDuration = 0;
  * [0x3048c004],EDX with EDX==0). Modeled int32 boolean; the owner=cg_addscalefade
  * label was the first toucher, not the identity.
  */
-int32_t cg_adsViewErrorLatched = 0;
 /* 0x3048c030 RESOLVED: cg_crosshairNoGun_vmCvar.string (+0x10 of the vmCvar at
  * 0x3048c020); no separate object exists at this address. See globals.h. */
 
@@ -4597,7 +4269,7 @@ centity_t cg_entities[MAX_GENTITIES];
  */
 
 /* Source: uo_cgame_mp_x86.dll 0x3052ea4c (.data) — cg_hudDamageIconTime_vmCvar.integer:
- * the display lifetime (ms) copied into cg_damageDirIndicators[best].duration when
+ * the display lifetime (ms) copied into cg.damageDirIndicators[best].duration when
  * CG_DamageFeedback (0x30034c8c) registers a new damage-direction arrow. Read-only
  * here (refs=1); set elsewhere (config/tunable). owner=cg_addpacketentities was a
  * size-match artifact; renamed by proven role.
@@ -4713,22 +4385,8 @@ struct localEntity_s *cg_freeLocalEntities = 0;
  * self-links both at runtime. Unifies the mechanically-split symbols that were at
  * 0x30537da0 (was g_data_..._30537da0) and 0x30537da4 (was g_data_..._30537da4). */
 localEntity_t cg_activeLocalEntities;
-/* Source: uo_cgame_mp_x86.dll 0x30537ea0 (.data); refs=2 width=4; first=0x30018c9e; owner=cmd_veh_fireturret.
- * Example: 30018c9e   db 04 8d a0 7e 53 30         FILD dword ptr [ECX*0x4 + 0x30537ea0] | 300421ee   89 04 95 a0 7e 53 30         MOV dword ptr [EDX*0x4 + 0x30537ea0],EAX
- */
-int32_t cg_lagometerFrameSamples[LAG_SAMPLES] = { 0 };
-/* Source: uo_cgame_mp_x86.dll 0x305380a0 (.data); refs=3 width=4; first=0x30018c92; owner=cmd_veh_fireturret.
- * Example: 30018c92   8b 0d a0 80 53 30            MOV ECX,dword ptr [0x305380a0] | 300421df   8b 15 a0 80 53 30            MOV EDX,dword ptr [0x305380a0] | 300421f5   ff 05 a0 80 53 30            INC dword ptr [0x305380a0]
- */
-int32_t cg_lagometerFrameCount = 0;
-/* Source: uo_cgame_mp_x86.dll 0x305380a4 (.data): cg_lagometer — the network-lag graph
- * ring (see lagometer_t in globals.h). The three former mechanical symbols were three
- * fields of this one object: snapshotFlags at 0x305380a4, snapshotSamples at 0x305382a4
- * (+0x200), snapshotCount at 0x305384a4 (+0x400). Retyped/unified from the three
- * uint32_t symbols (owner=vector4scale was the first-touching function, not the identity).
- * Example: 30018a4c   c7 04 85 a4 82 53 30 ff ff ff ff MOV dword ptr [EAX*0x4 + 0x305382a4],0xffffffff | 30018a57   ff 05 a4 84 53 30            INC dword ptr [0x305384a4] | 30018e28   f6 04 8d a4 80 53 30 01      TEST byte ptr [ECX*0x4 + 0x305380a4],0x1
- */
-lagometer_t cg_lagometer = { 0 };
+/* Source: uo_cgame_mp_x86.dll 0x30537ea0 (.data): lagometer (see lagometer_t in globals.h). */
+lagometer_t lagometer = { 0 };
 /* Source: uo_cgame_mp_x86.dll 0x305384c0 (.data); refs=3 width=4; first=0x30030f3c.
  * RESOLVED: cg_hudEmitClientTable[] — index->clientNum table (see globals.h). Sized to
  * the 8-dword span before the next distinct symbol at 0x305384e0; exact extent unproven.
@@ -4986,11 +4644,11 @@ vmCvar_t bg_nofatigue;
  * Example: 30003b75   8b 0d 30 a0 53 30            MOV ECX,dword ptr [0x3053a030] | 30003bf2   2b 05 30 a0 53 30            SUB EAX,dword ptr [0x3053a030] | 30003cbe   a1 30 a0 53 30               MOV EAX,[0x3053a030]
  */
 /* cg_effectTime: the effect subsystem's current time base (ms).
- * CG_InstallSnapshotResetEffects (FUN_3003c9d0) mirrors the snapshot serverTime
- * here alongside cg_time; effect code FILDs it and subtracts it for elapsed math.
+ * CG_SetInitialSnapshot (FUN_3003c9d0) mirrors the snapshot serverTime
+ * here alongside cg.time; effect code FILDs it and subtracts it for elapsed math.
  * Provisional role name (bg_evaluatetrajectory is the mechanical first-toucher). */
 /* Source: uo_cgame_mp_x86.dll 0x3053a030. */
-uint32_t cg_effectTime = (uint32_t)0x00000000u;
+int32_t cg_effectTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3053a034 (.data); refs=5 width=4; first=0x300040f2.
  * cg_effectAnimTime: a third effect-subsystem time value (ms), sibling of cg_effectTime
  * (0x3053a030) and cg_effectFrameTime (0x3053a038). All three are seeded together by the
@@ -5008,7 +4666,7 @@ int32_t cg_effectAnimTime = 0;
  * by effect code (0x300043ca/0x30004442). Superseded from the mechanical dword
  * g_data_bg_setupsharedammoindexes_3053a038 (owner was the first toucher).
  * Provisional role name; see globals.h. Zero-initialized in .data. */
-uint32_t cg_effectFrameTime = (uint32_t)0x00000000u;
+int32_t cg_effectFrameTime = 0;
 /* Source: uo_cgame_mp_x86.dll 0x3053a040 (.data); refs=3 width=4; first=0x30001509; owner=cmd_veh_freevehicle.
  * RESOLVED: 0x3053a040 is weaponStrings, the 128-entry
  * bg_indexed_string_t value table for bgAnimConditionTypes[ANIM_COND_WEAPON].
@@ -5267,7 +4925,7 @@ vmCvar_t cg_crosshairDynamic_vmCvar;
 vmCvar_t cg_brass_vmCvar;
 /* Source: uo_cgame_mp_x86.dll 0x30412ec0 (.data); cg_cvarTable[47] "cg_marks". */
 vmCvar_t cg_marks_vmCvar;
-/* Source: uo_cgame_mp_x86.dll 0x30458de0 (.data); cg_cvarTable[48] "cg_lagometer". */
+/* Source: uo_cgame_mp_x86.dll 0x30458de0 (.data); cg_cvarTable[48] "lagometer". */
 vmCvar_t cg_lagometer_vmCvar;
 /* Source: uo_cgame_mp_x86.dll 0x30451460 (.data); cg_cvarTable[49] "cg_railTrailTime_vmCvar.integer". */
 vmCvar_t cg_railTrailTime_vmCvar;

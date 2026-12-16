@@ -1,4 +1,5 @@
 #include "compat/coduo_compiler.h"
+#include "compat/crt/floor_compat.h"
 #include "xanim_asset_load.h"
 #include "animation_private.h"
 #include "qcommon/com_sprintf.h"
@@ -156,7 +157,7 @@ void ReadQuat(const int16_t packed[3],
     int32_t remaining;
     memcpy(&remaining, &remainingBits, sizeof(remaining));
     out->components[3] = remaining > 0
-        ? (int16_t)(int32_t)floor(sqrt((double)remaining) + 0.5)
+        ? (int16_t)(int32_t)coduomp_crt_floor(sqrt((double)remaining) + 0.5)
         : 0;
 }
 
@@ -173,7 +174,7 @@ void ReadQuat2(const int16_t packed[1],
     int32_t remaining;
     memcpy(&remaining, &remainingBits, sizeof(remaining));
     out->components[1] = remaining > 0
-        ? (int16_t)(int32_t)floor(sqrt((double)remaining) + 0.5)
+        ? (int16_t)(int32_t)coduomp_crt_floor(sqrt((double)remaining) + 0.5)
         : 0;
 }
 
@@ -307,7 +308,7 @@ static uint16_t xanim_load_key_value(const uint8_t *keys, size_t index,
     return value;
 }
 
-/* NOT_FROM_ORIGINAL_SOURCE: XAnimFindByteKey/XAnimFindShortKey require sparse
+/* NOT_FROM_ORIGINAL_SOURCE: GetTimeIndexSmall/GetTimeIndexLarge require sparse
  * keys to start at zero, increase strictly, and cover the last animation
  * frame. All 4,263 stock XAnim files satisfy this serialized invariant. */
 static void xanim_load_validate_keys(xanim_load_cursor_t *cursor,

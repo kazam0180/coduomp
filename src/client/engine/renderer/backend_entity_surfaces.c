@@ -2,6 +2,7 @@
 
 #include "compat/coduo_fp_conversion.h"
 #include "compat/coduo_native_x87.h"
+#include "compat/coduo_x87_eval.h"
 #include "../math/vector_math.h"
 
 #include <math.h>
@@ -38,11 +39,12 @@
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004f3c00_004f3c11.mcode and the
  * rb_surfaceTable initializer at 0x005ce970.
  * Name: exact same-module Mac symbol RB_SurfaceBad. Surface-table slot zero
- * calls the renderer fatal-error import with the original diagnostic. */
+ * prints the original diagnostic through the renderer print import and
+ * continues. */
 void RB_SurfaceBad(renderer_surface_t *surface)
 {
     (void)surface;
-    ri.Error(ERR_FATAL, "Bad surface tesselated.\n");
+    ri.Printf(R_PRINT_ALL, "Bad surface tesselated.\n");
 }
 
 /* Source: CoDUOMP.exe 0x004f3c20.
@@ -105,44 +107,44 @@ void RB_SurfaceSprite(void)
         float sine;
 
         coduo_x87_sincosf(radians, &sine, &cosine);
-        const long double leftCosineRaw =
-            (long double)cosine * (long double)entity->radius;
-        const long double leftNegativeSineRaw =
-            -(long double)sine * (long double)entity->radius;
+        const WIDE_FLOAT leftCosineRaw =
+            (WIDE_FLOAT)cosine * (WIDE_FLOAT)entity->radius;
+        const WIDE_FLOAT leftNegativeSineRaw =
+            -(WIDE_FLOAT)sine * (WIDE_FLOAT)entity->radius;
         const float leftNegativeSine = (float)leftNegativeSineRaw;
-        const long double upCosineRaw =
-            (long double)cosine * (long double)entity->radius2;
-        const long double upSineRaw =
-            (long double)sine * (long double)entity->radius2;
+        const WIDE_FLOAT upCosineRaw =
+            (WIDE_FLOAT)cosine * (WIDE_FLOAT)entity->radius2;
+        const WIDE_FLOAT upSineRaw =
+            (WIDE_FLOAT)sine * (WIDE_FLOAT)entity->radius2;
         const float upSine = (float)upSineRaw;
 
         /* 0x004f1543..0x004f15a8 retains cosine*radius for all three basis
          * products. The negative-sine product remains live only for X after
          * its 0x004f1579 float store; Y/Z reload the rounded copy. */
         left[0] = (float)(
-            leftNegativeSineRaw * (long double)viewAxis[2][0] +
-            leftCosineRaw * (long double)viewAxis[1][0]);
+            leftNegativeSineRaw * (WIDE_FLOAT)viewAxis[2][0] +
+            leftCosineRaw * (WIDE_FLOAT)viewAxis[1][0]);
         left[1] = (float)(
-            (long double)leftNegativeSine * (long double)viewAxis[2][1] +
-            (long double)(float)(leftCosineRaw *
-                                 (long double)viewAxis[1][1]));
+            (WIDE_FLOAT)leftNegativeSine * (WIDE_FLOAT)viewAxis[2][1] +
+            (WIDE_FLOAT)(float)(leftCosineRaw *
+                                 (WIDE_FLOAT)viewAxis[1][1]));
         left[2] = (float)(
-            (long double)leftNegativeSine * (long double)viewAxis[2][2] +
-            (long double)(float)(leftCosineRaw *
-                                 (long double)viewAxis[1][2]));
+            (WIDE_FLOAT)leftNegativeSine * (WIDE_FLOAT)viewAxis[2][2] +
+            (WIDE_FLOAT)(float)(leftCosineRaw *
+                                 (WIDE_FLOAT)viewAxis[1][2]));
 
         /* 0x004f15ac..0x004f160e is the matching radius2 chain. */
         up[0] = (float)(
-            upSineRaw * (long double)viewAxis[1][0] +
-            upCosineRaw * (long double)viewAxis[2][0]);
+            upSineRaw * (WIDE_FLOAT)viewAxis[1][0] +
+            upCosineRaw * (WIDE_FLOAT)viewAxis[2][0]);
         up[1] = (float)(
-            (long double)upSine * (long double)viewAxis[1][1] +
-            (long double)(float)(upCosineRaw *
-                                 (long double)viewAxis[2][1]));
+            (WIDE_FLOAT)upSine * (WIDE_FLOAT)viewAxis[1][1] +
+            (WIDE_FLOAT)(float)(upCosineRaw *
+                                 (WIDE_FLOAT)viewAxis[2][1]));
         up[2] = (float)(
-            (long double)upSine * (long double)viewAxis[1][2] +
-            (long double)(float)(upCosineRaw *
-                                 (long double)viewAxis[2][2]));
+            (WIDE_FLOAT)upSine * (WIDE_FLOAT)viewAxis[1][2] +
+            (WIDE_FLOAT)(float)(upCosineRaw *
+                                 (WIDE_FLOAT)viewAxis[2][2]));
     }
 
     if (backEnd.viewParms.isMirror != qfalse) {
@@ -185,44 +187,47 @@ void RB_SurfaceOrientedQuad(void)
         float sine;
 
         coduo_x87_sincosf(radians, &sine, &cosine);
-        const long double leftCosineRaw =
-            (long double)cosine * (long double)entity->radius;
-        const long double leftNegativeSineRaw =
-            -(long double)sine * (long double)entity->radius;
+        const WIDE_FLOAT leftCosineRaw =
+            (WIDE_FLOAT)cosine * (WIDE_FLOAT)entity->radius;
+        const WIDE_FLOAT leftNegativeSineRaw =
+            -(WIDE_FLOAT)sine * (WIDE_FLOAT)entity->radius;
         const float leftNegativeSine = (float)leftNegativeSineRaw;
-        const long double upCosineRaw =
-            (long double)cosine * (long double)entity->radius2;
-        const long double upSineRaw =
-            (long double)sine * (long double)entity->radius2;
+        const WIDE_FLOAT upCosineRaw =
+            (WIDE_FLOAT)cosine * (WIDE_FLOAT)entity->radius2;
+        const WIDE_FLOAT upSineRaw =
+            (WIDE_FLOAT)sine * (WIDE_FLOAT)entity->radius2;
         const float upSine = (float)upSineRaw;
 
-        /* 0x004f1732..0x004f178a mirrors the sprite precision chain against
-         * the generated local basis. */
+        /* 0x004f1732..0x004f178a follows the sprite chain against the
+         * generated local basis, except that the X cosine product is also
+         * stored as a float (0x004f1746) before the wide negative-sine term
+         * is added to it (0x004f176e). */
         left[0] = (float)(
-            leftNegativeSineRaw * (long double)basisUp[0] +
-            leftCosineRaw * (long double)basisRight[0]);
+            leftNegativeSineRaw * (WIDE_FLOAT)basisUp[0] +
+            (WIDE_FLOAT)(float)(leftCosineRaw *
+                                 (WIDE_FLOAT)basisRight[0]));
         left[1] = (float)(
-            (long double)leftNegativeSine * (long double)basisUp[1] +
-            (long double)(float)(leftCosineRaw *
-                                 (long double)basisRight[1]));
+            (WIDE_FLOAT)leftNegativeSine * (WIDE_FLOAT)basisUp[1] +
+            (WIDE_FLOAT)(float)(leftCosineRaw *
+                                 (WIDE_FLOAT)basisRight[1]));
         left[2] = (float)(
-            (long double)leftNegativeSine * (long double)basisUp[2] +
-            (long double)(float)(leftCosineRaw *
-                                 (long double)basisRight[2]));
+            (WIDE_FLOAT)leftNegativeSine * (WIDE_FLOAT)basisUp[2] +
+            (WIDE_FLOAT)(float)(leftCosineRaw *
+                                 (WIDE_FLOAT)basisRight[2]));
 
         /* 0x004f178e..0x004f17ec retains upSine only for X after its
          * 0x004f17bc float store. */
         up[0] = (float)(
-            upSineRaw * (long double)basisRight[0] +
-            upCosineRaw * (long double)basisUp[0]);
+            upSineRaw * (WIDE_FLOAT)basisRight[0] +
+            upCosineRaw * (WIDE_FLOAT)basisUp[0]);
         up[1] = (float)(
-            (long double)upSine * (long double)basisRight[1] +
-            (long double)(float)(upCosineRaw *
-                                 (long double)basisUp[1]));
+            (WIDE_FLOAT)upSine * (WIDE_FLOAT)basisRight[1] +
+            (WIDE_FLOAT)(float)(upCosineRaw *
+                                 (WIDE_FLOAT)basisUp[1]));
         up[2] = (float)(
-            (long double)upSine * (long double)basisRight[2] +
-            (long double)(float)(upCosineRaw *
-                                 (long double)basisUp[2]));
+            (WIDE_FLOAT)upSine * (WIDE_FLOAT)basisRight[2] +
+            (WIDE_FLOAT)(float)(upCosineRaw *
+                                 (WIDE_FLOAT)basisUp[2]));
     }
 
     if (backEnd.viewParms.isMirror != qfalse) {
@@ -354,18 +359,24 @@ void RB_SurfacePolychain(renderer_surface_t *surfaceData)
                  vertexIndex < vertexCount; ++vertexIndex) {
                 const vec3_t *const position =
                     &surface->verts[vertexIndex].xyz;
-                const float differenceX =
-                    (*position)[0] - light->transformedPosition[0];
-                const float differenceY =
-                    (*position)[1] - light->transformedPosition[1];
-                const float differenceZ =
-                    (*position)[2] - light->transformedPosition[2];
-                const float distanceSquared =
+                /* 0x004f19b0..0x004f19d1 keeps the three differences and
+                 * the squared distance on the x87 stack through the compare
+                 * with the stored float radius squared. */
+                const WIDE_FLOAT differenceX =
+                    (WIDE_FLOAT)(*position)[0] -
+                    (WIDE_FLOAT)light->transformedPosition[0];
+                const WIDE_FLOAT differenceY =
+                    (WIDE_FLOAT)(*position)[1] -
+                    (WIDE_FLOAT)light->transformedPosition[1];
+                const WIDE_FLOAT differenceZ =
+                    (WIDE_FLOAT)(*position)[2] -
+                    (WIDE_FLOAT)light->transformedPosition[2];
+                const WIDE_FLOAT distanceSquared =
                     (differenceZ * differenceZ +
                      differenceY * differenceY) +
                     differenceX * differenceX;
 
-                if (distanceSquared < radiusSquared) {
+                if (distanceSquared < (WIDE_FLOAT)radiusSquared) {
                     tess.dlightBits |= lightBit;
                     break;
                 }
@@ -430,24 +441,26 @@ static void DoLine(const vec3_t start, const vec3_t end,
     baseVertex = tess.vertexCount;
     xyzOffset = baseVertex * tess.vertexComponentCount;
 
+    /* Retail adds each unstored radius*side product (negated with fchs
+     * for the minus edges) to the endpoint (0x004f233b..0x004f244e). */
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            start[component] + radius * side[component];
+            start[component] + (WIDE_FLOAT)radius * side[component];
     }
     xyzOffset += tess.vertexComponentCount;
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            start[component] - radius * side[component];
+            start[component] - (WIDE_FLOAT)radius * side[component];
     }
     xyzOffset += tess.vertexComponentCount;
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            end[component] + radius * side[component];
+            end[component] + (WIDE_FLOAT)radius * side[component];
     }
     xyzOffset += tess.vertexComponentCount;
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            end[component] - radius * side[component];
+            end[component] - (WIDE_FLOAT)radius * side[component];
     }
 
     tess.texCoords[R_TESS_BASE_TEXCOORD_SET][baseVertex + 0][0] = 0.0f;
@@ -529,20 +542,33 @@ void RB_SurfaceCylinder(void)
     float angleStep;
     int32_t sideCount;
 
-    for (int32_t component = 0; component < 3; ++component) {
-        midpointFromView[component] =
-            (entity->origin[component] + entity->oldorigin[component]) *
-                0.5f -
-            backEnd.viewParms.orientation.origin[component];
+    /* 0x004f261e..0x004f2676: the X midpoint is stored as a float before the
+     * view origin is subtracted, the Z sum is stored before it is halved, and
+     * Y stays at x87 width until its final store. */
+    {
+        const float midpointX = (float)coduo_round_f32(
+            ((WIDE_FLOAT)entity->origin[0] + (WIDE_FLOAT)entity->oldorigin[0]) * 0.5L);
+        const float sumZ = (float)coduo_round_f32(
+            (WIDE_FLOAT)entity->oldorigin[2] + (WIDE_FLOAT)entity->origin[2]);
+
+        midpointFromView[0] = (float)coduo_round_f32(
+            (WIDE_FLOAT)midpointX - (WIDE_FLOAT)backEnd.viewParms.orientation.origin[0]);
+        midpointFromView[1] = (float)coduo_round_f32(
+            ((WIDE_FLOAT)entity->oldorigin[1] + (WIDE_FLOAT)entity->origin[1]) * 0.5L -
+            (WIDE_FLOAT)backEnd.viewParms.orientation.origin[1]);
+        midpointFromView[2] = (float)coduo_round_f32(
+            (WIDE_FLOAT)sumZ * 0.5L - (WIDE_FLOAT)backEnd.viewParms.orientation.origin[2]);
     }
     distance = VectorNormalize(midpointFromView);
 
-    sideCount = FastRound(
-        (1.0f -
-         distance *
-             (backEnd.viewParms.fovX * RB_CYLINDER_INV_90) *
+    /* 0x004f267f..0x004f269f keeps the products and difference on the x87
+     * stack; only the FastRound argument is stored as float. */
+    sideCount = FastRound((float)(
+        (1.0L -
+         (WIDE_FLOAT)distance *
+             ((WIDE_FLOAT)backEnd.viewParms.fovX * RB_CYLINDER_INV_90) *
              RB_CYLINDER_INV_1024) *
-        (float)RB_CYLINDER_MAX_SIDE_COUNT);
+        (WIDE_FLOAT)RB_CYLINDER_MAX_SIDE_COUNT));
     if (sideCount < RB_CYLINDER_MIN_SIDE_COUNT)
         sideCount = RB_CYLINDER_MIN_SIDE_COUNT;
     else if (sideCount > RB_CYLINDER_MAX_SIDE_COUNT)
@@ -563,14 +589,13 @@ void RB_SurfaceCylinder(void)
     (void)VectorNormalize(direction);
     MakeNormalVectors(direction, right, up);
 
-    /* 0x004f2752..0x004f2772 stores the reciprocal as sideFraction but
+    /* 0x004f2752..0x004f2772 stores the reciprocal as sideFraction and
      * multiplies the retained x87 quotient by 2*pi for angleStep. */
-    const long double sideFractionRaw =
-        1.0L / (long double)sideCount;
+    const WIDE_FLOAT sideFractionRaw =
+        1.0L / (WIDE_FLOAT)sideCount;
     sideFraction = (float)sideFractionRaw;
     angleStep = (float)(
-        sideFractionRaw * (long double)RB_CYLINDER_TWO_PI);
-    (void)sideFraction;
+        sideFractionRaw * (WIDE_FLOAT)RB_CYLINDER_TWO_PI);
     for (int32_t sideIndex = 0; sideIndex < sideCount; ++sideIndex) {
         const float angle = (float)sideIndex * angleStep;
         float sine;
@@ -578,15 +603,22 @@ void RB_SurfaceCylinder(void)
 
         coduo_x87_sincosf(angle, &sine, &cosine);
 
+        /* 0x004f27b2..0x004f2854: the scaled sine and cosine stay on the x87
+         * stack, and the endpoint is added after the up/right sum. */
+        const WIDE_FLOAT cosineRadius2 = (WIDE_FLOAT)cosine * (WIDE_FLOAT)entity->radius2;
+        const WIDE_FLOAT sineRadius2 = (WIDE_FLOAT)sine * (WIDE_FLOAT)entity->radius2;
+        const WIDE_FLOAT cosineRadius = (WIDE_FLOAT)cosine * (WIDE_FLOAT)entity->radius;
+        const WIDE_FLOAT sineRadius = (WIDE_FLOAT)sine * (WIDE_FLOAT)entity->radius;
+
         for (int32_t component = 0; component < 3; ++component) {
-            originRing[sideIndex][component] =
-                entity->origin[component] +
-                up[component] * (cosine * entity->radius2) +
-                right[component] * (sine * entity->radius2);
-            oldOriginRing[sideIndex][component] =
-                entity->oldorigin[component] +
-                up[component] * (cosine * entity->radius) +
-                right[component] * (sine * entity->radius);
+            originRing[sideIndex][component] = (float)coduo_round_f32(
+                ((WIDE_FLOAT)up[component] * cosineRadius2 + sineRadius2 * (WIDE_FLOAT)right[component]) +
+                (WIDE_FLOAT)entity->origin[component]);
+        }
+        for (int32_t component = 0; component < 3; ++component) {
+            oldOriginRing[sideIndex][component] = (float)coduo_round_f32(
+                ((WIDE_FLOAT)up[component] * cosineRadius + sineRadius * (WIDE_FLOAT)right[component]) +
+                (WIDE_FLOAT)entity->oldorigin[component]);
         }
     }
     for (int32_t component = 0; component < 3; ++component) {
@@ -610,9 +642,10 @@ void RB_SurfaceCylinder(void)
     for (int32_t sideIndex = 0; sideIndex <= sideCount; ++sideIndex) {
         const int32_t originVertex = baseVertex + sideIndex * 2;
         const int32_t oldOriginVertex = originVertex + 1;
-        /* 0x004f29c4..0x004f2c3c multiplies every emitted S coordinate by
-         * the stored angular step at stack slot +0x14, not sideFraction. */
-        const float textureS = (float)sideIndex * angleStep;
+        /* 0x004f28a9..0x004f28ad copies sideFraction (+0x1c) over the angular
+         * step (+0x14) before 0x004f29c4..0x004f2c3c multiplies every emitted
+         * S coordinate by it, so S runs from 0 to 1 around the cylinder. */
+        const float textureS = (float)sideIndex * sideFraction;
         int32_t xyzOffset =
             originVertex * tess.vertexComponentCount;
 
@@ -652,24 +685,26 @@ static void DoRailCore(const vec3_t start, const vec3_t end,
     int32_t baseVertex = tess.vertexCount;
     int32_t xyzOffset = baseVertex * tess.vertexComponentCount;
 
+    /* Retail adds each unstored width*side product (negated with fchs
+     * for the minus edges) to the endpoint (0x004f2cb1..0x004f2dd4). */
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            start[component] + width * side[component];
+            start[component] + (WIDE_FLOAT)width * side[component];
     }
     xyzOffset += tess.vertexComponentCount;
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            start[component] - width * side[component];
+            start[component] - (WIDE_FLOAT)width * side[component];
     }
     xyzOffset += tess.vertexComponentCount;
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            end[component] + width * side[component];
+            end[component] + (WIDE_FLOAT)width * side[component];
     }
     xyzOffset += tess.vertexComponentCount;
     for (int32_t component = 0; component < 3; ++component) {
         tess.xyz[xyzOffset + component] =
-            end[component] - width * side[component];
+            end[component] - (WIDE_FLOAT)width * side[component];
     }
 
     tess.texCoords[R_TESS_BASE_TEXCOORD_SET][baseVertex + 0][0] = 0.0f;
@@ -724,24 +759,35 @@ static void DoRailDiscs(int32_t segmentCount, const vec3_t start,
                  angleDegrees = RB_RAIL_DISC_START_ANGLE_DEGREES;
          pointIndex < RB_RAIL_DISC_POINT_COUNT;
          ++pointIndex, angleDegrees += RB_RAIL_DISC_ANGLE_STEP_DEGREES) {
-        const float radians =
-            (float)angleDegrees * RB_PI_F * RB_INV_180_F;
+        /* 0x004f2ef0..0x004f2f00: both products stay live until radians
+         * is stored. */
+        const float radians = (float)(
+            (WIDE_FLOAT)angleDegrees * RB_PI_F * RB_INV_180_F);
         float sine;
         float cosine;
 
         coduo_x87_sincosf(radians, &sine, &cosine);
 
-        for (int32_t component = 0; component < 3; ++component) {
-            positions[pointIndex][component] =
-                (cosine * right[component] + sine * up[component]) *
-                    railRadius +
-                start[component];
-        }
+        /* 0x004f2f1a..0x004f2fa7: X and Y keep the scaled ring offset live
+         * into the start addition, Z stores it as float first. The stepped
+         * Y position adds to the unstored Y sum; X and Z reload the stored
+         * positions. */
+        const WIDE_FLOAT offsetX =
+            ((WIDE_FLOAT)cosine * right[0] + (WIDE_FLOAT)sine * up[0]) * railRadius;
+        const WIDE_FLOAT offsetY =
+            ((WIDE_FLOAT)cosine * right[1] + (WIDE_FLOAT)sine * up[1]) * railRadius;
+        const float offsetZ = (float)(
+            ((WIDE_FLOAT)cosine * right[2] + (WIDE_FLOAT)sine * up[2]) * railRadius);
+        const WIDE_FLOAT positionY = offsetY + start[1];
+
+        positions[pointIndex][0] = (float)(offsetX + start[0]);
+        positions[pointIndex][1] = (float)positionY;
+        positions[pointIndex][2] = offsetZ + start[2];
 
         if (segmentCount > 1) {
-            for (int32_t component = 0; component < 3; ++component) {
-                positions[pointIndex][component] += step[component];
-            }
+            positions[pointIndex][0] += step[0];
+            positions[pointIndex][1] = (float)(positionY + step[1]);
+            positions[pointIndex][2] += step[2];
         }
     }
 
@@ -812,8 +858,8 @@ void RB_SurfaceRailRings(void)
 
     length = VectorNormalize(direction);
     MakeNormalVectors(direction, right, up);
-    const long double rawSegmentCount =
-        (long double)length / r_railSegmentLength->value;
+    const WIDE_FLOAT rawSegmentCount =
+        (WIDE_FLOAT)length / r_railSegmentLength->value;
     segmentCount = coduo_fp_to_i32_extended(rawSegmentCount);
     if (segmentCount <= 0)
         segmentCount = 1;

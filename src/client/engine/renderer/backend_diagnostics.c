@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "compat/coduo_fp_conversion.h"
 
 #include "gl_api.h"
 #include "gl_state.h"
@@ -31,29 +32,30 @@ void DrawTris(shaderCommands_t *tessellation)
 
     if (r_showtris->integer <= 2 &&
         (tessellation->entity == &backEnd.entity2D ||
-         tessellation->entity == &tr.worldEntity)) {
+         tessellation->entity == &backEnd.debugEntity)) {
         return;
     }
 
-    savedShader = tessellation->shader;
-    savedStageCount = tessellation->activeStageCount;
-    savedStages = tessellation->activeStages;
+    /* Only the entity is read through the argument; the shader swap and the
+     * redraw use the global tessellation state. */
+    savedShader = tess.shader;
+    savedStageCount = tess.activeStageCount;
+    savedStages = tess.activeStages;
 
-    tessellation->shader = tr.showTrisShader;
-    tessellation->activeStages = tr.showTrisShader->stages;
-    tessellation->activeStageCount =
-        tr.showTrisShader->numUnfoggedPasses;
+    tess.shader = tr.showTrisShader;
+    tess.activeStages = tr.showTrisShader->stages;
+    tess.activeStageCount = tr.showTrisShader->numUnfoggedPasses;
 
     if ((r_showtris->integer & 1) != 0) {
         qglDepthRange(RB_DIAGNOSTIC_DEPTH_NEAR,
                       RB_DIAGNOSTIC_TRIS_DEPTH_FAR);
     }
-    qglDepthMask((uint8_t)qfalse);
+    tr.stageIteratorFunc(qfalse);
     qglDepthRange(RB_DIAGNOSTIC_DEPTH_NEAR, RB_DIAGNOSTIC_DEPTH_FAR);
 
-    tessellation->activeStages = savedStages;
-    tessellation->shader = savedShader;
-    tessellation->activeStageCount = savedStageCount;
+    tess.activeStages = savedStages;
+    tess.shader = savedShader;
+    tess.activeStageCount = savedStageCount;
 }
 
 /* Source: CoDUOMP.exe 0x004eb370..0x004eb68c.
@@ -71,7 +73,7 @@ void DrawNormals(shaderCommands_t *tessellation)
     RB_BeginImmediateMode();
     qglDepthRange(RB_DIAGNOSTIC_DEPTH_NEAR,
                   RB_DIAGNOSTIC_NORMAL_DEPTH_FAR);
-    GL_Bind(tr.defaultImage);
+    GL_Bind(tr.whiteImage);
     RB_glColor3f(1.0f, 1.0f, 1.0f);
 
     if (tessellation->stageTangentsValid == qfalse ||
@@ -155,7 +157,7 @@ void DrawColoredNormals(shaderCommands_t *tessellation)
     int32_t vertexIndex;
 
     RB_BeginImmediateMode();
-    GL_Bind(tr.defaultImage);
+    GL_Bind(tr.whiteImage);
     RB_glColor3f(1.0f, 1.0f, 1.0f);
     GL_State(GLS_DEPTHMASK_TRUE | GLS_POLYMODE_LINE);
     RB_glBegin(GL_LINES);
@@ -174,12 +176,16 @@ void DrawColoredNormals(shaderCommands_t *tessellation)
         vec3_t endpoint;
 
         /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
-        RB_glColor3f(
-            (tessellation->stageNormals[vertexIndex][0] + 1.0f) * 0.5f,
-            (tessellation->stageNormals[greenNormalIndex][0] + 1.0f) *
-                0.5f,
-            (tessellation->stageNormals[blueNormalIndex][0] + 1.0f) *
-                0.5f);
+        /* Retail inlines RB_glColor3f: each (n + 1) * 0.5 * 255 stays on the
+         * x87 stack into _ftol2 (0x004eb6f1..0x004eb74d), so the colour is not
+         * rounded to a float argument first. */
+        rendererDebugState.immediateColor[0] = coduo_fp_to_u8_extended(
+            ((WIDE_FLOAT)tessellation->stageNormals[vertexIndex][0] + 1.0f) * 0.5f * 255.0f);
+        rendererDebugState.immediateColor[1] = coduo_fp_to_u8_extended(
+            ((WIDE_FLOAT)tessellation->stageNormals[greenNormalIndex][0] + 1.0f) * 0.5f * 255.0f);
+        rendererDebugState.immediateColor[2] = coduo_fp_to_u8_extended(
+            ((WIDE_FLOAT)tessellation->stageNormals[blueNormalIndex][0] + 1.0f) * 0.5f * 255.0f);
+        rendererDebugState.immediateColor[3] = UINT8_MAX;
         RB_glVertex3fv(xyz);
         endpoint[0] =
             (tessellation->stageNormals[vertexIndex][0] +

@@ -1,6 +1,7 @@
 #ifndef CLIENT_UI_RUNTIME_H
 #define CLIENT_UI_RUNTIME_H
 
+#include "compat/coduo_x87_eval.h"
 #include "ui_display_context_types.h"
 #include "ui_menu_types.h"
 #include "qcommon/q_string.h"
@@ -29,7 +30,7 @@ const char *BindingFromName(const char *command, qboolean firstKeyOnly);
 qboolean GetCommandHasBinding(const char *command);
 int32_t Key_GetKeysForCommand(char **firstKeyName, char **secondKeyName,
                               const char *command);
-int32_t UI_KeysStringForBinding(const char *command, char **bindingText);
+int32_t GetKeyBindingLocalizedString(const char *command, char **bindingText);
 
 void LerpColor(vec4_t output, const vec4_t from, const vec4_t to,
                float fraction);
@@ -54,7 +55,7 @@ void Item_Multi_Paint(itemDef_t *item);
 qboolean Item_YesNo_HandleKey(itemDef_t *item, int32_t key);
 void Item_YesNo_Paint(itemDef_t *item);
 
-long double Item_Slider_ThumbPosition(itemDef_t *item);
+WIDE_FLOAT Item_Slider_ThumbPosition(itemDef_t *item);
 int32_t Item_Slider_OverSlider(itemDef_t *item, float x, float y);
 qboolean Item_Slider_HandleKey(itemDef_t *item, int32_t key);
 void Item_Slider_Paint(itemDef_t *item);
@@ -242,9 +243,6 @@ void Window_Paint(windowDef_t *window, float fadeAmount, float fadeInAmount,
                   float fadeClamp, float fadeCycle);
 void Menu_Paint(menuDef_t *menu, qboolean forcePaint);
 
-void Copy40Bytes(void *destination, const void *source);
-int32_t HexDigitValue(char character);
-char LocaleDecimalSeparator(language_t locale);
 qboolean Display_KeyBindPending(void);
 void AdjustFrom640(float *x, float *y, float *width, float *height);
 

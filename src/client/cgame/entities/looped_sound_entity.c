@@ -3,11 +3,12 @@
 
 #include "client/cgame/client_recovered.h"
 #include "client/cgame/globals.h"
+#include "compat/crt/floor_compat.h"
 
 #include <math.h>
 
 /*
- * CG_AddLoopedEntitySound (0x30021860)
+ * CG_SoundBlend (0x30021860)
  *
  * Registers and (re)starts a client entity's pair of looping sounds for the current
  * frame, using a snapshot-interpolated "phase" value.
@@ -21,16 +22,16 @@
  *  Guards (0x30021869..0x3002189a) — emit nothing if any fails:
  *    - self->currentState.eventParm (+0xa4) == 0            -> return  (no primary looped sound)
  *    - self->loopedFxId (+0xdc) == 0     -> return  (no secondary looped sound)
- *    - if cg_snap->ps.pmType == PM_TYPE_INTERMISSION (5) AND self->currentState.vehicleEntityNum == 0x3ff
+ *    - if cg.snap->ps.pmType == PM_TYPE_INTERMISSION (5) AND self->currentState.vehicleEntityNum == 0x3ff
  *      (1023, the "no bound entity" sentinel) -> return  (suppressed at intermission)
  *
  *  Two sound-alias lookups (0x300218a0.. and 0x300218df..):
  *    Each index is formed as cfgIndex = CS_SOUNDS + soundIndex (0x295 == 661) and
  *    resolved through CG_ConfigString's INLINED lookup (the code does not CALL
  *    CG_ConfigString; it inlines the identical body): if cfgIndex is outside
- *    [0, MAX_CONFIGSTRINGS) it reports Com_ErrorMessage("CG_ConfigString: bad index:
+ *    [0, MAX_CONFIGSTRINGS) it reports CG_Error("CG_ConfigString: bad index:
  *    %i", cfgIndex) (string @0x30077d90) and STILL proceeds, then reads
- *    name = &cg_gameState.stringData[cg_gameState.stringOffsets[cfgIndex]]. The alias
+ *    name = &cgs.gameState.stringData[cgs.gameState.stringOffsets[cfgIndex]]. The alias
  *    name is registered with the engine via cgame_syscall(CG_COM_PICK_SOUND_ALIAS, name,
  *    &self->lerpOrigin) -> handle (CG_COM_PICK_SOUND_ALIAS == 0xc4, the name->handle sound registrar;
  *    &self->lerpOrigin is the +0x208 vec3 the trap receives as its second argument).
@@ -38,7 +39,7 @@
  *
  *  Start (0x30021926..): only if BOTH handles are non-zero. Otherwise nothing plays.
  *    A single float `phase` is interpolated between self->currentState.leanValue (+0x6c)
- *    and self->nextState.leanAmount (+0x160) by t = cg_frameInterpolation (0x304831a8):
+ *    and self->nextState.leanAmount (+0x160) by t = cg.frameInterpolation (0x304831a8):
  *
  *      let a = self->nextState.leanAmount, b = self->currentState.leanValue
  *      if (!(a < 0))          // FCOMP a vs 0.0f (@0x3007bcec); the JP path,
@@ -76,7 +77,7 @@
  *  - Out-of-range cfgIndex still proceeds to the array read after the diagnostic — this
  *    mirrors CG_ConfigString's own inlined behaviour and is preserved as-is.
  */
-void CG_AddLoopedEntitySound(centity_t *self /* EBX */)
+void CG_SoundBlend(centity_t *self /* EBX */)
 {
     int soundIndex1;
     int soundIndex2;
@@ -97,7 +98,7 @@ void CG_AddLoopedEntitySound(centity_t *self /* EBX */)
      * intermission a vehicle-attached looped sound (!= the 0x3ff no-vehicle sentinel)
      * is silenced; a world sound (== 0x3ff) still plays. A prior pass used == 0x3ff,
      * inverting it. */
-    if (cg_snap->ps.pmType == PM_TYPE_INTERMISSION && self->currentState.vehicleEntityNum != 0x3ff)
+    if (cg.snap->ps.pmType == PM_TYPE_INTERMISSION && self->currentState.vehicleEntityNum != 0x3ff)
         return;
 
     // 0x300218a0..0x300218df: primary sound alias = CS_SOUNDS + fxId.
@@ -105,11 +106,11 @@ void CG_AddLoopedEntitySound(centity_t *self /* EBX */)
     cfgIndex = coduo_int32_from_bits(
         (uint32_t)soundIndex1 + (uint32_t)CS_SOUNDS);
     if (cfgIndex < 0 || cfgIndex >= MAX_CONFIGSTRINGS)
-        Com_ErrorMessage("CG_ConfigString: bad index: %i", cfgIndex);
+        CG_Error("CG_ConfigString: bad index: %i", cfgIndex);
     stringOffset = cgame_compat_read_target_i32_index(
-        cg_gameState.stringOffsets, cfgIndex);
+        cgs.gameState.stringOffsets, cfgIndex);
     soundName = (const char *)(
-        (uintptr_t)(const void *)cg_gameState.stringData +
+        (uintptr_t)(const void *)cgs.gameState.stringData +
         (uintptr_t)(intptr_t)stringOffset);
     alias1 = trap_Com_PickSoundAlias(soundName, self->lerpOrigin);
 
@@ -118,11 +119,11 @@ void CG_AddLoopedEntitySound(centity_t *self /* EBX */)
     cfgIndex = coduo_int32_from_bits(
         (uint32_t)soundIndex2 + (uint32_t)CS_SOUNDS);
     if (cfgIndex < 0 || cfgIndex >= MAX_CONFIGSTRINGS)
-        Com_ErrorMessage("CG_ConfigString: bad index: %i", cfgIndex);
+        CG_Error("CG_ConfigString: bad index: %i", cfgIndex);
     stringOffset = cgame_compat_read_target_i32_index(
-        cg_gameState.stringOffsets, cfgIndex);
+        cgs.gameState.stringOffsets, cfgIndex);
     soundName = (const char *)(
-        (uintptr_t)(const void *)cg_gameState.stringData +
+        (uintptr_t)(const void *)cgs.gameState.stringData +
         (uintptr_t)(intptr_t)stringOffset);
     alias2 = trap_Com_PickSoundAlias(soundName, self->lerpOrigin);
 
@@ -137,10 +138,10 @@ void CG_AddLoopedEntitySound(centity_t *self /* EBX */)
         // 0x300219f9: plain lerp of the two phase samples.
         float a = self->nextState.leanAmount;
         float b = self->currentState.leanValue;
-        float t = cg_frameInterpolation;
+        float t = cg.frameInterpolation;
         phase = (float)(
-            ((long double)a - (long double)b) * (long double)t +
-            (long double)b);
+            ((WIDE_FLOAT)a - (WIDE_FLOAT)b) * (WIDE_FLOAT)t +
+            (WIDE_FLOAT)b);
     } else {
         // 0x30021954..0x300219f0: cyclic (wraparound) interpolation. Split each sample
         // into integer and fractional parts of its magnitude, lerp them separately, and
@@ -159,37 +160,38 @@ void CG_AddLoopedEntitySound(centity_t *self /* EBX */)
          * model each FSTP QWORD argument store. */
         const float absAFrac = fabsf(self->nextState.leanAmount);
         volatile double absAFracDouble = (double)absAFrac;
-        const double floorFracA = floor(absAFracDouble);
-        float fracA = (float)((long double)absAFrac -
-                              (long double)floorFracA);
+        /* 0x30021966..0x300219e9: five module CRT floor calls (0x3005bcd0). */
+        const double floorFracA = coduomp_crt_floor(absAFracDouble);
+        float fracA = (float)((WIDE_FLOAT)absAFrac -
+                              (WIDE_FLOAT)floorFracA);
         const float absBFrac = fabsf(self->currentState.leanValue);
         volatile double absBFracDouble = (double)absBFrac;
-        const double floorFracB = floor(absBFracDouble);
-        long double fracB =
-            (long double)absBFrac - (long double)floorFracB;
+        const double floorFracB = coduomp_crt_floor(absBFracDouble);
+        WIDE_FLOAT fracB =
+            (WIDE_FLOAT)absBFrac - (WIDE_FLOAT)floorFracB;
         double intLerp;
 
         // FST (no pop) at 0x30021999 rounds a copy into the phase slot while the
         // 0x3002199d FCOMP compares the UNROUNDED st0 against 0.99f. The stored
         // float is what 0x300219f0 later subtracts, so the two differ.
-        float fracLerp = cg_frameInterpolation;
-        long double phaseChain = (fracA - fracB) * fracLerp + fracB;
+        float fracLerp = cg.frameInterpolation;
+        WIDE_FLOAT phaseChain = (fracA - fracB) * fracLerp + fracB;
         phase = (float)phaseChain;
         if (phaseChain >= 0.99f)
             phase = 1.0f;
 
         const float absAInt = fabsf(self->nextState.leanAmount);
         volatile double absAIntDouble = (double)absAInt;
-        float intA = (float)floor(absAIntDouble);
+        float intA = (float)coduomp_crt_floor(absAIntDouble);
         const float absBInt = fabsf(self->currentState.leanValue);
         volatile double absBIntDouble = (double)absBInt;
-        long double intB = (long double)floor(absBIntDouble);
+        WIDE_FLOAT intB = (WIDE_FLOAT)coduomp_crt_floor(absBIntDouble);
 
         // 0x300219e4 FSTP QWORD: the lerp rounds to DOUBLE (floor's argument slot).
-        float intLerpFraction = cg_frameInterpolation;
+        float intLerpFraction = cg.frameInterpolation;
         intLerp = (intA - intB) * intLerpFraction + intB;
-        phase = (float)(-(long double)floor(intLerp) -
-                        (long double)phase);
+        phase = (float)(-(WIDE_FLOAT)coduomp_crt_floor(intLerp) -
+                        (WIDE_FLOAT)phase);
     }
 
     // 0x30021a0b..0x30021a26: the wrapper receives origin in EDX and a zero

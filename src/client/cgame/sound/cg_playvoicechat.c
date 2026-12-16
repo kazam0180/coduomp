@@ -7,7 +7,7 @@
 // is REJECTED. This function never touches an itemDef_t, a cvar-value string, or an
 // enable/disable list. Its proven behavior is the voice-chat notify path:
 //   - play the voice sound on the local sound channel (CG_PlaySoundAliasByName),
-//   - stamp the speaker's talking head-icon (cgs_voiceChatIcon, "headiconVoiceChat")
+//   - stamp the speaker's talking head-icon (cgs.media.voiceChatIcon, "headiconVoiceChat")
 //     and a cg.time display deadline — into the local cg_localVoiceChat* globals when
 //     the speaker is the local client, otherwise into cg_entities[speaker],
 //   - append the chat text to the team-chat buffer and print it (unless voice-only
@@ -20,16 +20,16 @@
 // Machine-code facts preserved:
 //   * gate on cg_noVoiceChats_vmCvar.integer (0x3045818c): JNZ skips the whole sound/icon
 //     block (nonzero => no voice sound and no icon).
-//   * CG_PlaySoundAliasByName(this=&cg_snap->ps.psOrigin (LEA [cg_snap+0x20]),
-//     soundName=msg->soundName (ESI+0x4), entityNum=cg_snap->ps.psClientNum (cg_snap+0xe0));
+//   * CG_PlaySoundAliasByName(this=&cg.snap->ps.psOrigin (LEA [cg.snap+0x20]),
+//     soundName=msg->soundName (ESI+0x4), entityNum=cg.snap->ps.psClientNum (cg.snap+0xe0));
 //     the single stack arg (entityNum) is caller-cleaned (ADD ESP,0x4).
-//   * speaker test: msg->clientNum (ESI+0x0) == cg_snap->ps.psClientNum (cg_snap+0xe0).
+//   * speaker test: msg->clientNum (ESI+0x0) == cg.snap->ps.psClientNum (cg.snap+0xe0).
 //   * cg_entities[] is the 0x288-stride client-entity array at base 0x3048c6e0,
 //     addressed by clientNum*0x288 (IMUL ...,0x288); voiceChatIcon @+0x230
 //     (0x3048c910), voiceChatTime @+0x234 (0x3048c914), lerpOrigin vec3 @+0x208..
 //     (0x3048c8e8/0x8ec/0x8f0).
 //   * display deadline: cg.time (0x304831b0) + duration (0x30450dac) when the icon is
-//     cgs_voiceChatIcon (ADD), else cg.time + 2*duration (LEA [t + d*2]).
+//     cgs.media.voiceChatIcon (ADD), else cg.time + 2*duration (LEA [t + d*2]).
 //   * text path gate: msg->voiceOnly (ESI+0xc) == 0 AND cg_noVoiceText_vmCvar.integer
 //     (0x304505cc) == 0.
 //   * CG_AddToTeamChat(msg->text) takes its arg in ECX (MOV ECX,ESI after ADD
@@ -46,21 +46,19 @@ void CG_PlayVoiceChat(cgVoiceChatMsg_t *msg)
         /* 0x3003a000..0x3003a015: play the voice sound on the local channel. */
         /* NOT_FROM_ORIGINAL_SOURCE: stabilize nonspatial voice playback;
          * speaker icons below still belong to the viewed player or speaker. */
-        cgame_compat_play_local_sound_alias(cg_snap->ps.psClientNum,
-                                           &cg_snap->ps.psOrigin, msg->soundName);
+        cgame_compat_play_local_sound_alias(cg.snap->ps.psClientNum,
+                                           &cg.snap->ps.psOrigin, msg->soundName);
 
         /* 0x3003a017..0x3003a02a: is the speaker the local player? */
-        if (msg->clientNum == cg_snap->ps.psClientNum) {
+        if (msg->clientNum == cg.snap->ps.psClientNum) {
             /* 0x3003a02c..0x3003a072: local player — stamp the cg.* voice-chat state. */
-            cg_predictedEventEntity.voiceChatIcon = msg->icon;
-            if ((uint32_t)msg->icon == cgs_voiceChatIcon) {
-                cg_predictedEventEntity.voiceChatTime = coduo_int32_from_bits(
-                    (uint32_t)cg_time +
-                    (uint32_t)cg_voiceSpriteTime_vmCvar.integer);
+            cg.predictedPlayerEntity.voiceChatIcon = msg->icon;
+            if ((uint32_t)msg->icon == cgs.media.voiceChatIcon) {
+                cg.predictedPlayerEntity.voiceChatTime = coduo_wrap_add_i32(cg.time, cg_voiceSpriteTime_vmCvar.integer);
             } else {
-                cg_predictedEventEntity.voiceChatTime = coduo_int32_from_bits(
-                    (uint32_t)cg_time +
-                    2u * (uint32_t)cg_voiceSpriteTime_vmCvar.integer);
+                const int32_t spriteTime = cg_voiceSpriteTime_vmCvar.integer;
+                cg.predictedPlayerEntity.voiceChatTime =
+                    coduo_wrap_add_i32(cg.time, coduo_wrap_add_i32(spriteTime, spriteTime));
             }
         } else {
             /* 0x3003a074..0x3003a0f9: remote speaker — stamp cg_entities[speaker]. */
@@ -72,14 +70,11 @@ void CG_PlayVoiceChat(cgVoiceChatMsg_t *msg)
             cent->lerpOrigin[1] = msg->spriteOrigin[1];
             cent->lerpOrigin[2] = msg->spriteOrigin[2];
 
-            if ((uint32_t)msg->icon == cgs_voiceChatIcon) {
-                cent->voiceChatTime = coduo_int32_from_bits(
-                    (uint32_t)cg_time +
-                    (uint32_t)cg_voiceSpriteTime_vmCvar.integer);
+            if ((uint32_t)msg->icon == cgs.media.voiceChatIcon) {
+                cent->voiceChatTime = coduo_wrap_add_i32(cg.time, cg_voiceSpriteTime_vmCvar.integer);
             } else {
-                cent->voiceChatTime = coduo_int32_from_bits(
-                    (uint32_t)cg_time +
-                    2u * (uint32_t)cg_voiceSpriteTime_vmCvar.integer);
+                const int32_t spriteTime = cg_voiceSpriteTime_vmCvar.integer;
+                cent->voiceChatTime = coduo_wrap_add_i32(cg.time, coduo_wrap_add_i32(spriteTime, spriteTime));
             }
         }
     }

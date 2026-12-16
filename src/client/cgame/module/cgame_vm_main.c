@@ -26,7 +26,7 @@ CGAME_EXPORT intptr_t CGAME_ABI_CDECL vmMain(
     intptr_t arg11)
 {
     if ((uint32_t)command > (uint32_t)CGVM_LAST_COMMAND) {
-        Com_ErrorMessage("vmMain: unknown command %i", command);
+        CG_Error("vmMain: unknown command %i", command);
         return -1;
     }
 
@@ -69,8 +69,8 @@ CGAME_EXPORT intptr_t CGAME_ABI_CDECL vmMain(
     case CGVM_MOUSE_EVENT: {
         /* 0x3002b001..0x3002b015: both source words are loaded before either
          * destination write; the high word is loaded/stored first. */
-        int32_t cursorY = cgs_cursorY;
-        int32_t cursorX = cgs_cursorX;
+        int32_t cursorY = cgs.cursorY;
+        int32_t cursorX = cgs.cursorX;
         g_uiDCInstance.cursory = cursorY;
         g_uiDCInstance.cursorx = cursorX;
         break;
@@ -86,7 +86,7 @@ CGAME_EXPORT intptr_t CGAME_ABI_CDECL vmMain(
         if ((uint32_t)modelIndex >= (uint32_t)CS_MODELS_COUNT) {
             return 0;
         }
-        return (intptr_t)cg_gameModels[modelIndex];
+        return (intptr_t)cgs.gameModels[modelIndex];
     }
 
     case CGVM_DOBJ_CALC_POSE:
@@ -134,8 +134,8 @@ CGAME_EXPORT intptr_t CGAME_ABI_CDECL vmMain(
     case CGVM_ADD_CAMERA_SHAKE: {
         /* arg0 points to the amplitude float; radius is a numerical conversion
          * from arg3 (FILD/FSTP), not a raw float-bit transport. */
-        long double radiusValue =
-            (long double)coduo_int32_from_bits((uint32_t)arg3);
+        WIDE_FLOAT radiusValue =
+            (WIDE_FLOAT)coduo_int32_from_bits((uint32_t)arg3);
         int32_t duration = coduo_int32_from_bits((uint32_t)arg1);
         float amplitude = *(const float *)(uintptr_t)arg0;
         float radius = (float)radiusValue;
@@ -147,7 +147,7 @@ CGAME_EXPORT intptr_t CGAME_ABI_CDECL vmMain(
     case CGVM_DRAW_SCALED:
         /* The four coordinates are also FILD conversions in the dispatcher.
          * Register args are mode=arg3, adjust=1, color=NULL. */
-        CG_EmitTrap54DrawScaled(
+        CG_DrawStringExt(
             coduo_int32_from_bits((uint32_t)arg3), 1, NULL,
             (float)coduo_int32_from_bits((uint32_t)arg0),
             (float)coduo_int32_from_bits((uint32_t)arg1),

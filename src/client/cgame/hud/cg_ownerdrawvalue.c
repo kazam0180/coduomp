@@ -11,15 +11,15 @@ enum cgOwnerDrawValueId {
     CG_ODV_LOCAL_HUD_VALUE = 4,
     CG_ODV_AMMO = 5,
     CG_PLAYER_SCORE = 21, /* Exact retail uo/menudef.h name; reads score at 0x30031824. */
-    CG_ODV_HUD_STAT_DC = 27,
-    CG_ODV_HUD_STAT_E0 = 28,
+    CG_ODV_HUD_STAT_E0 = 27, /* id 27 reads cgs.scores2 (0x304480e0) at 0x30031856. */
+    CG_ODV_HUD_STAT_DC = 28, /* id 28 reads cgs.scores1 (0x304480dc) at 0x3003184f. */
     CG_ODV_ITERATED_HUD_VALUE = 41,
     CG_ODV_CLIP = 70
 };
 
 float CG_OwnerDrawValue(int32_t ownerDraw, int32_t colorRangeType)
 {
-    int32_t clientNum = cg_snap->ps.psClientNum;
+    int32_t clientNum = cg.snap->ps.psClientNum;
 
     switch (ownerDraw) {
     case CG_ODV_LOCAL_HUD_VALUE: {
@@ -43,17 +43,17 @@ float CG_OwnerDrawValue(int32_t ownerDraw, int32_t colorRangeType)
         weaponInfo_t *wi = bg_weaponInfos[weapon];
         if (ownerDraw == CG_ODV_AMMO) {
             int32_t index = wi->ammoIndex;
-            int32_t value = cg_snap->ps.ammo[index];
+            int32_t value = cg.snap->ps.ammo[index];
             return colorRangeType == COLOR_RANGE_RELATIVE
-                ? (float)((long double)value /
-                          (long double)bg_ammoTypeMax[index])
+                ? (float)((WIDE_FLOAT)value /
+                          (WIDE_FLOAT)bg_ammoTypeMax[index])
                 : (float)value;
         } else {
             int32_t index = wi->clipIndex;
-            int32_t value = cg_snap->ps.clips[index];
+            int32_t value = cg.snap->ps.clips[index];
             return colorRangeType == COLOR_RANGE_RELATIVE
-                ? (float)((long double)value /
-                          (long double)bg_ammoClipSizes[index])
+                ? (float)((WIDE_FLOAT)value /
+                          (WIDE_FLOAT)bg_ammoClipSizes[index])
                 : (float)value;
         }
     }
@@ -71,10 +71,10 @@ float CG_OwnerDrawValue(int32_t ownerDraw, int32_t colorRangeType)
     }
 
     case CG_ODV_HUD_STAT_DC:
-        return (float)cg_hudStat5Value;
+        return (float)cgs.scores1;
 
     case CG_ODV_HUD_STAT_E0:
-        return (float)cg_hudStat6Value;
+        return (float)cgs.scores2;
 
     case CG_ODV_ITERATED_HUD_VALUE:
         if (cg_currentSelectedPlayer_vmCvar.integer < 0 || cg_currentSelectedPlayer_vmCvar.integer >= cg_hudEmitCount) {

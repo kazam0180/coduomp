@@ -34,7 +34,7 @@
 //   * AnglesToAxisNegRight (0x3004c200) takes out-axis in EAX and source angles in EDX.
 //
 // Constants (exact .rdata/.data values, dumped with objdump -s):
-//   0x30487a90/94/98 = cg_refdef.vieworg vec3 (client view/camera origin).
+//   0x30487a90/94/98 = cg.refdef.vieworg vec3 (client view/camera origin).
 //   0x3007c144 = 4000.0f, 0x3007c140 = -4000.0f, 0x3007c13c = 700.0f,
 //   0x3007c138 = 1/700 (0.0014285714f), 0x3007c134 = 1/4000 (0.00025f),
 //   0x3007bce0 = 1.0f, 0x3007bce8 = 0.5f, 0x3007bcec = 0.0f.
@@ -101,16 +101,16 @@ void CG_Missile(centity_t *cent /* EBX */)
             memcpy(&laserDir[1], &cent->currentState.laserDir[1], sizeof(laserDir[1]));
             memcpy(&laserDir[2], &cent->currentState.laserDir[2], sizeof(laserDir[2]));
 
-            /* 0x3001ee69: toCamera = cg_refdef.vieworg - cent->lerpOrigin (the muzzle
+            /* 0x3001ee69: toCamera = cg.refdef.vieworg - cent->lerpOrigin (the muzzle
              * origin). Computed at single precision and normalized in place; its
              * pre-normalization length is the muzzle->camera distance. */
             vec3_t toCamera;
-            toCamera[0] = (float)((long double)cg_refdef.vieworg[0] -
-                                  (long double)cent->lerpOrigin[0]);
-            toCamera[1] = (float)((long double)cg_refdef.vieworg[1] -
-                                  (long double)cent->lerpOrigin[1]);
-            toCamera[2] = (float)((long double)cg_refdef.vieworg[2] -
-                                  (long double)cent->lerpOrigin[2]);
+            toCamera[0] = (float)((WIDE_FLOAT)cg.refdef.vieworg[0] -
+                                  (WIDE_FLOAT)cent->lerpOrigin[0]);
+            toCamera[1] = (float)((WIDE_FLOAT)cg.refdef.vieworg[1] -
+                                  (WIDE_FLOAT)cent->lerpOrigin[1]);
+            toCamera[2] = (float)((WIDE_FLOAT)cg.refdef.vieworg[2] -
+                                  (WIDE_FLOAT)cent->lerpOrigin[2]);
             float camDist = VectorNormalize(toCamera);
 
             /* 0x3001eeb7..0x3001eee0: clamp the laser direction's length to
@@ -121,20 +121,20 @@ void CG_Missile(centity_t *cent /* EBX */)
              * inline FSQRT (0x3001eed3) and FCOMPs the UNROUNDED st0 against 4000.0f
              * (0x3001eed5) with no float store -- so mag stays long double and the
              * root is sqrtl (no result rounding). */
-            long double mag = sqrtl(
-                (long double)laserDir[2] * (long double)laserDir[2] +
-                (long double)laserDir[1] * (long double)laserDir[1] +
-                (long double)laserDir[0] * (long double)laserDir[0]);
+            WIDE_FLOAT mag = sqrtl(
+                (WIDE_FLOAT)laserDir[2] * (WIDE_FLOAT)laserDir[2] +
+                (WIDE_FLOAT)laserDir[1] * (WIDE_FLOAT)laserDir[1] +
+                (WIDE_FLOAT)laserDir[0] * (WIDE_FLOAT)laserDir[0]);
             if (mag > (float)CG_LASER_MAX_LEN) {
                 /* 0x3001eee2: normalize laserDir in place (discard its length via
                  * FSTP ST0) then scale each component to length 4000. */
                 (void)VectorNormalize(laserDir);
-                laserDir[0] = (float)((long double)laserDir[0] *
-                                      (long double)(float)CG_LASER_MAX_LEN);
-                laserDir[1] = (float)((long double)laserDir[1] *
-                                      (long double)(float)CG_LASER_MAX_LEN);
-                laserDir[2] = (float)((long double)laserDir[2] *
-                                      (long double)(float)CG_LASER_MAX_LEN);
+                laserDir[0] = (float)((WIDE_FLOAT)laserDir[0] *
+                                      (WIDE_FLOAT)(float)CG_LASER_MAX_LEN);
+                laserDir[1] = (float)((WIDE_FLOAT)laserDir[1] *
+                                      (WIDE_FLOAT)(float)CG_LASER_MAX_LEN);
+                laserDir[2] = (float)((WIDE_FLOAT)laserDir[2] *
+                                      (WIDE_FLOAT)(float)CG_LASER_MAX_LEN);
             }
 
             /* 0x3001ef17: facing = dot(laserDir, toCamera). The dot, both clamps,
@@ -142,10 +142,10 @@ void CG_Missile(centity_t *cent /* EBX */)
              * with NO float store until the single FSTP of alpha at 0x3001ef98 -- so
              * facing stays long double and the FCOM clamps (0x3001ef33/0x3001ef4a)
              * compare the unrounded value. */
-            long double facing =
-                (long double)laserDir[2] * (long double)toCamera[2] +
-                (long double)laserDir[1] * (long double)toCamera[1] +
-                (long double)laserDir[0] * (long double)toCamera[0];
+            WIDE_FLOAT facing =
+                (WIDE_FLOAT)laserDir[2] * (WIDE_FLOAT)toCamera[2] +
+                (WIDE_FLOAT)laserDir[1] * (WIDE_FLOAT)toCamera[1] +
+                (WIDE_FLOAT)laserDir[0] * (WIDE_FLOAT)toCamera[0];
 
             /* 0x3001ef33..0x3001ef5f: clamp facing to [-4000, 4000].
              * FCOM vs -4000.0 / JP-skip pattern: facing < -4000 -> -4000; then
@@ -159,14 +159,14 @@ void CG_Missile(centity_t *cent /* EBX */)
              * scale facing by camDist / 700 (facing * camDist * (1/700)). The FCOMP vs
              * 700.0 / JP-skip leaves facing unscaled when camDist >= 700. */
             if (camDist < (float)CG_LASER_FADE_DIST)
-                facing = facing * (long double)camDist *
-                         (long double)CG_LASER_INV_FADE_DIST;
+                facing = facing * (WIDE_FLOAT)camDist *
+                         (WIDE_FLOAT)CG_LASER_INV_FADE_DIST;
 
             /* 0x3001ef7a: alpha = (facing/4000 + 1.0) * 0.5, mapping the clamped facing
              * from [-4000,4000] into [0,1]. */
             float alpha = (float)(
-                (facing * (long double)CG_LASER_INV_MAX_LEN +
-                 (long double)1.0f) * (long double)0.5f);
+                (facing * (WIDE_FLOAT)CG_LASER_INV_MAX_LEN +
+                 (WIDE_FLOAT)1.0f) * (WIDE_FLOAT)0.5f);
 
             /* 0x3001ef80..0x3001efa6: play the two selected aliases at the
              * entity's weapon origin, with alpha as the blend and timeShift 0.
@@ -186,8 +186,7 @@ void CG_Missile(centity_t *cent /* EBX */)
 
     /* 0x3001efbb: handle = (int32_t)cgame_syscall(CG_DOBJ_GET_HANDLE, cent->currentState.number).
      * A zero handle means no DObj skeleton — nothing to draw, jump to the epilogue. */
-    struct DObj_s *dobj = (struct DObj_s *)cgame_syscall(
-        CG_DOBJ_GET_HANDLE, cent->currentState.number);
+    struct DObj_s *dobj = trap_GetDObj(cent->currentState.number);
     if (dobj == NULL)
         return;
 
@@ -252,16 +251,11 @@ void CG_Missile(centity_t *cent /* EBX */)
      * resolving its bone. The previous raw int[2] reconstruction omitted this
      * machine-code store and left the engine-facing entityNum uninitialized. */
     boltInfo.entityNum = cent->currentState.number;
-    boltInfo.boneIndex = coduo_int32_from_bits((uint32_t)cgame_syscall(
-        CG_RESOLVE_TAG, cent->currentState.number, (intptr_t)cg_originTagName));
+    boltInfo.boneIndex = trap_FX_GetBoneIndex(cent->currentState.number, cg_originTagName);
     if (boltInfo.boneIndex >= 0) {
         /* 0x3001f0db: cgame_syscall(CG_PLAY_EFFECT_ON_TAG,
          * wi->projectileTrailEffect, &cent->lerpOrigin, 0, &boltInfo). */
-        cgame_syscall(CG_PLAY_EFFECT_ON_TAG,
-                      (int32_t)wi->projectileTrailEffect,
-                      (intptr_t)&cent->lerpOrigin,
-                      0,
-                      (intptr_t)&boltInfo);
+        trap_FX_PlayEntityEffectID((int32_t)wi->projectileTrailEffect, cent->lerpOrigin, 0, &boltInfo);
     }
 
     /* 0x3001f0f8: latch so the tag effect plays exactly once (ESI = 1). */

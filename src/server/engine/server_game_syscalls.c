@@ -1,6 +1,8 @@
 #include "server_game_syscalls.h"
 
 #include "server_frame.h"
+#include "compat/crt/ceil_compat.h"
+#include "compat/crt/floor_compat.h"
 #include "collision/collision_area.h"
 #include "compat/coduo_native_x87.h"
 #include "qcommon/q_bits.h"
@@ -354,7 +356,7 @@ intptr_t SV_GameSystemCalls(intptr_t *arguments)
         Com_SafeServerDObjFree(SV_INT(1), (qboolean)SV_ARG(2));
         return 0;
     case SYSCALL_XANIM_GET_ANIMS:
-        return (intptr_t)XAnimRuntimeTreeSourceTree(
+        return (intptr_t)XAnimGetAnims(
             SV_PTR(XAnimTree, 1));
     case SYSCALL_XANIM_CLEAR_TREE_GOAL_WEIGHTS:
         XAnimClearTreeGoalWeights(
@@ -422,8 +424,8 @@ intptr_t SV_GameSystemCalls(intptr_t *arguments)
             XAnimGetLength(SV_PTR(XAnim, 1), SV_INT(2)),
             sv_xanimMilliseconds);
 #else
-        return (int32_t)((long double)sv_xanimMilliseconds *
-                         (long double)XAnimGetLength(
+        return (int32_t)((WIDE_FLOAT)sv_xanimMilliseconds *
+                         (WIDE_FLOAT)XAnimGetLength(
                              SV_PTR(XAnim, 1), SV_INT(2)));
 #endif
     case SYSCALL_XANIM_GET_LENGTH_SECONDS: {
@@ -603,17 +605,17 @@ intptr_t SV_GameSystemCalls(intptr_t *arguments)
          * FSIN/FCOS/FPATAN/FSQRT directly, then one float result store.
          * These are inline instruction boundaries, not CRT calls. */
         return FloatAsInt((float)coduo_x87_sinl(
-            (long double)server_compat_game_syscall_float_argument(SV_ARG(1))));
+            (WIDE_FLOAT)server_compat_game_syscall_float_argument(SV_ARG(1))));
     case SYSCALL_COS:
         return FloatAsInt((float)coduo_x87_cosl(
-            (long double)server_compat_game_syscall_float_argument(SV_ARG(1))));
+            (WIDE_FLOAT)server_compat_game_syscall_float_argument(SV_ARG(1))));
     case SYSCALL_ATAN2:
         return FloatAsInt((float)coduo_x87_atan2l(
-            (long double)server_compat_game_syscall_float_argument(SV_ARG(1)),
-            (long double)server_compat_game_syscall_float_argument(SV_ARG(2))));
+            (WIDE_FLOAT)server_compat_game_syscall_float_argument(SV_ARG(1)),
+            (WIDE_FLOAT)server_compat_game_syscall_float_argument(SV_ARG(2))));
     case SYSCALL_SQRT:
         return FloatAsInt((float)coduo_x87_sqrtl(
-            (long double)server_compat_game_syscall_float_argument(SV_ARG(1))));
+            (WIDE_FLOAT)server_compat_game_syscall_float_argument(SV_ARG(1))));
     case SYSCALL_MATRIX_MULTIPLY:
         MatrixMultiply(SV_PTR(vec3_t, 1), SV_PTR(vec3_t, 2),
                        SV_PTR(vec3_t, 3));
@@ -626,10 +628,10 @@ intptr_t SV_GameSystemCalls(intptr_t *arguments)
         PerpendicularVector(SV_PTR(float, 1), SV_CONST_PTR(float, 2));
         return 0;
     case SYSCALL_FLOOR:
-        return FloatAsInt((float)floor(
+        return FloatAsInt((float)coduomp_crt_floor(
             (double)server_compat_game_syscall_float_argument(SV_ARG(1))));
     case SYSCALL_CEIL:
-        return FloatAsInt((float)ceil(
+        return FloatAsInt((float)coduomp_crt_ceil(
             (double)server_compat_game_syscall_float_argument(SV_ARG(1))));
     default:
         Com_Error(ERR_DROP,

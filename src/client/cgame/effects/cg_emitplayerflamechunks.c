@@ -1,8 +1,8 @@
 // Source: uo_cgame_mp_x86.dll 0x30024050..0x30025561
 // Evidence: cgame_mp/mcode/uo_cgame_mp_x86/FUN_30024050_30025561.mcode
 //
-// CG_EmitPlayerFlameChunks (mechanical .mcode name CG_AddFlameChunks; the real
-// per-owner-chunk frame updater CG_AddFlameChunks is a DIFFERENT function at
+// CG_FireFlameChunks (mechanical .mcode name CG_AddFlameToScene; the real
+// per-owner-chunk frame updater CG_AddFlameToScene is a DIFFERENT function at
 // 0x300272b0, already reconstructed. This 0x30024050 giant is the flame-chunk
 // EMITTER: it spawns a run of flame chunks along a fire path for one owner and
 // stitches them onto the flame-info emit state cg_flameInfo[owner]).
@@ -65,13 +65,13 @@
 //   +0x20  float  vDir.x   (dir-derived spawn direction x)  [also loop uses]
 //   +0x24  float  vDir.y
 //   +0x28  float  vDir.z
-//   +0x2c  float  velOrAng temp (cg_snap velocity / basis)          (loop/C)
+//   +0x2c  float  velOrAng temp (cg.snap velocity / basis)          (loop/C)
 //   +0x30  float  temp                                              (loop/C)
 //   +0x34  float  temp                                              (loop/C)
 //   +0x38  float  emitOrigin.x  (cent origin blended with dir*4.0)   built A
 //   +0x3c  float  emitOrigin.y
 //   +0x40  float  emitOrigin.z  (also reused as int/float temp)
-//   +0x44  int32_t isLocalFirstPerson  (cent owner == cg_snap->ps.psClientNum &&
+//   +0x44  int32_t isLocalFirstPerson  (cent owner == cg.snap->ps.psClientNum &&
 //                                       g_data..304831c0 != 0)         set A
 //   +0x54  float  dir.x    (copy of EAX/dir vec, arg to AngleVectors #? no)
 //   +0x58  float  dir.y
@@ -146,6 +146,7 @@
 //   double @0x3007bcf0 = 0.0
 //   .data  @0x30450148 = a float global (cg_flameSpawnScale_30450148, refs=1)
 
+#include "compat/crt/floor_compat.h"
 #include "compat/libm/coduo_wide_math.h"
 #include "client/cgame/client_recovered.h"
 #include "client/cgame/globals.h"
@@ -186,7 +187,7 @@
  * `cent` is an incomplete centity_t; Region A reads only cent[0] (owner
  * clientNum) via a cast at its proven offset (the loop reads cent+0x208 etc.). */
 
-void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOrigin,
+void CG_FireFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOrigin,
                               float spread, int32_t a3, int32_t a4)
 {
     /* vec3_t params decay to float*; use them directly. `angles` == flashOrigin.
@@ -202,7 +203,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
     int32_t        adsGate;         /* [ESP+0xa0] */
     int32_t        spawnEnabled;    /* EDI: the loop-entry / terminal-chunk predicate */
     float          radiusClamp;     /* [ESP+0x18] (Region A) */
-    float          frametimeFrac;   /* [ESP+0x1c] (float)cg_frametime, min-clamped 1e-4f */
+    float          frametimeFrac;   /* [ESP+0x1c] (float)cg.frametime, min-clamped 1e-4f */
     int32_t        chunkCount;      /* Q_rint((alpha+1)*0.5f*1666.0f) (Region A) */
     /* Far-outside sentinel init: determinizes the pre-construction
      * CG_PointContents read below (see the ORIGINAL_BINARY_BUG block). */
@@ -250,7 +251,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
 
     /* owner = cent[0]; info = &cg_flameInfo[owner]  (0x30024061..0x300240a7)
      * isLocalFirstPerson = 1 iff the flame belongs to the local player
-     * (owner == cg_snap->ps.psClientNum) AND the view-state gate g_data..304831c0 is
+     * (owner == cg.snap->ps.psClientNum) AND the view-state gate g_data..304831c0 is
      * CLEAR (== 0); otherwise 0.  Exact branch shape (0x30024071..0x30024086):
      *   owner != clientNum  -> [0x44] = 0                    (JNZ 0x30024084)
      *   owner == clientNum && 304831c0 == 0 -> [0x44] = 1    (JZ skips the store-0)
@@ -259,8 +260,8 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
      * of 0 overwrites it when 304831c0 != 0.) */
     owner = cent->currentState.number;   /* cent[0] = emitter owner clientNum */
     info  = &cg_flameInfo[owner];
-    if (owner == cg_snap->ps.psClientNum &&
-        cg_thirdPerson == 0) {
+    if (owner == cg.snap->ps.psClientNum &&
+        cg.renderingThirdPerson == 0) {
         isLocalFirstPerson = 1;
     } else {
         isLocalFirstPerson = 0;
@@ -283,20 +284,20 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         return;
     }
 
-    /* cg_flameTime = Q_rint( floor( (double)cg_time * 2 ) )
-     * (0x300240e4 FILD [0x304831b0]=cg_time; FADD ST0,ST0 (=*2); FSTP dbl;
+    /* cg_flameTime = Q_rint( floor( (double)cg.time * 2 ) )
+     * (0x300240e4 FILD [0x304831b0]=cg.time; FADD ST0,ST0 (=*2); FSTP dbl;
      *  CALL floor (0x3005bcd0); CALL 0x3006be3c -> EAX; MOV [0x300ab718],EAX). */
     {
-        double t2 = (double)coduo_int32_from_bits(cg_time);
+        double t2 = (double)cg.time;
         t2 = t2 + t2;
-        cg_flameTime = (uint32_t)coduo_fp_to_i32_extended(floor(t2)); /* raw st0 into _ftol2 */
+        cg_flameTime = coduo_fp_to_i32_extended(coduomp_crt_floor(t2)); /* 0x300240f2 CRT floor; raw st0 into _ftol2 */
     }
 
-    /* frametimeFrac = (float)cg_frametime (0x300240ff FILD; 0x3002410a FST [0x1c]).
+    /* frametimeFrac = (float)cg.frametime (0x300240ff FILD; 0x3002410a FST [0x1c]).
      * clampedFrametime = max(frametimeFrac, 1e-4f): FCOMP against 1e-4f
      * (0x3007c130); TEST AH,0x41; when frametime <= 1e-4f the divisor is replaced
      * with 1e-4f (bit pattern 0x38d1b717). (0x3002410e..0x30024129) */
-    frametimeFrac = (float)cg_frametime;
+    frametimeFrac = (float)cg.frametime;
     float clampedFrametime = (frametimeFrac > 1e-4f) ? frametimeFrac : 1e-4f;
 
     /* --- angle-delta blocks (0x3002412d..0x300241c7): a per-axis emit-spread rate
@@ -311,17 +312,17 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * (0x30024145/0x3002418b FMUL) and never spilled, and deltaX stays in
          * st0 through the FCOMP at 0x30024193 (it is rounded to float only if
          * it wins the max, FSTP [0x18] at 0x300241c3) - keep both 80-bit. */
-        const long double divisor =
-            (long double)clampedFrametime * (long double)0.001f; /* 0x3007bd94 = 0.001f */
+        const WIDE_FLOAT divisor =
+            (WIDE_FLOAT)clampedFrametime * (WIDE_FLOAT)0.001f; /* 0x3007bd94 = 0.001f */
         const float deltaY =
             fabsf(AngleNormalize180(viewAngles[1]
                   - info->prevDir[1] /* +0x08 */)) / divisor;
-        const long double deltaX =
-            (long double)fabsf(AngleNormalize180(viewAngles[0]
+        const WIDE_FLOAT deltaX =
+            (WIDE_FLOAT)fabsf(AngleNormalize180(viewAngles[0]
                   - info->prevDir[0] /* +0x04 */)) / divisor;
         /* 0x3002419c takes the stored deltaY only for ordered deltaX<deltaY;
          * equality, greater-than, and unordered all store deltaX. */
-        radiusClamp = (deltaX < (long double)deltaY) ? deltaY : (float)deltaX;
+        radiusClamp = (deltaX < (WIDE_FLOAT)deltaY) ? deltaY : (float)deltaX;
         /* clamp radiusClamp <= 200.0f (0x300241c9 FCOMP 200.0f @0x3007bf44;
          * TEST AH,0x5; JNP skip else store 0x43480000=200.0f). */
         if (!(radiusClamp < 200.0f)) {
@@ -356,18 +357,18 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         emitOrigin[0] = partial0 + basisFullF[0] * 4.0f;
     }
     emitOrigin[1] = (float)(
-        ((long double)flashOrigin[1] + (long double)basisR[1] * 4.0f) +
-        (long double)basisFullF[1] * 4.0f);
+        ((WIDE_FLOAT)flashOrigin[1] + (WIDE_FLOAT)basisR[1] * 4.0f) +
+        (WIDE_FLOAT)basisFullF[1] * 4.0f);
     emitOrigin[2] = (float)(
-        ((long double)flashOrigin[2] + (long double)basisR[2] * 4.0f) +
-        (long double)basisFullF[2] * 4.0f);
+        ((WIDE_FLOAT)flashOrigin[2] + (WIDE_FLOAT)basisR[2] * 4.0f) +
+        (WIDE_FLOAT)basisFullF[2] * 4.0f);
     emitBasis[0] = emitOrigin[0];
     emitBasis[1] = emitOrigin[1];
     emitBasis[2] = emitOrigin[2];
 
     /* emitter-recency gate (0x3002430b..0x30024435): sets spawnEnabled (EDI) and the
-     * spawn-direction vDir (+0x20..). owner=cent[0]; clientNum=cg_snap->ps.psClientNum;
-     * frameCutoff = cg_clientFrame - 1. vDir is initialised to {0,0} (+0x20/0x24)
+     * spawn-direction vDir (+0x20..). owner=cent[0]; clientNum=cg.snap->ps.psClientNum;
+     * frameCutoff = cg.clientFrame - 1. vDir is initialised to {0,0} (+0x20/0x24)
      * (0x3002425f/57); vDir.z stays 0 unless a branch writes it. */
     spawnEnabled = 0;
     /* vDir.x/.y are zeroed at 0x3002425f/57. The Z component NEVER touches
@@ -378,11 +379,11 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
      * `vz` models that st0-carried value. */
     vDir[0] = 0.0f;
     vDir[1] = 0.0f;
-    long double vz = 0.0f;
+    WIDE_FLOAT vz = 0.0f;
     {
-        const int32_t clientNum = cg_snap->ps.psClientNum;
+        const int32_t clientNum = cg.snap->ps.psClientNum;
         const int32_t frameCutoff =
-            coduo_int32_from_bits((uint32_t)cg_clientFrame - 1u);
+            coduo_int32_from_bits((uint32_t)cg.clientFrame - 1u);
         const int32_t lastClientFrame = info->clientFrame;
         if (owner == clientNum) {
             /* 0x30024315 JE -> 0x3002432a: a current/recent local emitter may spawn. */
@@ -394,7 +395,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         } else {
             /* 0x3002431b: if info->lastEmitTime >= cg_flameTime-150, spawnEnabled=1. */
             const int32_t recentCutoff =
-                coduo_int32_from_bits(cg_flameTime - 150u);
+                coduo_wrap_sub_i32(cg_flameTime, 150);
             if (info->lastEmitTime >= recentCutoff) {
                 spawnEnabled = 1;
             }
@@ -409,17 +410,17 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * owner!=clientNum path. */
         int velPathTaken = 0;
         if (owner == clientNum) {
-            /* local player: velocity magnitude from cg_snap+0x2c/0x30/0x34.
+            /* local player: velocity magnitude from cg.snap+0x2c/0x30/0x34.
              * FSQRT of the dot; FCOMP 1.0f (0x3007bce0); TEST AH,0x41; JNE skip.
              * (0x30024337..0x3002438a) */
-            const float velX = cg_snap->ps.velocity[0]; /* +0x2c */
-            const float velY = cg_snap->ps.velocity[1]; /* +0x30 */
-            const float velZ = cg_snap->ps.velocity[2]; /* +0x34 */
+            const float velX = cg.snap->ps.velocity[0]; /* +0x2c */
+            const float velY = cg.snap->ps.velocity[1]; /* +0x30 */
+            const float velZ = cg.snap->ps.velocity[2]; /* +0x34 */
             /* dot product and FSQRT stay on the x87 stack (0x30024340..0x30024350);
              * the FCOMP 1.0f at 0x30024358 tests the UNROUNDED square root. */
-            const long double speed = coduo_x87_sqrtl(
-                ((long double)velX * velX + (long double)velY * velY) +
-                (long double)velZ * velZ);
+            const WIDE_FLOAT speed = coduo_x87_sqrtl(
+                ((WIDE_FLOAT)velX * velX + (WIDE_FLOAT)velY * velY) +
+                (WIDE_FLOAT)velZ * velZ);
             if (speed > 1.0f) {
                 vDir[0] = velX * 0.75f;          /* 0x30024367 (@0x3007be38) */
                 vDir[1] = velY * 0.75f;          /* 0x30024374 */
@@ -436,15 +437,14 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
              * FDIVR) and never stored, so it is one 80-bit value. */
             const float dx = emitOrigin[0] - info->prevEmitOrigin[0]; /* +0x10 */
             const float dy = emitOrigin[1] - info->prevEmitOrigin[1]; /* +0x14 */
-            const long double dz =
-                (long double)emitOrigin[2] -
-                (long double)info->prevEmitOrigin[2]; /* +0x18 */
-            const int32_t dt = coduo_int32_from_bits(
-                cg_flameTime - (uint32_t)info->lastEmitTime); /* +0x54 */
+            const WIDE_FLOAT dz =
+                (WIDE_FLOAT)emitOrigin[2] -
+                (WIDE_FLOAT)info->prevEmitOrigin[2]; /* +0x18 */
+            const int32_t dt = coduo_wrap_sub_i32(cg_flameTime, info->lastEmitTime); /* +0x54 */
             /* denom = max((double)dt, 20.0) (0x3007c128 = 20.0). */
             const double denom = ((double)dt > 20.0) ? (double)dt : 20.0;
-            const long double scale =
-                (long double)1000.0f / (long double)denom; /* 1000.0f @0x3007be88 */
+            const WIDE_FLOAT scale =
+                (WIDE_FLOAT)1000.0f / (WIDE_FLOAT)denom; /* 1000.0f @0x3007be88 */
             vDir[0] = (float)(scale * dx);
             vDir[1] = (float)(scale * dy);
             vz = scale * dz;
@@ -459,9 +459,9 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
      * the (alpha+1.0f)*0.5f intermediate (0x3002446e FST [0x10]; 1666.0f @0x3007c120).
      * The FST keeps st0, so the *1666.0f runs on the UNROUNDED product. */
     {
-        const long double alphaHalf =
-            ((long double)alpha + (long double)1.0f) *
-            (long double)0.5f;
+        const WIDE_FLOAT alphaHalf =
+            ((WIDE_FLOAT)alpha + (WIDE_FLOAT)1.0f) *
+            (WIDE_FLOAT)0.5f;
         regionATemp10 = (float)alphaHalf;                    /* FST [0x10] */
         chunkCount = coduo_fp_to_i32_extended(alphaHalf * 1666.0f); /* 0x30024472: unrounded product into _ftol2 */
     }
@@ -469,12 +469,12 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
     /* CG_Trace(handle=0x2810011, origin=&emitBasis, flags=0x300851d0,
      *   out=&traceBuf, arg1=&originCopy, arg2=0x300851c4, arg3=owner)
      * (0x30024481..0x300244c9). originCopy is a scratch vec3 filled from
-     * cent->field_208/field_20c and cg_refdef.vieworg.z. */
+     * cent->field_208/field_20c and cg.refdef.vieworg.z. */
     {
         vec3_t originCopy;
         originCopy[0] = cent->lerpOrigin[0];   /* +0x208 */
         originCopy[1] = cent->lerpOrigin[1];   /* +0x20c */
-        originCopy[2] = cg_refdef.vieworg[2];
+        originCopy[2] = cg.refdef.vieworg[2];
         CG_Trace(0x2810011, emitBasis,
                            cg_flameTraceMaxs,
                            &traceBuf,
@@ -490,7 +490,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * LEA EDX,[ESP+0x144] with 3 pushes outstanding = base+0x138, so the
          * 0x30-byte trace record spans base+0x138..base+0x167 and the byte is
          * traceBuf+0x2f — trace_t.startsolid, the same post-trace flag the rest
-         * of the flame code tests (cf. 0x30028291 in CG_FireFlameChunks). */
+         * of the flame code tests (cf. 0x30028291 in CG_AddFlameChunks). */
         if (traceBuf.fraction < 1.0f || traceBuf.startsolid != 0) {
             adsGate = 1;                          /* [0xa0] = 1 */
             chunkCount = coduo_fp_to_i32_extended((float)chunkCount * 0.5f);
@@ -511,7 +511,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
     }
 
     /* non-terminal path: accumulate info->field_58 and optionally re-seed alpha.
-     *   info->field_58 += cg_frametime  (0x30024562, unconditional)
+     *   info->field_58 += cg.frametime  (0x30024562, unconditional)
      *   if (alpha > 1.0f) alpha = pow((noise+1)*0.5, 0.5) * 0.0f + 1.0f
      * APPARENT SOURCE ODDITY: the pow term is multiplied by 0.0f then 1.0f is
      * added, so the reseed always leaves alpha == 1.0f; the wave/pow chain is a
@@ -522,18 +522,18 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * ends in alpha = 1.0f) runs only when alpha > 1.0f. */
         const int reseedAlpha = (alpha > 1.0f);
         info->emitAccumTime = coduo_int32_from_bits(
-            (uint32_t)info->emitAccumTime + (uint32_t)cg_frametime); /* +0x58 */
+            (uint32_t)info->emitAccumTime + (uint32_t)cg.frametime); /* +0x58 */
         if (reseedAlpha) {
             /* CG_FlameWaveNoise(t=cg_flameTime, b=0.334234f, a=0.197865f)
              * (pushes 0x3e4a9d34=a, 0x3eab20b8=b, t). */
             float n = Q_SwayRand(0.33423399925231934f,
                                  0.1978653073310852f,
-                                 (float)coduo_int32_from_bits(cg_flameTime));
+                                 (float)cg_flameTime);
             /* base (n+1)*0.5 rides st0 raw into _CIpow (ST1; no store); the raw
              * st0 result takes FMUL 0.0f then FADD 1.0f, with a single FSTP float
              * to the alpha slot at 0x300245bc -- powl keeps the base (operand
              * widened) and result 80-bit, and the lone (float) narrows once. */
-            alpha = (float)(coduomp_math_powl(((long double)n + 1.0f) * 0.5f, 0.5L)
+            alpha = (float)(coduomp_math_powl(((WIDE_FLOAT)n + 1.0f) * 0.5f, 0.5L)
                             * 0.0f + 1.0f);
         }
     }
@@ -567,15 +567,15 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
     {
         const double baseD = isLocalFirstPerson ? 0.75 : 0.35; /* @0x3007c118 : @0x3007c110 */
         dblTemp68 = (double)(
-            (long double)baseD * (long double)0.017777777777777778 *
-            (long double)1000.0); /* @0x3007c108, @0x3007bd08 */
+            (WIDE_FLOAT)baseD * (WIDE_FLOAT)0.017777777777777778 *
+            (WIDE_FLOAT)1000.0); /* @0x3007c108, @0x3007bd08 */
         if (isLocalFirstPerson == 0) {
-            /* view-distance falloff: dist between emitOrigin and cg_refdef.vieworg.
+            /* view-distance falloff: dist between emitOrigin and cg.refdef.vieworg.
              * (0x30024670..0x300246c9)  factor:
              *   dist < 2048.0        -> * 1.0
              *   2048 <= dist <= 6000 -> * dist/2048
              *   dist > 6000          -> * 6000/2048   */
-            const float dist = VectorDistance(emitOrigin, cg_refdef.vieworg);
+            const float dist = VectorDistance(emitOrigin, cg.refdef.vieworg);
             if (dist < 2048.0f) {                 /* 0x3007c100 = 2048.0f */
                 dblTemp68 = 2048.0f * 0.00048828125f * dblTemp68; /* @0x3007c0fc, == *1.0 */
             } else {
@@ -584,8 +584,8 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
                 const float clampedDist =
                     (dist > 6000.0f) ? 6000.0f : dist; /* @0x3007c0f8 */
                 dblTemp68 = (double)(
-                    (long double)clampedDist * (long double)0.00048828125f *
-                    (long double)dblTemp68);
+                    (WIDE_FLOAT)clampedDist * (WIDE_FLOAT)0.00048828125f *
+                    (WIDE_FLOAT)dblTemp68);
             }
         } else {
             /* first-person: spread falloff from radiusClamp.
@@ -596,8 +596,8 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
             /* factor never leaves the x87 stack: the 0.0/0.8 clamp compares
              * (0x300246fd/0x30024739) and the (1.0f - factor) at 0x30024779 all
              * consume the unrounded 0.0025f*m product. */
-            long double factor =
-                (long double)0.0025f * (long double)m; /* 0x3007bf54 = 0.0025f */
+            WIDE_FLOAT factor =
+                (WIDE_FLOAT)0.0025f * (WIDE_FLOAT)m; /* 0x3007bf54 = 0.0025f */
             if (!(factor >= 0.0f)) {
                 factor = 0.0f;
             } else if (factor > 0.8f) {           /* 0x3007bdf0 = 0.8f */
@@ -612,10 +612,10 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         const double prevChunkEnd = chunk->spawnTime;
         /* delta and nSpans ride the x87 stack (0x3002478e FSUB / 0x30024794
          * FDIVR feed the FCOMP at 0x30024796 directly; nothing is spilled). */
-        const long double delta =
-            (long double)coduo_int32_from_bits(cg_flameTime) -
-            (long double)prevChunkEnd;
-        const long double nSpans = delta / (long double)dblTemp68;
+        const WIDE_FLOAT delta =
+            (WIDE_FLOAT)cg_flameTime -
+            (WIDE_FLOAT)prevChunkEnd;
+        const WIDE_FLOAT nSpans = delta / (WIDE_FLOAT)dblTemp68;
         if (nSpans > 180.0) {                     /* 0x3007bd48 = 180.0 */
             dblTemp68 = delta * 0.005555555555555556; /* @0x3007c0f0 == 1/180 */
         }
@@ -624,16 +624,16 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * (0x300247b1..0x300247da) */
         const double firstEnd = dblTemp68 + prevChunkEnd;
         chunkEndTime = firstEnd;                  /* [ESP+0x48] */
-        radiusSeed = coduo_fp_to_i32_extended(floor(firstEnd)); /* raw st0 into _ftol2 */
+        radiusSeed = coduo_fp_to_i32_extended(coduomp_crt_floor(firstEnd)); /* 0x300247c7 CRT floor; raw st0 into _ftol2 */
 
         /* timeStep = dblTemp68 / (cg_flameTime - prevChunkEnd); emitTimeDbl =
          * 1.0 - timeStep (the initial cursor). (0x300247d4..0x300247fb)
          * The FST at 0x300247e5 keeps st0: emitTimeDbl subtracts the UNROUNDED
          * quotient, not the double stored to [0x130]. */
-        const long double timeStepRaw =
-            (long double)dblTemp68 /
-            ((long double)coduo_int32_from_bits(cg_flameTime) -
-             (long double)prevChunkEnd);
+        const WIDE_FLOAT timeStepRaw =
+            (WIDE_FLOAT)dblTemp68 /
+            ((WIDE_FLOAT)cg_flameTime -
+             (WIDE_FLOAT)prevChunkEnd);
         timeStep = (double)timeStepRaw;           /* FST double [0x130] */
         emitTimeDbl = 1.0 - timeStepRaw;          /* 1.0 @0x3007bcf8 */
 
@@ -641,7 +641,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * the loop straight to the info writeback. (0x300247fd FCOMP; 0x3002480a JP) */
         /* JP at 0x3002480a also takes the unordered x87 result. */
         if (!(chunkEndTime <=
-              (double)coduo_int32_from_bits(cg_flameTime))) {
+              (double)cg_flameTime)) {
             goto region_c_infoWriteback;
         }
     }
@@ -660,11 +660,11 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
      * The accum lerps and NB1 multiply by this DOUBLE cursor and by 80-bit
      * (1 - cursor) factors that are never stored; only NB2/NB3 reload the
      * rounded float copy from [0x10]. `cursor` models that st0 value. */
-    long double cursor = emitTimeDbl;
+    WIDE_FLOAT cursor = emitTimeDbl;
     for (;;) {
         /* ---- LOOP HEAD 0x30024817 --------------------------------------- */
         const float cursorF = (float)cursor;          /* FST float [0x10] (keeps st0) */
-        const long double t0 = 1.0f - cursor;         /* 0x30024825; never stored */
+        const WIDE_FLOAT t0 = 1.0f - cursor;         /* 0x30024825; never stored */
         prevChunk = chunk;                            /* 0x3002481b MOV ESI,EDI */
 
         /* accum0[3] @ [0x2c/0x30/0x34]: lerp of emitBasis(+0x88) by t0 and
@@ -679,7 +679,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         /* accum1[3] @ [0xa4/0xa8/0xac]: lerp of vDir(+0x20) by t1 and
          * angInfo2(+0x7c) by cursor, plus basisFwd2? no: uses [0x7c/0x80/0x84]
          * (angInfo2) and vDir. (0x3002487b..0x300248dd) */
-        const long double t1 = 1.0f - cursor;        /* 0x30024883; never stored */
+        const WIDE_FLOAT t1 = 1.0f - cursor;        /* 0x30024883; never stored */
         vec3_t accum1;
         accum1[1] = vDir[1] * t1;
         accum1[2] = vDir[2] * t1;
@@ -689,7 +689,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
 
         /* accum2[3] @ [0xb0/0xb4/0xb8]: lerp of dirCopy(+0x54) by t2 and
          * infoDir(+0xe0) by cursor. (0x300248e4..0x30024947) */
-        const long double t2 = 1.0f - cursor;        /* 0x300248ec; never stored */
+        const WIDE_FLOAT t2 = 1.0f - cursor;        /* 0x300248ec; never stored */
         vec3_t accum2;
         accum2[1] = dirCopy[1] * t2;
         accum2[2] = dirCopy[2] * t2;
@@ -714,7 +714,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         {
             /* NB1 still consumes the st-resident DOUBLE cursor (it survives the
              * CG_SpawnFlameChunk call); tf is never stored. */
-            const long double tf = 1.0f - cursor;            /* 0x30024966 */
+            const WIDE_FLOAT tf = 1.0f - cursor;            /* 0x30024966 */
             nbFwd[1] = basisFullF[1] * tf;                   /* [0x74] */
             nbFwd[2] = basisFullF[2] * tf;                   /* [0x78] */
             nbFwd[0] = basisFwd2[0] * cursor + basisFullF[0] * tf;   /* [0x70] */
@@ -730,7 +730,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         {
             /* cursorF reloaded from [0x10] (0x300249ee): NB2 uses the ROUNDED
              * float cursor, unlike accum0..2/NB1. tf is never stored. */
-            const long double tf = 1.0f - cursorF;           /* 0x300249f8 */
+            const WIDE_FLOAT tf = 1.0f - cursorF;           /* 0x300249f8 */
             nbRight[1] = angRight1[1] * tf;                  /* [0xcc] */
             nbRight[2] = angRight1[2] * tf;                  /* [0xd0] */
             nbRight[0] = angRight2[0] * cursorF + angRight1[0] * tf; /* [0xc8] */
@@ -744,7 +744,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         vec3_t nbUp;
         {
             /* NB3 reloads cursorF from [0x10] (0x30024a70); tf never stored. */
-            const long double tf = 1.0f - cursorF;           /* 0x30024a7a */
+            const WIDE_FLOAT tf = 1.0f - cursorF;           /* 0x30024a7a */
             nbUp[1] = basisR[1] * tf;                        /* [0xc0] */
             nbUp[2] = basisR[2] * tf;                        /* [0xc4] */
             nbUp[0] = basisUp2[0] * cursorF + basisR[0] * tf;/* [0xbc] */
@@ -764,32 +764,32 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * keeps base+result 80-bit, (float) narrows once, rand() feeds FILD
          * directly (no (float) round). */
         const float half = (float)(coduomp_math_powl(
-            (long double)coduo_crt_rand() *
-                (long double)3.0517578125e-05f,
-            1.0L) * (long double)0.5f); /* [0x60] temp (0x3007bce8) */
+            (WIDE_FLOAT)coduo_crt_rand() *
+                (WIDE_FLOAT)3.0517578125e-05f,
+            1.0L) * (WIDE_FLOAT)0.5f); /* [0x60] temp (0x3007bce8) */
         /* CG_FlameWaveNoise stack args (top->): PUSH 0x409729fe = 4.723876f,
          * PUSH 0x40d0b7d4 = 6.52244f (6.522439f would be 2 ULP low at
          * 0x40d0b7d2), endTimeF. */
-        const long double n1Raw =
-            (long double)Q_SwayRand(
+        const WIDE_FLOAT n1Raw =
+            (WIDE_FLOAT)Q_SwayRand(
                 4.723876f, 6.52244f, endTimeF) *
-            (long double)0.5f;
+            (WIDE_FLOAT)0.5f;
         const float n1b = (float)(
-            (n1Raw + (long double)1.0f) * (long double)0.25f +
-            (long double)half); /* [0x14] (0x3007be58=0.25) */
+            (n1Raw + (WIDE_FLOAT)1.0f) * (WIDE_FLOAT)0.25f +
+            (WIDE_FLOAT)half); /* [0x14] (0x3007be58=0.25) */
         /* n2 never leaves the x87 stack (0x30024b7b..0x30024b8a chain straight
          * into the FADD [0x14]), and the full product rides st0 through the
          * FST at 0x30024ba0: the 110.0f clamp compare (0x30024ba3 FCOMP) tests
          * the UNROUNDED value, not the stored field. */
-        const long double n2 =
-            ((long double)Q_SwayRand(
+        const WIDE_FLOAT n2 =
+            ((WIDE_FLOAT)Q_SwayRand(
                  10.453760147094727f, 11.476519584655762f, endTimeF) +
-             (long double)1.0f) *
-            (long double)0.125f; /* 0x3007c0e8 */
-        const long double density =
-            (n2 + (long double)n1b) *
-            ((long double)a075 + (long double)0.34999999f) *
-            (long double)140.0f; /* 0x3007c0e4, 0x3007bec8 */
+             (WIDE_FLOAT)1.0f) *
+            (WIDE_FLOAT)0.125f; /* 0x3007c0e8 */
+        const WIDE_FLOAT density =
+            (n2 + (WIDE_FLOAT)n1b) *
+            ((WIDE_FLOAT)a075 + (WIDE_FLOAT)0.34999999f) *
+            (WIDE_FLOAT)140.0f; /* 0x3007c0e4, 0x3007bec8 */
         chunk->smokeDensityRate = (float)density;    /* FST [EDI+0x60] */
         /* clamp field_60 to <= 110.0f: 0x30024ba3 FCOMP 110.0; TEST AH,0x41; JNE
          * keep -> overwrite with 110.0f (0x42dc0000) only when field_60 > 110. */
@@ -802,9 +802,9 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
          * other consumers read field_5c as an int gate). (0x30024bb7..0x30024bd2)
          * (0x3007be58=0.25,0x3007bec8=140) */
         chunk->startSpeedBits = (uint32_t)CG_FloatBits((float)(
-            ((long double)a075 + (long double)0.25f) *
-            ((long double)140.0f -
-             (long double)chunk->smokeDensityRate)));
+            ((WIDE_FLOAT)a075 + (WIDE_FLOAT)0.25f) *
+            ((WIDE_FLOAT)140.0f -
+             (WIDE_FLOAT)chunk->smokeDensityRate)));
 
         /* chunk->startSpeed / field_e4 seed. factor = isLocalFirstPerson ? 0.9 : 0.6
          * (0x30024bd5 JE picks 0.6f@0x3007be0c else 0.9f@0x3007c038). Then
@@ -824,12 +824,12 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
             /* x: density scale = 1 - factor * smokeRate / 140. 0.0071428571f
              * (0x3007c0dc) == 1/140 (the smoke-rate normaliser); field_60 is the
              * chunk's smoke-density rate. */
-            const long double scaledDensity =
-                ((long double)1.0f -
-                 (long double)factor *
-                     (long double)chunk->smokeDensityRate *
-                     (long double)0.0071428571f) *
-                (long double)16.0f;
+            const WIDE_FLOAT scaledDensity =
+                ((WIDE_FLOAT)1.0f -
+                 (WIDE_FLOAT)factor *
+                     (WIDE_FLOAT)chunk->smokeDensityRate *
+                     (WIDE_FLOAT)0.0071428571f) *
+                (WIDE_FLOAT)16.0f;
             chunk->radius = (float)scaledDensity;    /* FST (keeps) */
             chunk->startSpeed = (float)scaledDensity;/* FSTP */
             info->emitRandSeed = radiusSeed;              /* 0x30024c20 info->emitRandSeed=EBX */
@@ -871,18 +871,18 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         /* chunk->sizeRate = alpha * field_5c * 0.0006002400768920779f (0x3007bec4)
          * (float bits; reads field_5c as float via FMUL). (0x30024c94..0x30024ca4) */
         chunk->sizeRate = (float)(
-            (long double)alpha *
-            (long double)CG_FloatFromBits(chunk->startSpeedBits) *
-            (long double)0.0006002400768920779f);
+            (WIDE_FLOAT)alpha *
+            (WIDE_FLOAT)CG_FloatFromBits(chunk->startSpeedBits) *
+            (WIDE_FLOAT)0.0006002400768920779f);
         /* chunk->driftSpeed: adsGate ? 0 : (alpha*0.9 + 0.1)*900.0
          * (0x30024ca7 JE picks the compute path; 0x3007c038=0.9,0x3007bf6c=0.1,0x3007c0d8=900) */
         if (adsGate != 0) {
             chunk->driftSpeed = 0.0f;                   /* 0x30024ca9 */
         } else {
             chunk->driftSpeed = (float)(
-                ((long double)alpha * (long double)0.89999998f +
-                 (long double)0.10000000f) *
-                (long double)900.0f);
+                ((WIDE_FLOAT)alpha * (WIDE_FLOAT)0.89999998f +
+                 (WIDE_FLOAT)0.10000000f) *
+                (WIDE_FLOAT)900.0f);
         }
 
         /* chunk drift basis (+0x88..): copy the NB1 normalized fwd vec into
@@ -894,11 +894,11 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         chunk->soundAmpRate = alpha;      /* [EDI+0xb8] = [0x174] */
         VectorNormalize(&chunk->driftDir[0]);                           /* 0x30024d13 */
         chunk->driftDir[0] = (float)(
-            (long double)chunk->driftDir[0] * chunk->driftSpeed + accum1[0]); /* 0x30024d1a */
+            (WIDE_FLOAT)chunk->driftDir[0] * chunk->driftSpeed + accum1[0]); /* 0x30024d1a */
         chunk->driftDir[1] = (float)(
-            (long double)chunk->driftSpeed * chunk->driftDir[1] + accum1[1]); /* 0x30024d2b */
+            (WIDE_FLOAT)chunk->driftSpeed * chunk->driftDir[1] + accum1[1]); /* 0x30024d2b */
         chunk->driftDir[2] = (float)(
-            (long double)chunk->driftDir[2] * chunk->driftSpeed + accum1[2]); /* 0x30024d44 */
+            (WIDE_FLOAT)chunk->driftDir[2] * chunk->driftSpeed + accum1[2]); /* 0x30024d44 */
         VectorNormalize(&chunk->driftDir[0]);                           /* 0x30024d5d */
 
         /* time/position stamps (0x30024d64..0x30024da8):
@@ -923,7 +923,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         /* lifeStart models the st0 the FST at 0x30024f12/0x3002507c KEEPS: the
          * owner<64 turbulence add below (0x300250dd FADD ST0,ST1) consumes the
          * UNROUNDED sum, not the double stored to field_130. */
-        long double lifeStart = 0.0;
+        WIDE_FLOAT lifeStart = 0.0;
         {
             const float clampHi     = isLocalFirstPerson ? 400.0f : 100.0f; /* bf58 : 715ec */
             const double scaleD     = isLocalFirstPerson ? 0.25   : 0.125;  /* be30 : c0c0 */
@@ -940,33 +940,33 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
              * 0x30025019 keeps st0, so both clamp compares test the unrounded
              * quotient) - keep the whole chain in long double. */
             /* 0.0010000000474974513f (0x3007bd94) == 0.001f exactly (float rep). */
-            const long double rTerm =
-                ((long double)1.0f -
-                 (long double)clamped58 * (long double)0.001f) *
-                    (long double)0.25f +
-                (long double)0.75f;
-            long double R;
-            if (rTerm > (long double)scaleD * (long double)v) {
+            const WIDE_FLOAT rTerm =
+                ((WIDE_FLOAT)1.0f -
+                 (WIDE_FLOAT)clamped58 * (WIDE_FLOAT)0.001f) *
+                    (WIDE_FLOAT)0.25f +
+                (WIDE_FLOAT)0.75f;
+            WIDE_FLOAT R;
+            if (rTerm > (WIDE_FLOAT)scaleD * (WIDE_FLOAT)v) {
                 /* path P1 (A>B): R = (1 - clamped58*0.001)*0.25 + 0.75 (recomputed) */
-                R = ((long double)1.0f -
-                     (long double)clamped58 * (long double)0.001f) *
-                        (long double)0.25f +
-                    (long double)0.75f;
+                R = ((WIDE_FLOAT)1.0f -
+                     (WIDE_FLOAT)clamped58 * (WIDE_FLOAT)0.001f) *
+                        (WIDE_FLOAT)0.25f +
+                    (WIDE_FLOAT)0.75f;
             } else {
                 /* path P2 (A<=B): v2 = min(radiusClamp,clampHi); R = min(scaleD*v2,20.0).
                  * (0x30024e6d TEST AH,0x41; JNE -> R=scaleD*v3; else R=20.0, so
                  * R=20.0 only when scaleD*v2 > 20.0.) */
                 const float v2 = (radiusClamp < clampHi) ? radiusClamp : clampHi;
-                if ((long double)scaleD * (long double)v2 >
-                    (long double)20.0) {
+                if ((WIDE_FLOAT)scaleD * (WIDE_FLOAT)v2 >
+                    (WIDE_FLOAT)20.0) {
                     R = 20.0;                          /* c128 */
                 } else {
                     const float v3 = (radiusClamp < clampHi) ? radiusClamp : clampHi;
-                    R = (long double)scaleD * (long double)v3;
+                    R = (WIDE_FLOAT)scaleD * (WIDE_FLOAT)v3;
                 }
             }
             /* field_138 = clamp(0.35 / R, f138Lo, 100.0) (bcf8=1.0,c110=0.35,c0c8=100) */
-            long double f138 = (1.0 / R) * 0.35;
+            WIDE_FLOAT f138 = (1.0 / R) * 0.35;
             if (f138 < f138Lo) {
                 f138 = f138Lo;
             } else if (f138 > 100.0) {
@@ -980,11 +980,11 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
             chunkSpanScratch = span;                   /* [0x60] reused just below */
             /* FILD->double, then FMUL float 1/32768, all in x87 double precision. */
             lifeStart =
-                (long double)coduo_crt_rand() *
-                    (long double)3.0517578125e-05f *
-                    (long double)span *
-                    (long double)chunk->lifeRate +
-                (long double)chunk->spawnTime;
+                (WIDE_FLOAT)coduo_crt_rand() *
+                    (WIDE_FLOAT)3.0517578125e-05f *
+                    (WIDE_FLOAT)span *
+                    (WIDE_FLOAT)chunk->lifeRate +
+                (WIDE_FLOAT)chunk->spawnTime;
             chunk->lifeStartTime = (double)lifeStart;  /* FST double [EDI+0x130] */
         }
 
@@ -997,11 +997,11 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
                  * The FSQRT chain and the product stay on the x87 stack through
                  * both clamp compares (0x300250a5..0x300250d3); nothing is
                  * spilled, so len and w stay 80-bit. */
-                const long double len = coduo_x87_sqrtl(
-                    ((long double)vDir[0] * vDir[0] +
-                     (long double)vDir[1] * vDir[1]) +
-                    (long double)vDir[2] * vDir[2]);
-                long double w = len * 0.0005000000237487257f;
+                const WIDE_FLOAT len = coduo_x87_sqrtl(
+                    ((WIDE_FLOAT)vDir[0] * vDir[0] +
+                     (WIDE_FLOAT)vDir[1] * vDir[1]) +
+                    (WIDE_FLOAT)vDir[2] * vDir[2]);
+                WIDE_FLOAT w = len * 0.0005000000237487257f;
                 if (w < 0.0f) {
                     w = 0.0f;
                 } else if (w > 0.070000000298f) {
@@ -1013,7 +1013,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
 
         /* info->lastFlameTime = (double)cg_flameTime (0x300250ee..0x300250f4) */
         info->lastFlameTime =
-            (double)coduo_int32_from_bits(cg_flameTime);   /* +0xb0 */
+            (double)cg_flameTime;   /* +0xb0 */
 
         /* chunk->ownerInfoIndex = field_38 = owner; field_3c = cent->currentState.weapon (+0xcc)
          * (0x300250fa..0x30025108) */
@@ -1026,9 +1026,9 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
 
         /* chunk->radiusBaseA = (rand()/32768)*360.0 (0x3002510b..0x30025124) */
         chunk->radiusBaseA = (float)(
-            (long double)coduo_crt_rand() *
-            (long double)3.0517578125e-05f *
-            (long double)360.0f);
+            (WIDE_FLOAT)coduo_crt_rand() *
+            (WIDE_FLOAT)3.0517578125e-05f *
+            (WIDE_FLOAT)360.0f);
 
         /* second rand() (0x3002512a): its result -> chunk->radiusBaseB below. The
          * accum2 vec (+0xb0/b4/b8 frame slots) is copied to field_100/104/108,
@@ -1040,9 +1040,9 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
             chunk->emitBasis[1] = accum2[1];              /* [0xb4] -> field_104 */
             chunk->emitBasis[2] = accum2[2];              /* [0xb8] -> field_108 */
             chunk->radiusBaseB = (float)(
-                (long double)r9c *
-                (long double)3.0517578125e-05f *
-                (long double)360.0f);  /* 0x30025177 */
+                (WIDE_FLOAT)r9c *
+                (WIDE_FLOAT)3.0517578125e-05f *
+                (WIDE_FLOAT)360.0f);  /* 0x30025177 */
         }
 
         /* chunk->endTimeCopy2 = field_f8 = chunkEndTime; field_10c/110/114 = emitOrigin.
@@ -1057,7 +1057,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         {
             const double advanced = dblTemp68 + chunkEndTime;   /* [0x68] + [0x48] */
             chunkEndTime = advanced;                            /* stored to [0x48] */
-            radiusSeed = coduo_fp_to_i32_extended(floor(advanced)); /* EBX = round(floor); raw st0 into _ftol2 */
+            radiusSeed = coduo_fp_to_i32_extended(coduomp_crt_floor(advanced)); /* 0x300251be CRT floor; EBX = round(floor); raw st0 into _ftol2 */
         }
 
         /* advance cursor and test loop condition (0x300251cb..0x300251f4):
@@ -1068,7 +1068,7 @@ void CG_EmitPlayerFlameChunks(vec3_t viewAngles, centity_t *cent, vec3_t flashOr
         cursor = cursor - timeStep;
         emitTimeDbl = (double)cursor;                           /* FST double [0xf8] */
         info->ownerChunk = chunk;                               /* 0x300251db */
-        if (!((double)coduo_int32_from_bits(cg_flameTime) >=
+        if (!((double)cg_flameTime >=
               chunkEndTime)) { /* 0x300251eb FCOMP; TEST AH,1 */
             break;                                              /* fall to 0x300251fa normal exit */
         }
@@ -1098,11 +1098,11 @@ region_c_terminalChunk:
         int32_t owner2 = cent->currentState.number;   /* 0x30025229 */
 
         info->emitAccumTime = 0;    /* +0x58; 0x30025222 */
-        /* CG_PlaySoundAliasByName(&emitOrigin, cg_flameStartSound, owner)
+        /* CG_PlaySoundAliasByName(&emitOrigin, cgs.media.flameStartSound, owner)
          * (0x30025231 LEA ECX,[ESP+0x3c]; EAX=[0x3044c24c]; PUSH owner). The
          * channel object is a local scratch at [ESP+0x3c]; soundName is the
          * .data pointer at 0x3044c24c (a config-string handle; role unresolved). */
-        CG_PlaySoundAliasByName(owner2, &emitOrigin, cg_flameStartSound);
+        CG_PlaySoundAliasByName(owner2, &emitOrigin, cgs.media.flameStartSound);
 
         /* info->emitCounter++ ; info->soundPathFlag = arg3 (0x3002523a..0x3002525f) */
         info->emitCounter = coduo_int32_from_bits(
@@ -1119,7 +1119,7 @@ region_c_terminalChunk:
             goto region_c_outOfChunks;               /* 0x30025282 JE 0x30025203 */
         }
 
-        const int32_t flameTimeSigned = coduo_int32_from_bits(cg_flameTime);
+        const int32_t flameTimeSigned = cg_flameTime;
         term->emitArgFlag = (uint32_t)arg4;             /* 0x30025295 */
         term->kind = 1;                          /* 0x3002529e */
         term->emitCounter = info->emitCounter;         /* +0x90; 0x300252ae */
@@ -1136,10 +1136,10 @@ region_c_terminalChunk:
             float oldf60 = term->smokeDensityRate;
             term->smokeDensityRate = 0.0f;                    /* [EDI+0x60] = eax(=0) */
             float e = (float)(
-                ((long double)oldf60 *
-                     (long double)0.006428571417927742f +
-                 (long double)0.89999998f) *
-                (long double)16.0f);
+                ((WIDE_FLOAT)oldf60 *
+                     (WIDE_FLOAT)0.006428571417927742f +
+                 (WIDE_FLOAT)0.89999998f) *
+                (WIDE_FLOAT)16.0f);
             term->radius = e;
             term->startSpeed = e;
         }
@@ -1150,8 +1150,8 @@ region_c_terminalChunk:
         /* The FST at 0x300252f0 keeps st0: sizeRate multiplies the UNROUNDED
          * regionATemp10*140.0f product, not the stored field_5c float. */
         {
-            const long double speedRaw =
-                (long double)regionATemp10 * (long double)140.0f;
+            const WIDE_FLOAT speedRaw =
+                (WIDE_FLOAT)regionATemp10 * (WIDE_FLOAT)140.0f;
             term->startSpeedBits = (uint32_t)CG_FloatBits((float)speedRaw);
             term->sizeRate = (float)(speedRaw * alpha *
                                      0.0006002400768920779f);
@@ -1171,9 +1171,9 @@ region_c_terminalChunk:
             term->driftSpeed = 0.0f;                    /* 0x3002532a store eax(=0) */
         } else {
             term->driftSpeed = (float)(
-                ((long double)alpha * (long double)0.699999988f +
-                 (long double)0.30000001f) *
-                (long double)900.0f);
+                ((WIDE_FLOAT)alpha * (WIDE_FLOAT)0.699999988f +
+                 (WIDE_FLOAT)0.30000001f) *
+                (WIDE_FLOAT)900.0f);
         }
 
         /* drift basis: field_88/8c/90 = field_ac/b0/b4 = basisFullF; field_b8=alpha;
@@ -1185,11 +1185,11 @@ region_c_terminalChunk:
         term->soundAmpRate = alpha;
         VectorNormalize(&term->driftDir[0]);             /* 0x30025399 */
         term->driftDir[0] = (float)(
-            (long double)term->driftDir[0] * term->driftSpeed + vDir[0]); /* 0x300253a0 (+[0x20]) */
+            (WIDE_FLOAT)term->driftDir[0] * term->driftSpeed + vDir[0]); /* 0x300253a0 (+[0x20]) */
         term->driftDir[1] = (float)(
-            (long double)term->driftSpeed * term->driftDir[1] + vDir[1]); /* 0x300253ae (+[0x24]) */
+            (WIDE_FLOAT)term->driftSpeed * term->driftDir[1] + vDir[1]); /* 0x300253ae (+[0x24]) */
         term->driftDir[2] = (float)(
-            (long double)term->driftDir[2] * term->driftSpeed + vDir[2]); /* 0x300253c4 (+[0x28]) */
+            (WIDE_FLOAT)term->driftDir[2] * term->driftSpeed + vDir[2]); /* 0x300253c4 (+[0x28]) */
         VectorNormalize(&term->driftDir[0]);             /* 0x300253da */
 
         /* field_d0 = field_80 (double); field_c0/c4/c8 = field_70/74/78
@@ -1208,8 +1208,8 @@ region_c_terminalChunk:
         /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
         {
             int32_t rr = coduo_fp_to_i32_extended(
-                (long double)0.0 /
-                (long double)timescale_vmCvar.value) % 360;
+                (WIDE_FLOAT)0.0 /
+                (WIDE_FLOAT)timescale_vmCvar.value) % 360;
             term->radiusBaseA = (float)rr;
         }
 
@@ -1224,9 +1224,9 @@ region_c_terminalChunk:
             term->emitBasis[1] = dirCopy[1];             /* [0x58] */
             term->emitBasis[2] = dirCopy[2];             /* [0x5c] */
             term->radiusBaseB = (float)(
-                (long double)r9 *
-                (long double)3.0517578125e-05f *
-                (long double)360.0f);  /* 0x30025492 */
+                (WIDE_FLOAT)r9 *
+                (WIDE_FLOAT)3.0517578125e-05f *
+                (WIDE_FLOAT)360.0f);  /* 0x30025492 */
         }
 
         /* field_f0 = field_f8 = (double)cg_flameTime ; field_130 = -1.0 ;
@@ -1263,7 +1263,7 @@ region_c_infoWriteback:
      *   info->prevSpawnVelA   = vDir          ([ESP+0x20/24/28])
      *   info->prevSpawnVel    = vDir          (same triple copied again)
      *   info->emitDir         = dirCopy       ([ESP+0x54/58/5c] reused)
-     *   info->clientFrame     = cg_clientFrame (0x3002553e/50)
+     *   info->clientFrame     = cg.clientFrame (0x3002553e/50)
      *   info->lastEmitTime    = cg_flameTime  (0x30025547/53) */
     info->activeFlag = arg3;                                 /* +0x60 */
     info->prevDir[0]        = dirCopy[0];    /* +0x04 */
@@ -1281,8 +1281,8 @@ region_c_infoWriteback:
     info->emitDir[0]        = dirCopy[0];    /* +0x34 */
     info->emitDir[1]        = dirCopy[1];    /* +0x38 */
     info->emitDir[2]        = dirCopy[2];    /* +0x3c */
-    info->clientFrame        = cg_clientFrame;    /* +0x00 */
-    info->lastEmitTime      = coduo_int32_from_bits(cg_flameTime); /* +0x54 */
+    info->clientFrame        = cg.clientFrame;    /* +0x00 */
+    info->lastEmitTime      = cg_flameTime; /* +0x54 */
 
     /* common epilogue 0x30025556..0x30025560: POP EDI/ESI/EBP/EBX; ADD ESP,0x158; RET. */
     return;

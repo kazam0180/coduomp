@@ -1,4 +1,5 @@
 #include "vector_math.h"
+#include "compat/coduo_fp_conversion.h"
 #include "compat/coduo_native_x87.h"
 
 #include "../platform/crt_boundary.h"
@@ -18,14 +19,18 @@ void gunrandom(float *x, float *y)
         ((float)coduo_crt_rand() / 32768.0f) * 360.0f;
     const float radius =
         (float)coduo_crt_rand() / 32768.0f;
+    /* CoDUOMP.exe 0x00431166..0x00431176 keeps theta * pi / 180 wide and
+     * stores the radian angle to float once. */
     const float radians =
-        degrees * 3.1415927410125732f / 180.0f;
+        (float)((WIDE_FLOAT)degrees * 3.1415927410125732f / 180.0f);
     float sine;
     float cosine;
     coduo_x87_sincosf(radians, &sine, &cosine);
 
-    *x = (float)((long double)radius * sine);
-    *y = (float)((long double)radius * cosine);
+    /* CoDUOMP.exe 0x00431180..0x004311a9: FSINCOS cosine times radius is
+     * stored to x, sine times radius to y. */
+    *x = (float)((WIDE_FLOAT)cosine * radius);
+    *y = (float)((WIDE_FLOAT)sine * radius);
 }
 
 /* Source: CoDUOMP.exe 0x004c5560..0x004c5580.
@@ -40,15 +45,11 @@ int32_t FastFloor(float value)
 {
     const double floorBias =
         0.499999999068677425384521484375; /* 0.5 - 2^-30 */
-    const double rounded = rint((double)value - floorBias);
 
     /* Masked x87 FISTP produces its signed 32-bit indefinite result for NaN
-     * or an out-of-range conversion. Preserve that result on hosts whose
-     * native integer conversion would otherwise be undefined. */
-    if (!(rounded >= (double)INT32_MIN && rounded <= (double)INT32_MAX))
-        return INT32_MIN;
-
-    return (int32_t)rounded;
+     * or an out-of-range conversion. The portable conversion preserves that
+     * result and the round-to-nearest-even direction on every host. */
+    return coduo_fp_round_to_i32_f64((double)value - floorBias);
 }
 
 /* Source: CoDUOMP.exe 0x004a6170..0x004a61c2.
@@ -59,10 +60,9 @@ int32_t FastFloor(float value)
 void AxisTransformVector(const axis_t axis, float x, float y, float z,
                          vec3_t transformed)
 {
-    transformed[0] =
-        (y * axis[1][0] + z * axis[2][0]) + x * axis[0][0];
-    transformed[1] =
-        (x * axis[0][1] + y * axis[1][1]) + z * axis[2][1];
-    transformed[2] =
-        (x * axis[0][2] + y * axis[1][2]) + z * axis[2][2];
+    /* 0x004a6170..0x004a61bf: each lane's products and sums stay on the x87
+     * stack until the binary32 store. */
+    transformed[0] = (float)(((WIDE_FLOAT)y * axis[1][0] + (WIDE_FLOAT)z * axis[2][0]) + (WIDE_FLOAT)x * axis[0][0]);
+    transformed[1] = (float)(((WIDE_FLOAT)x * axis[0][1] + (WIDE_FLOAT)y * axis[1][1]) + (WIDE_FLOAT)z * axis[2][1]);
+    transformed[2] = (float)(((WIDE_FLOAT)x * axis[0][2] + (WIDE_FLOAT)y * axis[1][2]) + (WIDE_FLOAT)z * axis[2][2]);
 }

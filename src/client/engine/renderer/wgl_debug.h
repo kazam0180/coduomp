@@ -152,10 +152,12 @@ qboolean GLW_InitDriver(int32_t colorBits);
 qboolean GLW_CreateWindow(const char *driverName, int32_t width,
                           int32_t height, int32_t colorBits,
                           int32_t windowMode);
-void GLW_PrintDisplayChangeError(int32_t result);
+void PrintCDSError(int32_t result);
 renderer_mode_set_result_t GLW_SetMode(
     const char *driverName, int32_t mode, int32_t colorBits,
     int32_t windowMode);
+qboolean GLW_StartDriverAndSetMode(const char *driverName, int32_t mode,
+                                   int32_t colorBits, int32_t windowMode);
 qboolean GLW_CheckOpenGLVersion(int32_t requiredMajor,
                                 int32_t requiredMinor);
 qboolean GLW_HasExtension(const char *extensionString,
@@ -163,10 +165,10 @@ qboolean GLW_HasExtension(const char *extensionString,
 void GLW_MissingFeatureError(void);
 void QGL_LoadARBVertexProgramFunctions(void);
 qboolean GLW_CheckOSVersion(void);
-qboolean GLW_StartDriverAndSetMode(const char *driverName);
+qboolean GLW_LoadOpenGL(const char *driverName);
 qboolean GLW_TryFallbackMode(int32_t mode,
                              const char *resolutionName);
-qboolean GLW_LoadOpenGL(void);
+qboolean GLW_StartOpenGL(void);
 void GLW_ApplyRendererAutoConfig(void);
 
 typedef int32_t (RENDERER_GL_API_CALL *renderer_wgl_copy_context_func_t)(

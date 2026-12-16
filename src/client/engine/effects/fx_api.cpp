@@ -88,9 +88,9 @@ static void coduomp_fx_sample_vector_range(const fx_vector_range_t &range, const
         local[component] = FX_RandomFloatRange(componentRange);
     }
     for (int32_t component = 0; component < 3; ++component) {
-        const long double x = static_cast<long double>(local[0]) * axis[0][component];
-        const long double y = static_cast<long double>(local[1]) * axis[1][component];
-        const long double z = static_cast<long double>(local[2]) * axis[2][component];
+        const WIDE_FLOAT x = static_cast<WIDE_FLOAT>(local[0]) * axis[0][component];
+        const WIDE_FLOAT y = static_cast<WIDE_FLOAT>(local[1]) * axis[1][component];
+        const WIDE_FLOAT z = static_cast<WIDE_FLOAT>(local[2]) * axis[2][component];
         switch (sumOrder) {
         case coduomp_fx_vector_sum_order::xyz:
             sampled[component] = static_cast<float>((x + y) + z);
@@ -157,7 +157,7 @@ float FX_RandomFloatRange(const fx_float_range_t &range)
 
     const float randomValue = static_cast<float>(FX_NextRandom15());
     /* Keep the range arithmetic wide until the returned float is stored. */
-    return static_cast<float>((static_cast<long double>(range.end) - range.start) * randomValue / 32768.0f + range.start);
+    return static_cast<float>((static_cast<WIDE_FLOAT>(range.end) - range.start) * randomValue / 32768.0f + range.start);
 }
 
 /* Source: CoDUOMP.exe 0x004a5f50..0x004a5fcc.
@@ -167,12 +167,12 @@ float FX_RandomFloatRange(const fx_float_range_t &range)
 int32_t FX_RandomIntRange(const fx_float_range_t &range)
 {
     if (range.start == range.end) {
-        return coduo_fp_to_i32_extended((long double)range.start);
+        return coduo_fp_to_i32_extended((WIDE_FLOAT)range.start);
     }
 
     const float randomValue = static_cast<float>(FX_NextRandom15());
-    const float value = static_cast<float>((static_cast<long double>(range.end) - range.start) * randomValue / 32768.0f + range.start);
-    return coduo_fp_to_i32_extended((long double)value + 0.5L);
+    const float value = static_cast<float>((static_cast<WIDE_FLOAT>(range.end) - range.start) * randomValue / 32768.0f + range.start);
+    return coduo_fp_to_i32_extended((WIDE_FLOAT)value + 0.5L);
 }
 
 static const char fxMaxEffectsWarningShaderName[] =
@@ -411,19 +411,19 @@ void SFxHelper_CameraShake(const vec3_t origin, float amplitude,
 }
 
 /* Source: CoDUOMP.exe 0x004aa8e0..0x004aa927.
- * Name: same-module Mac symbol SFxHelper::CullSphere.  Double intermediates
- * retain every bit of the original x87 products and accumulated comparison
- * for float inputs. */
+ * Name: same-module Mac symbol SFxHelper::CullSphere.  The retail x87 graph
+ * accumulates x, z, y and the radius on the stack and compares the unstored
+ * sum (0x004aa8f2..0x004aa90a). */
 qboolean SFxHelper_CullSphere(const vec3_t origin, float radius)
 {
     for (int32_t planeIndex = 0;
          planeIndex < fxCullPlaneCount;
          ++planeIndex) {
         const fx_cull_plane_t *plane = &fxCullPlanes[planeIndex];
-        double distance =
-            static_cast<double>(plane->normal[0]) * origin[0] +
-            static_cast<double>(plane->normal[2]) * origin[2] +
-            static_cast<double>(plane->normal[1]) * origin[1] +
+        WIDE_FLOAT distance =
+            static_cast<WIDE_FLOAT>(plane->normal[0]) * origin[0] +
+            static_cast<WIDE_FLOAT>(plane->normal[2]) * origin[2] +
+            static_cast<WIDE_FLOAT>(plane->normal[1]) * origin[1] +
             radius;
         if (distance < plane->distance) {
             return qtrue;
@@ -443,20 +443,21 @@ qboolean SFxHelper_CullCylinder(const vec3_t start, const vec3_t end,
          ++planeIndex) {
         const fx_cull_plane_t *plane = &fxCullPlanes[planeIndex];
         /* The retail x87 graph accumulates z, y, then x. Its status-word
-         * parity branch also treats an unordered result as not behind. */
-        double startDistance =
-            static_cast<double>(plane->normal[2]) * start[2] +
-            static_cast<double>(plane->normal[1]) * start[1] +
-            static_cast<double>(plane->normal[0]) * start[0] +
+         * parity branch also treats an unordered result as not behind.
+         * Both sums stay on the x87 stack (0x004aa942..0x004aa978). */
+        WIDE_FLOAT startDistance =
+            static_cast<WIDE_FLOAT>(plane->normal[2]) * start[2] +
+            static_cast<WIDE_FLOAT>(plane->normal[1]) * start[1] +
+            static_cast<WIDE_FLOAT>(plane->normal[0]) * start[0] +
             startRadius;
         if (!(startDistance < plane->distance)) {
             continue;
         }
 
-        double endDistance =
-            static_cast<double>(plane->normal[2]) * end[2] +
-            static_cast<double>(plane->normal[1]) * end[1] +
-            static_cast<double>(plane->normal[0]) * end[0] +
+        WIDE_FLOAT endDistance =
+            static_cast<WIDE_FLOAT>(plane->normal[2]) * end[2] +
+            static_cast<WIDE_FLOAT>(plane->normal[1]) * end[1] +
+            static_cast<WIDE_FLOAT>(plane->normal[0]) * end[0] +
             endRadius;
         if (endDistance < plane->distance) {
             return qtrue;
@@ -498,6 +499,9 @@ void SFxHelper_AdjustCamera(refdef_t *refdef, float farPlaneDistance)
 {
     constexpr float degreesToHalfRadians =
         0.0087266461923718452f;
+    /* Retail keeps each cosine-axis product and the plane-distance sums on
+     * the x87 stack, rounding only at the float stores
+     * (0x004aa72e..0x004aa84a, 0x004aa890..0x004aa8aa). */
 
     for (int component = 0; component < 3; ++component) {
         fxViewOrigin[component] = refdef->vieworg[component];
@@ -514,13 +518,17 @@ void SFxHelper_AdjustCamera(refdef_t *refdef, float farPlaneDistance)
     for (int component = 0; component < 3; ++component) {
         fxCullPlanes[1].normal[component] =
             horizontalSin * refdef->viewaxis[0][component];
-        fxCullPlanes[1].normal[component] +=
-            horizontalCos * refdef->viewaxis[1][component];
+        fxCullPlanes[1].normal[component] = static_cast<float>(
+            static_cast<WIDE_FLOAT>(horizontalCos) *
+                refdef->viewaxis[1][component] +
+            fxCullPlanes[1].normal[component]);
 
         fxCullPlanes[2].normal[component] =
             horizontalSin * refdef->viewaxis[0][component];
-        fxCullPlanes[2].normal[component] +=
-            -horizontalCos * refdef->viewaxis[1][component];
+        fxCullPlanes[2].normal[component] = static_cast<float>(
+            static_cast<WIDE_FLOAT>(-horizontalCos) *
+                refdef->viewaxis[1][component] +
+            fxCullPlanes[2].normal[component]);
     }
 
     const float verticalHalfAngle =
@@ -532,13 +540,17 @@ void SFxHelper_AdjustCamera(refdef_t *refdef, float farPlaneDistance)
     for (int component = 0; component < 3; ++component) {
         fxCullPlanes[3].normal[component] =
             verticalSin * refdef->viewaxis[0][component];
-        fxCullPlanes[3].normal[component] +=
-            verticalCos * refdef->viewaxis[2][component];
+        fxCullPlanes[3].normal[component] = static_cast<float>(
+            static_cast<WIDE_FLOAT>(verticalCos) *
+                refdef->viewaxis[2][component] +
+            fxCullPlanes[3].normal[component]);
 
         fxCullPlanes[4].normal[component] =
             verticalSin * refdef->viewaxis[0][component];
-        fxCullPlanes[4].normal[component] +=
-            -verticalCos * refdef->viewaxis[2][component];
+        fxCullPlanes[4].normal[component] = static_cast<float>(
+            static_cast<WIDE_FLOAT>(-verticalCos) *
+                refdef->viewaxis[2][component] +
+            fxCullPlanes[4].normal[component]);
     }
 
     fxCullPlaneCount = 5;
@@ -554,10 +566,10 @@ void SFxHelper_AdjustCamera(refdef_t *refdef, float farPlaneDistance)
          planeIndex < fxCullPlaneCount;
          ++planeIndex) {
         const fx_cull_plane_t *plane = &fxCullPlanes[planeIndex];
-        const double distance =
-            static_cast<double>(plane->normal[1]) * fxViewOrigin[1] +
-            static_cast<double>(plane->normal[0]) * fxViewOrigin[0] +
-            static_cast<double>(plane->normal[2]) * fxViewOrigin[2];
+        const WIDE_FLOAT distance =
+            static_cast<WIDE_FLOAT>(plane->normal[1]) * fxViewOrigin[1] +
+            static_cast<WIDE_FLOAT>(plane->normal[0]) * fxViewOrigin[0] +
+            static_cast<WIDE_FLOAT>(plane->normal[2]) * fxViewOrigin[2];
         fxCullPlanes[planeIndex].distance = static_cast<float>(distance);
     }
 
@@ -689,10 +701,10 @@ fx_effect_slot_t *FX_GetNextEffectSlot(fx_effect_slot_t *slot)
 }
 
 /* Source: CoDUOMP.exe 0x004afb40..0x004afb5a.
- * No Mac traceback symbol survives for this unreferenced Windows copy, so the
- * role name describes its exact predicate: an allocated primitive or a
- * scheduled effect means the FX system still has active work. */
-qboolean FX_HasActiveEffects(void)
+ * No Mac traceback symbol survives for this unreferenced Windows copy; the
+ * name is the Quake-family FxUtil one. An allocated primitive or a scheduled
+ * effect means the FX system still has active work. */
+qboolean FX_ActiveFx(void)
 {
     return (fxActiveEffectCount > 0 ||
             fxScheduler.GetScheduledEffectCount() > 0)
@@ -727,16 +739,17 @@ qboolean FX_Free(qboolean freeTemplates)
     previousSlot->next = NULL;
     fxActiveEffectCount = 0;
     CFxModel_Clean();
-    CFxScheduler_Clean(&fxScheduler, freeTemplates, 0);
+    fxScheduler.Clean(freeTemplates, 0);
     return qtrue;
 }
 
 /* Source: CoDUOMP.exe 0x004af520..0x004af55c.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004af520_004af55d.mcode.
- * Role name: the Mac traceback table has no separate symbol. Unlike FX_Free,
+ * Name: the Mac traceback table has no separate symbol; the name is the
+ * Quake-family FxUtil one. Unlike FX_Free,
  * this retained cleanup preserves the established free-list links and model
  * cache while deleting every active effect and clearing scheduled work. */
-void FX_ClearActiveEffects(void)
+void FX_Stop(void)
 {
     for (int32_t slotIndex = 0;
          slotIndex < FX_EFFECT_SLOT_COUNT;
@@ -750,7 +763,7 @@ void FX_ClearActiveEffects(void)
     }
 
     fxActiveEffectCount = 0;
-    CFxScheduler_Clean(&fxScheduler, qfalse, 0);
+    fxScheduler.Clean(qfalse, 0);
 }
 
 /* Source: CoDUOMP.exe 0x004af890..0x004af90f.
@@ -808,7 +821,7 @@ void FX_FreeEntity(int32_t entityNum)
  * Name: same-module Mac symbol FX_PlaySimpleEffect. */
 void FX_PlaySimpleEffect(const char *name, const vec3_t origin)
 {
-    CFxScheduler_PlaySimpleEffect(&fxScheduler, name, origin);
+    fxScheduler.PlayEffect(name, origin);
 }
 
 /* Source: CoDUOMP.exe 0x004a03b0..0x004a03bb.
@@ -816,7 +829,7 @@ void FX_PlaySimpleEffect(const char *name, const vec3_t origin)
 void FX_PlayEffect(const char *name, const vec3_t origin,
                    const vec3_t forward)
 {
-    CFxScheduler_PlayEffect(&fxScheduler, name, origin, forward);
+    fxScheduler.PlayEffect(name, origin, forward);
 }
 
 /* Source: CoDUOMP.exe 0x004a03c0..0x004a03d3.
@@ -825,15 +838,14 @@ void FX_PlayEntityEffect(const char *name, const vec3_t origin,
                          const axis_t axis,
                          const sfx_bolt_info_t *boltInfo)
 {
-    CFxScheduler_PlayEntityEffect(&fxScheduler, name, origin, axis,
-                                  boltInfo);
+    fxScheduler.PlayEffect(name, origin, axis, boltInfo);
 }
 
 /* Source: CoDUOMP.exe 0x004a03e0..0x004a03ea.
  * Name: same-module Mac symbol FX_PlaySimpleEffectID. */
 void FX_PlaySimpleEffectID(int32_t effectId, const vec3_t origin)
 {
-    CFxScheduler_PlaySimpleEffectID(&fxScheduler, effectId, origin);
+    fxScheduler.PlayEffect(effectId, origin);
 }
 
 /* Source: CoDUOMP.exe 0x004a03f0..0x004a0438.
@@ -841,32 +853,27 @@ void FX_PlaySimpleEffectID(int32_t effectId, const vec3_t origin)
 void FX_PlayEffectID(int32_t effectId, const vec3_t origin,
                      const vec3_t forward)
 {
-    CFxScheduler_PlayEffectID(&fxScheduler, effectId, origin, forward);
+    fxScheduler.PlayEffect(effectId, origin, forward);
 }
 
 /* Source: CoDUOMP.exe 0x004a6e20..0x004a6e81.
  * Name: same-module Mac symbol CFxScheduler::PlayEffect(int, origin).
  * The constant basis is the engine's default forward/right/up orientation. */
-void CFxScheduler_PlaySimpleEffectID(cfx_scheduler_t *scheduler,
-                                     int32_t effectId,
-                                     const vec3_t origin)
+void CFxScheduler::PlayEffect(int32_t effectId, const vec3_t origin)
 {
     const axis_t axis = {
         {0.0f, 0.0f, 1.0f},
         {1.0f, 0.0f, 0.0f},
         {0.0f, 1.0f, 0.0f}
     };
-    CFxScheduler_PlayEntityEffectID(scheduler, effectId, origin,
-                                    axis, nullptr);
+    PlayEffect(effectId, origin, axis, nullptr);
 }
 
 /* Source: CoDUOMP.exe 0x004a6e90..0x004a6ed8.
  * Name: same-module Mac symbol CFxScheduler::PlayEffect(int, origin, forward).
  * The Windows register allocation carries forward in EAX. */
-void CFxScheduler_PlayEffectID(cfx_scheduler_t *scheduler,
-                               int32_t effectId,
-                               const vec3_t origin,
-                               const vec3_t forward)
+void CFxScheduler::PlayEffect(int32_t effectId, const vec3_t origin,
+                              const vec3_t forward)
 {
     axis_t axis;
     for (int component = 0; component < 3; ++component) {
@@ -875,8 +882,7 @@ void CFxScheduler_PlayEffectID(cfx_scheduler_t *scheduler,
     /* MakeNormalVectors writes every component of the right and up outputs;
      * axis[1] and axis[2] are therefore output storage, not input state. */
     MakeNormalVectors(axis[0], axis[1], axis[2]);
-    CFxScheduler_PlayEntityEffectID(scheduler, effectId, origin,
-                                    axis, nullptr);
+    PlayEffect(effectId, origin, axis, nullptr);
 }
 
 /* Source: CoDUOMP.exe 0x004a6ee0..0x004a6fb4.
@@ -885,74 +891,66 @@ void CFxScheduler_PlayEffectID(cfx_scheduler_t *scheduler,
  * strips a filename extension but deliberately does not lowercase the name;
  * std::map::operator[] preserves the original zero-ID result and insertion for
  * an unregistered spelling. */
-void CFxScheduler_PlayEntityEffect(cfx_scheduler_t *scheduler,
-                                   const char *name,
-                                   const vec3_t origin,
-                                   const axis_t axis,
-                                   const sfx_bolt_info_t *boltInfo)
+void CFxScheduler::PlayEffect(const char *name, const vec3_t origin,
+                              const axis_t axis,
+                              const sfx_bolt_info_t *boltInfo)
 {
     char effectName[FX_EFFECT_TEMPLATE_NAME_CAPACITY];
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
     const size_t effectNameLength = strcspn(name, ".");
     if (effectNameLength >= sizeof(effectName)) {
-        CFxScheduler_PlayEntityEffectID(scheduler, 0, origin, axis, boltInfo);
+        PlayEffect(0, origin, axis, boltInfo);
         return;
     }
     memcpy(effectName, name, effectNameLength);
     effectName[effectNameLength] = '\0';
 
-    const int32_t effectId = scheduler->effectIdsByName[effectName];
-    CFxScheduler_PlayEntityEffectID(scheduler, effectId, origin, axis,
-                                    boltInfo);
+    const int32_t effectId = effectIdsByName[effectName];
+    PlayEffect(effectId, origin, axis, boltInfo);
 }
 
 /* Source: CoDUOMP.exe 0x004a7400..0x004a74c8.
  * Name: same-module Mac symbol
  * CFxScheduler::PlayEffect(char const *, origin). */
-void CFxScheduler_PlaySimpleEffect(cfx_scheduler_t *scheduler,
-                                   const char *name,
-                                   const vec3_t origin)
+void CFxScheduler::PlayEffect(const char *name, const vec3_t origin)
 {
     char effectName[FX_EFFECT_TEMPLATE_NAME_CAPACITY];
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
     const size_t effectNameLength = strcspn(name, ".");
     if (effectNameLength >= sizeof(effectName)) {
-        CFxScheduler_PlaySimpleEffectID(scheduler, 0, origin);
+        PlayEffect(0, origin);
         return;
     }
     memcpy(effectName, name, effectNameLength);
     effectName[effectNameLength] = '\0';
 
-    const int32_t effectId = scheduler->effectIdsByName[effectName];
-    CFxScheduler_PlaySimpleEffectID(scheduler, effectId, origin);
+    const int32_t effectId = effectIdsByName[effectName];
+    PlayEffect(effectId, origin);
 }
 
 /* Source: CoDUOMP.exe 0x004a74d0..0x004a75e7.
  * Name: same-module Mac symbol
  * CFxScheduler::PlayEffect(char const *, origin, forward). */
-void CFxScheduler_PlayEffect(cfx_scheduler_t *scheduler,
-                             const char *name,
-                             const vec3_t origin,
-                             const vec3_t forward)
+void CFxScheduler::PlayEffect(const char *name, const vec3_t origin,
+                              const vec3_t forward)
 {
     char effectName[FX_EFFECT_TEMPLATE_NAME_CAPACITY];
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
     const size_t effectNameLength = strcspn(name, ".");
     if (effectNameLength >= sizeof(effectName)) {
-        CFxScheduler_PlayEffectID(scheduler, 0, origin, forward);
+        PlayEffect(0, origin, forward);
         return;
     }
     memcpy(effectName, name, effectNameLength);
     effectName[effectNameLength] = '\0';
 
-    const int32_t effectId = scheduler->effectIdsByName[effectName];
+    const int32_t effectId = effectIdsByName[effectName];
     axis_t axis;
     for (int component = 0; component < 3; ++component) {
         axis[0][component] = forward[component];
     }
     MakeNormalVectors(axis[0], axis[1], axis[2]);
-    CFxScheduler_PlayEntityEffectID(scheduler, effectId, origin,
-                                    axis, nullptr);
+    PlayEffect(effectId, origin, axis, nullptr);
 }
 
 /* Source: CoDUOMP.exe 0x004a6e10..0x004a6e1e.
@@ -971,7 +969,7 @@ void ReportPlayEffectError(int32_t effectId)
  * back through the singleton scheduler's fx/error.efx template.  Delayed
  * instances retain precisely the orientation data needed by the later bolt
  * resolution path and are pushed at the front of the scheduler list. */
-void CFxScheduler::PlayEntityEffectID(
+void CFxScheduler::PlayEffect(
     int32_t effectId, const vec3_t origin, const axis_t axis,
     const sfx_bolt_info_t *boltInfo)
 {
@@ -1028,7 +1026,7 @@ void CFxScheduler::PlayEntityEffectID(
 
         if (primitiveTemplate->cullRange != 0) {
             const float cullDistance = static_cast<float>(
-                static_cast<long double>(static_cast<float>(primitiveTemplate->cullRange)) * fx_cullscale->value +
+                static_cast<WIDE_FLOAT>(static_cast<float>(primitiveTemplate->cullRange)) * fx_cullscale->value +
                 static_cast<float>(fx_cullbias->integer));
             /* 0x004a7134..0x004a7157 subtracts through EBP, which was loaded
              * from the caller's origin argument at 0x004a7078/0x004a7081.
@@ -1042,11 +1040,11 @@ void CFxScheduler::PlayEntityEffectID(
             const float deltaX = fxViewOrigin[0] - cullOrigin[0];
             /* The deltas are binary32 spills; both squared quantities stay
              * live through the comparison. */
-            const long double distanceSquared =
-                (static_cast<long double>(deltaZ) * deltaZ + static_cast<long double>(deltaY) * deltaY) +
-                static_cast<long double>(deltaX) * deltaX;
+            const WIDE_FLOAT distanceSquared =
+                (static_cast<WIDE_FLOAT>(deltaZ) * deltaZ + static_cast<WIDE_FLOAT>(deltaY) * deltaY) +
+                static_cast<WIDE_FLOAT>(deltaX) * deltaX;
             /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
-            if (distanceSquared > static_cast<long double>(cullDistance) * cullDistance) {
+            if (distanceSquared > static_cast<WIDE_FLOAT>(cullDistance) * cullDistance) {
                 if (primitiveTemplate->temporary) {
                     delete primitiveTemplate;
                     effectTemplate->primitives[primitiveIndex] = nullptr;
@@ -1082,12 +1080,12 @@ void CFxScheduler::PlayEntityEffectID(
              spawnIndex < spawnCount;
              ++spawnIndex) {
             ++fxPrimitiveSpawnCount;
-            long double spawnDelay;
+            WIDE_FLOAT spawnDelay;
             if ((primitiveTemplate->spawnFlags &
                  FX_SPAWNFLAG_EVEN_DISTRIBUTION) != 0) {
                 /* Only the index is rounded to binary32 before this live
                  * product/addition reaches the integer conversion. */
-                spawnDelay = static_cast<long double>(static_cast<float>(spawnIndex)) * evenSpawnDelay +
+                spawnDelay = static_cast<WIDE_FLOAT>(static_cast<float>(spawnIndex)) * evenSpawnDelay +
                              primitiveTemplate->delay.start;
             } else {
                 spawnDelay = FX_RandomFloatRange(primitiveTemplate->delay);
@@ -1164,17 +1162,6 @@ void CFxScheduler::PlayEntityEffectID(
     if (effectTemplate->temporary != 0) {
         effectTemplate->active = 0;
     }
-}
-
-/* NOT_FROM_ORIGINAL_SOURCE: portable C-style boundary retained for the
- * mixed C/C++ recovered callers; the original body is the member above. */
-void CFxScheduler_PlayEntityEffectID(cfx_scheduler_t *scheduler,
-                                     int32_t effectId,
-                                     const vec3_t origin,
-                                     const axis_t axis,
-                                     const sfx_bolt_info_t *boltInfo)
-{
-    scheduler->PlayEntityEffectID(effectId, origin, axis, boltInfo);
 }
 
 /* Source: CoDUOMP.exe 0x004a7660..0x004a776e.
@@ -1257,14 +1244,14 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         for (int32_t component = 0; component < 3; ++component)
             spawnAxis[1][component] = rotatedRight[component];
         spawnAxis[2][0] = static_cast<float>(
-            static_cast<long double>(spawnAxis[0][1]) * spawnAxis[1][2] -
-            static_cast<long double>(spawnAxis[0][2]) * spawnAxis[1][1]);
+            static_cast<WIDE_FLOAT>(spawnAxis[0][1]) * spawnAxis[1][2] -
+            static_cast<WIDE_FLOAT>(spawnAxis[0][2]) * spawnAxis[1][1]);
         spawnAxis[2][1] = static_cast<float>(
-            static_cast<long double>(spawnAxis[0][2]) * spawnAxis[1][0] -
-            static_cast<long double>(spawnAxis[0][0]) * spawnAxis[1][2]);
+            static_cast<WIDE_FLOAT>(spawnAxis[0][2]) * spawnAxis[1][0] -
+            static_cast<WIDE_FLOAT>(spawnAxis[0][0]) * spawnAxis[1][2]);
         spawnAxis[2][2] = static_cast<float>(
-            static_cast<long double>(spawnAxis[0][0]) * spawnAxis[1][1] -
-            static_cast<long double>(spawnAxis[0][1]) * spawnAxis[1][0]);
+            static_cast<WIDE_FLOAT>(spawnAxis[0][0]) * spawnAxis[1][1] -
+            static_cast<WIDE_FLOAT>(spawnAxis[0][1]) * spawnAxis[1][0]);
     }
 
     vec3_t spawnOrigin;
@@ -1278,12 +1265,12 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
     if ((primitiveTemplate->spawnFlags &
          FX_SPAWNFLAG_ORIGIN_ON_SPHERE) != 0) {
         const float azimuth = static_cast<float>(
-            static_cast<long double>(coduo_crt_randf()) * fullRotationDegrees * radiansPi / halfRotationDegrees);
+            static_cast<WIDE_FLOAT>(coduo_crt_randf()) * fullRotationDegrees * radiansPi / halfRotationDegrees);
         float sinAzimuth;
         float cosAzimuth;
         coduo_x87_sincosf(azimuth, &sinAzimuth, &cosAzimuth);
         const float polar = static_cast<float>(
-            static_cast<long double>(coduo_crt_randf()) * halfRotationDegrees * radiansPi / halfRotationDegrees);
+            static_cast<WIDE_FLOAT>(coduo_crt_randf()) * halfRotationDegrees * radiansPi / halfRotationDegrees);
         float sinPolar;
         float cosPolar;
         coduo_x87_sincosf(polar, &sinPolar, &cosPolar);
@@ -1307,14 +1294,14 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
                 FX_SPAWNFLAG_ORIGIN_ON_CYLINDER) != 0) {
         const float height = FX_RandomFloatRange(primitiveTemplate->height);
         const float axialOffset = static_cast<float>(
-            (static_cast<long double>(coduo_crt_randf()) * 2.0f - 1.0f) * height * 0.5f);
+            (static_cast<WIDE_FLOAT>(coduo_crt_randf()) * 2.0f - 1.0f) * height * 0.5f);
         const float radius = FX_RandomFloatRange(primitiveTemplate->radius);
         vec3_t unrotatedOffset;
         for (int32_t component = 0; component < 3; ++component)
             unrotatedOffset[component] = spawnAxis[1][component] * radius;
         for (int32_t component = 0; component < 3; ++component) {
             unrotatedOffset[component] = static_cast<float>(
-                static_cast<long double>(spawnAxis[0][component]) * axialOffset + unrotatedOffset[component]);
+                static_cast<WIDE_FLOAT>(spawnAxis[0][component]) * axialOffset + unrotatedOffset[component]);
         }
         vec3_t radialOffset;
         RotatePointAroundVector(radialOffset, spawnAxis[0],
@@ -1338,14 +1325,14 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
             spawnAxis[1][2] = cardinal[0] * spawnAxis[0][1] -
                               cardinal[1] * spawnAxis[0][0];
             spawnAxis[2][0] = static_cast<float>(
-                static_cast<long double>(spawnAxis[0][1]) * spawnAxis[1][2] -
-                static_cast<long double>(spawnAxis[0][2]) * spawnAxis[1][1]);
+                static_cast<WIDE_FLOAT>(spawnAxis[0][1]) * spawnAxis[1][2] -
+                static_cast<WIDE_FLOAT>(spawnAxis[0][2]) * spawnAxis[1][1]);
             spawnAxis[2][1] = static_cast<float>(
-                static_cast<long double>(spawnAxis[0][2]) * spawnAxis[1][0] -
-                static_cast<long double>(spawnAxis[0][0]) * spawnAxis[1][2]);
+                static_cast<WIDE_FLOAT>(spawnAxis[0][2]) * spawnAxis[1][0] -
+                static_cast<WIDE_FLOAT>(spawnAxis[0][0]) * spawnAxis[1][2]);
             spawnAxis[2][2] = static_cast<float>(
-                static_cast<long double>(spawnAxis[0][0]) * spawnAxis[1][1] -
-                static_cast<long double>(spawnAxis[0][1]) * spawnAxis[1][0]);
+                static_cast<WIDE_FLOAT>(spawnAxis[0][0]) * spawnAxis[1][1] -
+                static_cast<WIDE_FLOAT>(spawnAxis[0][1]) * spawnAxis[1][0]);
         }
     }
 
@@ -1381,9 +1368,9 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
             const vec3_t localGoal = {velocityGoal[0], velocityGoal[1], velocityGoal[2]};
             for (int32_t component = 0; component < 3; ++component) {
                 velocityGoal[component] = static_cast<float>(
-                    (static_cast<long double>(localGoal[0]) * spawnAxis[0][component] +
-                     static_cast<long double>(localGoal[1]) * spawnAxis[1][component]) +
-                    static_cast<long double>(spawnAxis[2][component]) * localGoal[2]);
+                    (static_cast<WIDE_FLOAT>(localGoal[0]) * spawnAxis[0][component] +
+                     static_cast<WIDE_FLOAT>(localGoal[1]) * spawnAxis[1][component]) +
+                    static_cast<WIDE_FLOAT>(spawnAxis[2][component]) * localGoal[2]);
             }
         }
         if ((primitiveTemplate->spawnFlags &
@@ -1393,7 +1380,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
                 0.009999999776482582f;
             for (int32_t component = 0; component < 3; ++component)
                 velocity[component] = static_cast<float>(
-                    static_cast<long double>(windScale) * fx_windDirection[component] + velocity[component]);
+                    static_cast<WIDE_FLOAT>(windScale) * fx_windDirection[component] + velocity[component]);
         }
 
         coduomp_fx_sample_vector_range(
@@ -1406,7 +1393,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
             constexpr float oppositeAccelerationThreshold =
                 1.0000000116860974e-7f; /* 0x005b9f28 */
             for (int32_t component = 0; component < 3; ++component) {
-                if (static_cast<long double>(velocity[component]) * acceleration[component] >
+                if (static_cast<WIDE_FLOAT>(velocity[component]) * acceleration[component] >
                     oppositeAccelerationThreshold) {
                     acceleration[component] = -acceleration[component];
                 }
@@ -1417,14 +1404,14 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         if (timeOffset > 0) {
             const float elapsed = static_cast<float>(timeOffset) *
                                   0.0010000000474974513f;
-            const float halfElapsedSquared = static_cast<float>(static_cast<long double>(elapsed) * elapsed * 0.5f);
+            const float halfElapsedSquared = static_cast<float>(static_cast<WIDE_FLOAT>(elapsed) * elapsed * 0.5f);
             for (int32_t component = 0; component < 3; ++component)
                 velocity[component] = static_cast<float>(
-                    static_cast<long double>(elapsed) * acceleration[component] + velocity[component]);
+                    static_cast<WIDE_FLOAT>(elapsed) * acceleration[component] + velocity[component]);
             const float positionScale = halfElapsedSquared + elapsed;
             for (int32_t component = 0; component < 3; ++component) {
                 spawnOrigin[component] = static_cast<float>(
-                    static_cast<long double>(positionScale) * velocity[component] + spawnOrigin[component]);
+                    static_cast<WIDE_FLOAT>(positionScale) * velocity[component] + spawnOrigin[component]);
             }
         }
     }
@@ -1438,7 +1425,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
             vec3_t traceEnd;
             for (int32_t component = 0; component < 3; ++component) {
                 traceEnd[component] = static_cast<float>(
-                    static_cast<long double>(spawnAxis[0][component]) * traceDistance + spawnOrigin[component]);
+                    static_cast<WIDE_FLOAT>(spawnAxis[0][component]) * traceDistance + spawnOrigin[component]);
             }
             if ((primitiveTemplate->spawnFlags &
                  FX_SPAWNFLAG_ORIGIN2_IS_OFFSET) != 0) {
@@ -1467,8 +1454,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
                     impactAxis[0][component] = trace.normal[component];
                 MakeNormalVectors(trace.normal, impactAxis[1],
                                   impactAxis[2]);
-                PlayEntityEffectID(impactEffect, secondOrigin, impactAxis,
-                                   nullptr);
+                PlayEffect(impactEffect, secondOrigin, impactAxis, nullptr);
             }
         } else {
             coduomp_fx_sample_vector_range(
@@ -1492,14 +1478,14 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
             const float fraction = coduo_crt_randf();
             for (int32_t component = 0; component < 3; ++component) {
                 colorStart[component] = static_cast<float>(
-                    (static_cast<long double>(primitiveTemplate->rgb.start.end[component]) -
+                    (static_cast<WIDE_FLOAT>(primitiveTemplate->rgb.start.end[component]) -
                      primitiveTemplate->rgb.start.start[component]) *
                         fraction +
                     primitiveTemplate->rgb.start.start[component]);
             }
             for (int32_t component = 0; component < 3; ++component) {
                 colorEnd[component] = static_cast<float>(
-                    (static_cast<long double>(primitiveTemplate->rgb.end.end[component]) -
+                    (static_cast<WIDE_FLOAT>(primitiveTemplate->rgb.end.end[component]) -
                      primitiveTemplate->rgb.end.start[component]) *
                         fraction +
                     primitiveTemplate->rgb.end.start[component]);
@@ -1547,7 +1533,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
     /* Keep the product live through the sign test, including tiny nonzero inputs. */
     if ((primitiveTemplate->spawnFlags &
          FX_SPAWNFLAG_OPPOSITE_ROTATION) != 0 &&
-        static_cast<long double>(rotationAccel) * rotationDelta > 0.0L) {
+        static_cast<WIDE_FLOAT>(rotationAccel) * rotationDelta > 0.0L) {
         rotationAccel = -rotationAccel;
     }
     if ((primitiveTemplate->flags & FX_PRIMITIVE_FLAG_CLAMP_ROTATION) != 0) {
@@ -1563,7 +1549,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const int32_t impactEffect =
             FX_RandomElement(primitiveTemplate->impactEffects);
         const int32_t deathEffect =
@@ -1608,7 +1594,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const float colorParm =
             FX_RandomFloatRange(primitiveTemplate->rgb.parm);
         const float alphaParm =
@@ -1635,7 +1621,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const int32_t impactEffect =
             FX_RandomElement(primitiveTemplate->impactEffects);
         const int32_t deathEffect =
@@ -1678,7 +1664,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const float colorParm =
             FX_RandomFloatRange(primitiveTemplate->rgb.parm);
         const float alphaParm =
@@ -1741,7 +1727,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const float variance =
             FX_RandomFloatRange(primitiveTemplate->variance);
         const float density =
@@ -1792,7 +1778,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const float radius =
             FX_RandomFloatRange(primitiveTemplate->size.start);
         const int32_t temporary = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         (void)VM_Call(
@@ -1809,7 +1795,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const int32_t impactEffect =
             FX_RandomElement(primitiveTemplate->impactEffects);
         const int32_t deathEffect =
@@ -1854,7 +1840,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const float electricityParm =
             FX_RandomFloatRange(primitiveTemplate->elasticity.parm);
         const float colorParm =
@@ -1885,12 +1871,12 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
             FX_RandomElement(primitiveTemplate->playEffects);
         const sfx_bolt_info_t *runnerBoltInfo =
             boltFrame.frame != nullptr ? &boltFrame.frame->boltInfo : nullptr;
-        PlayEntityEffectID(effectId, spawnOrigin, spawnAxis, runnerBoltInfo);
+        PlayEffect(effectId, spawnOrigin, spawnAxis, runnerBoltInfo);
         break;
     }
     case FX_PRIMITIVE_TYPE_LIGHT: {
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const float colorParm =
             FX_RandomFloatRange(primitiveTemplate->rgb.parm);
         const float sizeParm =
@@ -1908,9 +1894,9 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
     }
     case FX_PRIMITIVE_TYPE_CAMERA_SHAKE: {
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const int32_t radius = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->radius));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->radius));
         const float amplitude =
             FX_RandomFloatRange(primitiveTemplate->elasticity.parm);
         SFxHelper_CameraShake(spawnOrigin, amplitude, radius, lifetime);
@@ -1920,7 +1906,7 @@ void CFxScheduler::CreateEffect(CPrimitiveTemplate *primitiveTemplate,
         const fx_template_resource_t resource =
             FX_RandomElement(primitiveTemplate->resources);
         const int32_t lifetime = coduo_fp_to_i32_extended(
-            (long double)FX_RandomFloatRange(primitiveTemplate->life));
+            (WIDE_FLOAT)FX_RandomFloatRange(primitiveTemplate->life));
         const float colorParm =
             FX_RandomFloatRange(primitiveTemplate->rgb.parm);
         (void)FX_AddFlash(spawnOrigin, colorStart, colorEnd, colorParm,
@@ -1950,8 +1936,7 @@ void FX_PlayEntityEffectID(int32_t effectId, const vec3_t origin,
                            const axis_t axis,
                            const sfx_bolt_info_t *boltInfo)
 {
-    CFxScheduler_PlayEntityEffectID(&fxScheduler, effectId, origin, axis,
-                                    boltInfo);
+    fxScheduler.PlayEffect(effectId, origin, axis, boltInfo);
 }
 
 /* Source: CoDUOMP.exe 0x004a0470..0x004a047c.
@@ -2014,7 +1999,7 @@ void FX_Rewind(int32_t timeDelta)
         FX_FreeMember(slot, false);
     }
 
-    CFxScheduler_Clean(&fxScheduler, qfalse, 0);
+    fxScheduler.Clean(qfalse, 0);
 }
 
 /* Source: CoDUOMP.exe 0x004af9c0..0x004afa29.  The public wrapper at

@@ -35,30 +35,30 @@ void CG_DrawActiveFrame(int32_t serverTime, int32_t stereoView,
     /* A stereo-right render reuses the prediction/physics delta established by
      * the first eye. Every other frame advances the physics clock and lag ring. */
     if (stereoView != STEREO_RIGHT) {
-        cg_physicsTime = coduo_int32_from_bits(cg_time);
+        cg.oldTime = cg.time;
     }
 
-    cg_demoPlayback = demoPlayback;
-    cg_time = (uint32_t)serverTime;
-    cg_effectTime = (uint32_t)serverTime;
-    cg_lockedViewFace = lockedViewFace;
-    cg_lockedViewSize = lockedViewSize;
+    cg.demoPlayback = demoPlayback;
+    cg.time = serverTime;
+    cg_effectTime = serverTime;
+    cg.lockedViewFace = lockedViewFace;
+    cg.lockedViewSize = lockedViewSize;
 
     if (stereoView != STEREO_RIGHT) {
-        cg_frametime = coduo_int32_from_bits(
-            (uint32_t)serverTime - (uint32_t)cg_physicsTime);
-        if (cg_frametime < 0) {
-            cg_frametime = 0;
-            cg_physicsTime = serverTime;
+        cg.frametime = coduo_int32_from_bits(
+            (uint32_t)serverTime - (uint32_t)cg.oldTime);
+        if (cg.frametime < 0) {
+            cg.frametime = 0;
+            cg.oldTime = serverTime;
         }
 
-        cg_lagometerFrameSamples[cg_lagometerFrameCount & (LAG_SAMPLES - 1)] =
+        lagometer.frameSamples[lagometer.frameCount & (LAG_SAMPLES - 1)] =
             coduo_int32_from_bits((uint32_t)serverTime -
-                             (uint32_t)cg_latestSnapshotServerTime);
-        cg_lagometerFrameCount = coduo_int32_from_bits(
-            (uint32_t)cg_lagometerFrameCount + 1u);
+                             (uint32_t)cg.latestSnapshotTime);
+        lagometer.frameCount = coduo_int32_from_bits(
+            (uint32_t)lagometer.frameCount + 1u);
     }
-    cg_effectFrameTime = (uint32_t)cg_frametime;
+    cg_effectFrameTime = cg.frametime;
 
     /* 0x30042209..0x30042225: all 184 table entries, handle field only. */
     for (i = 0; i < CG_CVAR_TABLE_COUNT; ++i) {
@@ -71,8 +71,8 @@ void CG_DrawActiveFrame(int32_t serverTime, int32_t stereoView,
     cgame_compat_update_movement_cvars();
 
     /* Asset-registration status text owns the frame until it is cleared. */
-    if (cg_loadingScratch[0] != '\0') {
-        if (drawFrame != qfalse && cg_snap == NULL) {
+    if (cg.infoScreenText[0] != '\0') {
+        if (drawFrame != qfalse && cg.snap == NULL) {
             /* 0x30042256..0x3004241f is the same guarded levelshot,
              * hunk-progress, UpdateScreen sequence implemented by the
              * no-snapshot half of CG_DrawActive. Reuse that recovered body. */
@@ -83,32 +83,36 @@ void CG_DrawActiveFrame(int32_t serverTime, int32_t stereoView,
 
     cgame_syscall(CG_R_CLEAR_SCENE);
     CG_ProcessSnapshots();
+    /* NOT_FROM_ORIGINAL_SOURCE: tracking runs independently of HUD visibility. */
+    coduomp_update_spectator_lock();
 
     if (drawFrame == qfalse) {
         return;
     }
-    if (cg_snap == NULL) {
+    if (cg.snap == NULL) {
         /* 0x300427ec..0x300429d7 repeats the same no-snapshot draw body. */
         CG_DrawActive(stereoView);
         return;
     }
-    if ((cg_snap->snapFlags & SNAPFLAG_NOT_ACTIVE) != 0) {
+    if ((cg.snap->snapFlags & SNAPFLAG_NOT_ACTIVE) != 0) {
         return;
     }
 
     /* If live input has run ahead of the installed snapshot but is not in the
-     * future relative to cg.time, force the connection-information draw. */
+     * future relative to cg.time, force the connection-information draw. The
+     * upper bound reads cg.time after CG_ProcessSnapshots, which may have
+     * clamped it forward to the installed snapshot's serverTime; it is not the
+     * serverTime argument (CMP EAX,[cg.time] at 0x30042494). */
     if (cl_serverloadmap.string[0] != '\0' &&
         cl_serverloadgametype.string[0] != '\0') {
         usercmd_t oldestCmd;
         int32_t oldestCmdNumber = coduo_int32_from_bits(
-            (uint32_t)cgame_syscall(CG_GET_CURRENT_CMD_NUMBER) -
+            (uint32_t)trap_GetCurrentCmdNumber() -
             (uint32_t)(CMD_BACKUP - 1));
 
-        cgame_syscall(CG_GET_USER_CMD, oldestCmdNumber,
-                      (intptr_t)&oldestCmd);
-        if (oldestCmd.commandTime > cg_snap->ps.commandTime &&
-            oldestCmd.commandTime <= serverTime) {
+        trap_GetUserCmd(oldestCmdNumber, &oldestCmd);
+        if (oldestCmd.commandTime > cg.snap->ps.commandTime &&
+            oldestCmd.commandTime <= cg.time) {
             CG_DrawInformation(qtrue);
             return;
         }
@@ -121,53 +125,53 @@ void CG_DrawActiveFrame(int32_t serverTime, int32_t stereoView,
         return;
     }
 
-    cg_clientFrame = coduo_int32_from_bits((uint32_t)cg_clientFrame + 1u);
+    cg.clientFrame = coduo_int32_from_bits((uint32_t)cg.clientFrame + 1u);
     CG_PredictPlayerState();
 
     /* motionState is a union at embedded ps+0x62c. Zero selects the manual
      * console shellshock; positive indices select the registered array with the
      * console block occupying conceptual slot zero. */
-    if (cg_snap->ps.motionState.shellshock.index == 0) {
-        shellshockParams = &cg_consoleShellShock;
-        shellshockStartTime = cg_shellShockStartTime;
-        shellshockDuration = cg_shellShockDuration;
+    if (cg.snap->ps.motionState.shellshock.index == 0) {
+        shellshockParams = &cgs.shellshocks[0];
+        shellshockStartTime = cg.shellShockStartTime;
+        shellshockDuration = cg.shellShockDuration;
     } else {
-        shellshockParams = &cg_shellShocks[cg_snap->ps.motionState.shellshock.index - 1];
-        shellshockStartTime = cg_snap->ps.motionState.shellshock.time;
-        shellshockDuration = cg_snap->ps.motionState.shellshock.duration;
+        shellshockParams = &cgs.shellshocks[cg.snap->ps.motionState.shellshock.index];
+        shellshockStartTime = cg.snap->ps.motionState.shellshock.time;
+        shellshockDuration = cg.snap->ps.motionState.shellshock.duration;
     }
-    cg_shellShockSwayParams = shellshockParams;
-    cg_shellShockSwayStartTime = shellshockStartTime;
-    cg_shellShockSwayDuration = shellshockDuration;
+    cg.shellShockSwayParams = shellshockParams;
+    cg.shellShockSwayStartTime = shellshockStartTime;
+    cg.shellShockSwayDuration = shellshockDuration;
     CG_UpdateShellShock(shellshockStartTime, shellshockParams, shellshockDuration);
 
-    cg_thirdPerson =
+    cg.renderingThirdPerson =
         (cg_thirdPerson_vmCvar.integer != qfalse ||
-         cg_nextSnap->ps.pmType >= PM_TYPE_DEAD) ? qtrue : qfalse;
+         cg.nextSnap->ps.pmType >= PM_TYPE_DEAD) ? qtrue : qfalse;
 
-    if ((cg_nextSnap->ps.playerStateFlags &
+    if ((cg.nextSnap->ps.playerStateFlags &
          CG_FRAME_VIEW_KICK_FLAG_0x80000) != 0) {
         CG_UpdateViewKick();
     } else {
-        cg_viewKickVel[0] = 0.0f;
-        cg_viewKickVel[1] = 0.0f;
-        cg_viewKickVel[2] = 0.0f;
-        cg_viewKickAngles[0] = 0.0f;
-        cg_viewKickAngles[1] = 0.0f;
-        cg_viewKickAngles[2] = 0.0f;
+        cg.viewKickVel[0] = 0.0f;
+        cg.viewKickVel[1] = 0.0f;
+        cg.viewKickVel[2] = 0.0f;
+        cg.viewKickAngles[0] = 0.0f;
+        cg.viewKickAngles[1] = 0.0f;
+        cg.viewKickAngles[2] = 0.0f;
     }
 
     cameraClipped = CG_CalcViewValues();
 
-    if (cg_lockedViewFace == 0) {
+    if (cg.lockedViewFace == 0) {
         CG_CalcViewShake();
-        AnglesToAxisNegRight(cg_refdef.viewaxis, cg_refdefViewAngles);
+        AnglesToAxisNegRight(cg.refdef.viewaxis, cg.refdefViewAngles);
         CG_UpdateShellShockCamera();
     }
 
     CG_DrawSkyBoxPortal();
-    cgame_syscall(CG_FX_ADJUST_TIME, coduo_int32_from_bits(cg_time));
-    cgame_syscall(CG_FX_ADJUST_CAMERA, (intptr_t)&cg_refdef);
+    trap_FX_AdjustTime(cg.time);
+    trap_FX_AdjustCamera(&cg.refdef);
 
     CG_UpdatePeriodicEffect();
     CG_AddPacketEntities();
@@ -176,10 +180,10 @@ void CG_DrawActiveFrame(int32_t serverTime, int32_t stereoView,
     if (cameraClipped == qfalse) {
         CG_AddViewWeapon();
     }
-    CG_FireFlameChunks();
+    CG_AddFlameChunks();
 
-    cgame_syscall(CG_FX_ADD_SCHEDULED_EFFECTS);
-    cg_refdef.time = coduo_int32_from_bits(cg_time);
+    trap_FX_AddScheduledEffects();
+    cg.refdef.time = cg.time;
 
     if (cg_weaponSelect_vmCvar.integer < 0 || cg_weaponSelect_vmCvar.integer > bg_numWeapons) {
         int32_t slot;
@@ -190,52 +194,44 @@ void CG_DrawActiveFrame(int32_t serverTime, int32_t stereoView,
         /* 0x3004266f..0x300426b5: replay every nonzero inventory-slot byte
          * through cg_weaponSelect, then leave the cvar at the literal "0". */
         for (slot = 1; slot < WEAPSLOT_COUNT; ++slot) {
-            if (cg_predictedPlayerState.weaponSlots[slot] != 0) {
+            if (cg.predictedPlayerState.weaponSlots[slot] != 0) {
                 /* 0x3004267e: MOVSX EDX,AL — the slot byte is SIGN-extended
                  * into va("%i", ...), despite the unsigned storage. */
                 trap_Cvar_Set(
                     cg_weaponSelectCvarName,
                     va("%i",
-                       (int32_t)(int8_t)cg_predictedPlayerState.weaponSlots[slot]));
+                       (int32_t)(int8_t)cg.predictedPlayerState.weaponSlots[slot]));
             }
         }
         trap_Cvar_Set(cg_weaponSelectCvarName, "0");
     }
 
-    shellshockBlend = cg_zoomSensitivity;
+    shellshockBlend = cg.zoomSensitivity;
     /* FUCOMPP/TEST AH,0x44/JNP skips only ordered equality with zero;
      * unordered values fall through and are multiplied just like C !=. */
-    if (cg_shellshockMouseSensitivityScale != 0.0f) {
+    if (cg.shellshockMouseSensitivityScale != 0.0f) {
         shellshockBlend = (float)(
-            (long double)shellshockBlend *
-            (long double)cg_shellshockMouseSensitivityScale);
+            (WIDE_FLOAT)shellshockBlend *
+            (WIDE_FLOAT)cg.shellshockMouseSensitivityScale);
     }
 
-    viewAngleOffset[0] = (float)((long double)cg_adsViewErrorAngles[0] +
-                                 (long double)cg_viewKickAngles[0]);
-    viewAngleOffset[1] = (float)((long double)cg_adsViewErrorAngles[1] +
-                                 (long double)cg_viewKickAngles[1]);
-    viewAngleOffset[2] = (float)((long double)cg_adsViewErrorAngles[2] +
-                                 (long double)cg_viewKickAngles[2]);
+    viewAngleOffset[0] = (float)((WIDE_FLOAT)cg.adsViewErrorAngles[0] +
+                                 (WIDE_FLOAT)cg.viewKickAngles[0]);
+    viewAngleOffset[1] = (float)((WIDE_FLOAT)cg.adsViewErrorAngles[1] +
+                                 (WIDE_FLOAT)cg.viewKickAngles[1]);
+    viewAngleOffset[2] = (float)((WIDE_FLOAT)cg.adsViewErrorAngles[2] +
+                                 (WIDE_FLOAT)cg.viewKickAngles[2]);
 
-    cgame_syscall(CG_SET_USER_CMD_AIM_VALUES,
-                  (intptr_t)viewAngleOffset);
-    cgame_syscall(CG_SET_USER_CMD_VALUE,
-                  cg_weaponSelect_vmCvar.integer, CG_FloatBits(shellshockBlend));
-    cgame_syscall(CG_SET_CLIENT_LERP_ORIGIN,
-                  CG_FloatBits(cg_refdef.vieworg[0]),
-                  CG_FloatBits(cg_refdef.vieworg[1]),
-                  CG_FloatBits(cg_refdef.vieworg[2]));
+    trap_SetUserCmdAimValues(viewAngleOffset);
+    trap_SetUserCmdValue(cg_weaponSelect_vmCvar.integer, shellshockBlend);
+    trap_SetClientLerpOrigin(cg.refdef.vieworg[0], cg.refdef.vieworg[1], cg.refdef.vieworg[2]);
 
     CG_DrawActive(stereoView);
 
-    cgame_syscall(CG_MSS_SET_LISTENER,
-                  cg_snap->ps.psClientNum,
-                  (intptr_t)cg_refdef.vieworg,
-                  (intptr_t)cg_refdef.viewaxis[0]);
-    cgame_syscall(CG_MSS_UPDATE_LOOPING_SOUNDS);
+    trap_MSS_SetListener(cg.snap->ps.psClientNum, cg.refdef.vieworg, cg.refdef.viewaxis);
+    trap_MSS_UpdateLoopingSounds();
 
     if (cg_stats_vmCvar.integer != qfalse) {
-        Com_PrintMessage(cg_clientFrameDiagnostic, cg_clientFrame);
+        Com_PrintMessage(cg_clientFrameDiagnostic, cg.clientFrame);
     }
 }

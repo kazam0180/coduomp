@@ -40,7 +40,7 @@
  * Q_atoi, 0x3005b6ce). The channel count shown is 2 when mss_stereo is nonzero,
  * else 1 (SETNZ + INC). These plus cpuValue are formatted through va() into
  * "CPU: ^3%%%i ^73D provider: ^3%s ^7bits: ^3%i ^7kHz: ^3%i ^7chan: ^3%i"
- * (0x30076c40) and drawn at (x=2, y=82) by CG_EmitTrap54DrawScaled (the trap-54
+ * (0x30076c40) and drawn at (x=2, y=82) by CG_DrawStringExt (the trap-54
  * 2D-text emitter, screen-rescale on).
  *
  * Per-channel lines: for each of the `count` channel structs (stride 0x14), a
@@ -52,17 +52,17 @@
  * (0x30076bf8). The three float fields are promoted to double for the variadic
  * va() call (the machine code FSTPs them as `double`), matching the %f format.
  * Each line's draw is the same fixed trap-54 frame the header uses — the compiler
- * inlined CG_EmitTrap54DrawScaled(modeFlag=1, adjustFlag=0, &white, x=2, y, str,
+ * inlined CG_DrawStringExt(modeFlag=1, adjustFlag=0, &white, x=2, y, str,
  * width=8, height=16, extra=0) into the loop. The inlined copy's ROUNDING
  * STRUCTURE deviates from the out-of-line body in one place (the y-sum multiplies
  * the float-ROUNDED 1/screenYScale, FSTP 0x3001ae82 / FMUL 0x3001ae90, where the
  * callee keeps it 80-bit), so the loop emits the trap frame directly instead of
  * calling the function; see the inline comments for the per-value evidence.
  *
- * Screen scale: CG_EmitTrap54DrawScaled(adjustFlag=0) divides x/width by
- * cgs_screenXScale (0x30447aa4) and the y-sum/height-scale by cgs_screenYScale
+ * Screen scale: CG_DrawStringExt(adjustFlag=0) divides x/width by
+ * cgs.screenXScale (0x30447aa4) and the y-sum/height-scale by cgs.screenYScale
  * (0x30447aa8), the CG_AdjustFrom640 rescale. The colour pointer passed is the
- * shared white .rdata constant cg_colorWhite (0x30072034), start of
+ * shared white .rdata constant colorWhite (0x30072034), start of
  * a {1,1,1,1} RGBA. 1.0f is the .rdata pool constant at 0x3007bce0.
  *
  * /GS: a stack cookie from the __security_cookie global (0x30081650) is saved on
@@ -90,11 +90,7 @@ void CG_DrawSoundOverlay(void)
     /* Query the sound system: fills `channels` + `cpuValue`, returns active count.
      * The query selector is the overlay's own enable dword (forwarded verbatim). */
     int32_t overlayType = cg_drawSoundOverlay_vmCvar.integer;
-    int32_t count = (int32_t)cgame_syscall(CG_MSS_GET_SOUND_OVERLAY,
-                                  overlayType,
-                                  (intptr_t)channels,
-                                  CG_SNDINFO_MAX_CHANNELS,
-                                  (intptr_t)&cpuValue);
+    int32_t count = (int32_t)trap_MSS_GetSoundOverlay(overlayType, channels, CG_SNDINFO_MAX_CHANNELS, &cpuValue);
     if (count <= 0) {
         return;
     }
@@ -123,8 +119,8 @@ void CG_DrawSoundOverlay(void)
 
     const char *headerText = va(cg_soundDebugHeaderFormat,
                                 cpuForHeader, provider, bits, khz, chan);
-    CG_EmitTrap54DrawScaled(1, 0,
-                            cg_colorWhite,
+    CG_DrawStringExt(1, 0,
+                            colorWhite,
                             CG_SNDINFO_HEADER_X, CG_SNDINFO_HEADER_Y,
                             (void *)headerText,
                             CG_SNDINFO_TEXT_W, CG_SNDINFO_TEXT_H, 0);
@@ -153,7 +149,7 @@ void CG_DrawSoundOverlay(void)
                           basePlaybackRate);
         }
 
-        /* Inlined CG_EmitTrap54DrawScaled(1, 0, &white, x=2, y, text, 8, 16, 0),
+        /* Inlined CG_DrawStringExt(1, 0, &white, x=2, y, text, 8, 16, 0),
          * emitted directly because the inlined copy rounds the y-sum's reciprocal
          * to float where the out-of-line body does not (0x3001ae40..0x3001aede):
          *   invX      = 1.0f/screenXScale, kept 80-bit (FDIV 0x3001ae48), a float
@@ -167,8 +163,8 @@ void CG_DrawSoundOverlay(void)
          *               height/48 = 16/48 constant-folded);
          * each argument rounded once at its FSTP (0x3001aeaa..0x3001aec9). */
         {
-            long double invX =
-                (long double)1.0f / (long double)cgs_screenXScale;
+            WIDE_FLOAT invX =
+                (WIDE_FLOAT)1.0f / (WIDE_FLOAT)cgs.screenXScale;
 
             /* The inlined helper still initializes its unused local-white
              * fallback before selecting the nonnull shared white pointer. */
@@ -179,17 +175,17 @@ void CG_DrawSoundOverlay(void)
             localWhite[3] = 1.0f;
 
             float invXf = (float)invX;                     /* FST 0x3001ae70 */
-            long double xArgRaw = invX + invX;
-            long double invYRaw =
-                (long double)1.0f / (long double)cgs_screenYScale;
+            WIDE_FLOAT xArgRaw = invX + invX;
+            WIDE_FLOAT invYRaw =
+                (WIDE_FLOAT)1.0f / (WIDE_FLOAT)cgs.screenYScale;
             float invYf = (float)invYRaw;                  /* FSTP 0x3001ae82 */
-            long double sumArgRaw =
-                ((long double)y + (long double)12.8f) *
-                (long double)invYf;
-            long double widthArgRaw =
-                (long double)invXf * (long double)8.0f;
-            long double scaleArgRaw =
-                (long double)invYf * (long double)(1.0f / 3.0f);
+            WIDE_FLOAT sumArgRaw =
+                ((WIDE_FLOAT)y + (WIDE_FLOAT)12.8f) *
+                (WIDE_FLOAT)invYf;
+            WIDE_FLOAT widthArgRaw =
+                (WIDE_FLOAT)invXf * (WIDE_FLOAT)8.0f;
+            WIDE_FLOAT scaleArgRaw =
+                (WIDE_FLOAT)invYf * (WIDE_FLOAT)(1.0f / 3.0f);
 
             /* 0x3001aeaa..0x3001aec9: FXCH makes the outgoing binary32 stores
              * occur in width, scale, y-sum, x order. */
@@ -203,7 +199,7 @@ void CG_DrawSoundOverlay(void)
                           CG_FloatBits(sumArg),
                           5,                               /* style (PUSH 5) */
                           CG_FloatBits(scaleArg),
-                          (intptr_t)&cg_colorWhite,
+                          (intptr_t)&colorWhite,
                           (intptr_t)lineText,
                           CG_FloatBits(widthArg),
                           0,
@@ -213,8 +209,8 @@ void CG_DrawSoundOverlay(void)
 
         /* The next y remains live in ST0 through the index/pointer increments and
          * loop comparison, and is rounded only immediately before the back edge. */
-        long double nextYRaw =
-            (long double)y + (long double)CG_SNDINFO_LINE_STEP;
+        WIDE_FLOAT nextYRaw =
+            (WIDE_FLOAT)y + (WIDE_FLOAT)CG_SNDINFO_LINE_STEP;
         i = coduo_int32_from_bits((uint32_t)i + 1u);
         ++ch;
         qboolean anotherChannel = i < count;

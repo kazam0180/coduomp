@@ -22,7 +22,7 @@
  * Name: role name; the .mcode's size-matched "G_DObjSetLocalTag" guess is REJECTED
  * — that is a game-server DObj tag setter, whereas this is cgame code that reads a
  * config string, resolves a tag, and fires an effect-play trap. The bad-index path
- * reuses CG_ConfigString's inlined Com_ErrorMessage("CG_ConfigString: bad index:
+ * reuses CG_ConfigString's inlined CG_Error("CG_ConfigString: bad index:
  * %i", n) (string at 0x30077d90), which anchors the config-string lookup identity.
  * The Mac CG_PlayFxOnTag performs the corresponding config-string, bone-index,
  * and entity-effect play sequence, resolving the source name.
@@ -37,15 +37,15 @@
  *   - 30022786 ADD ESI,0x3e5           cfgIndex = fxId + 997
  *   - 3002278f JS  (bad if cfgIndex<0) 30022797 JL 0x800 (skip error if <2048),
  *     else PUSH cfgIndex; PUSH "CG_ConfigString: bad index: %i"; CALL
- *     Com_ErrorMessage (0x3002b300); the lookup still proceeds afterwards (matches
+ *     CG_Error (0x3002b300); the lookup still proceeds afterwards (matches
  *     CG_ConfigString's inlined behaviour).
- *   - 300227a7 MOV EAX,[ESI*4 + 0x30440a00]  offset = cg_gameState.stringOffsets[cfgIndex]
- *   - 300227ae ADD EAX,0x30442a00            EAX = &cg_gameState.stringData[offset] = cfg
+ *   - 300227a7 MOV EAX,[ESI*4 + 0x30440a00]  offset = cgs.gameState.stringOffsets[cfgIndex]
+ *   - 300227ae ADD EAX,0x30442a00            EAX = &cgs.gameState.stringData[offset] = cfg
  *   - 300227b3 MOVSX ECX,byte [EAX]          d0 = (signed char)cfg[0]
  *   - 300227b6 MOVSX EDX,byte [EAX+1]        d1 = (signed char)cfg[1]
  *   - 300227ba LEA ECX,[ECX+ECX*4]  (ECX*5)
  *   - 300227bd LEA ECX,[EDX+ECX*2]           biasedId = d1 + d0*10
- *   - 300227c0 MOV ESI,[ECX*4 + 0x30447ca4]  handle = cg_effectDefs[id]
+ *   - 300227c0 MOV ESI,[ECX*4 + 0x30447ca4]  handle = cgs.effectDefs[id]
  *     because 0x304484e4 - 0x30447ca4 == 528*4 and biasedId == id + 48*11.
  *     Mac 0x1003451c..0x10034538 instead subtracts ASCII '0' explicitly.
  *   - 300227c7 MOV ECX,[EDI]                 objId = self->currentState.number
@@ -79,13 +79,13 @@ void CG_PlayFxOnTag(centity_t *self, int fxId)
      * up (matches the machine code, which falls through into the lookup). The
      * signed compare uses JS then JL against 2048, i.e. cfgIndex < 0 || >= 2048. */
     if (cfgIndex < 0 || cfgIndex >= MAX_CONFIGSTRINGS) {
-        Com_ErrorMessage("CG_ConfigString: bad index: %i", cfgIndex);
+        CG_Error("CG_ConfigString: bad index: %i", cfgIndex);
     }
 
     int32_t stringOffset = cgame_compat_read_target_i32_index(
-        cg_gameState.stringOffsets, cfgIndex);
+        cgs.gameState.stringOffsets, cfgIndex);
     cfg = (const char *)(
-        (uintptr_t)(const void *)cg_gameState.stringData +
+        (uintptr_t)(const void *)cgs.gameState.stringData +
         (uintptr_t)(intptr_t)stringOffset);
 
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
@@ -109,14 +109,13 @@ void CG_PlayFxOnTag(centity_t *self, int fxId)
             id, cfgIndex);
         return;
     }
-    handle = cg_effectDefs[id];
+    handle = cgs.effectDefs[id];
     tagName = cfg + 2;
 
     boltInfo.entityNum = self->currentState.number;
 
     /* Resolve the named tag on the owning object; negative means "no such tag". */
-    boltInfo.boneIndex = coduo_int32_from_bits((uint32_t)cgame_syscall(
-        CG_RESOLVE_TAG, self->currentState.number, (intptr_t)tagName));
+    boltInfo.boneIndex = trap_FX_GetBoneIndex(self->currentState.number, tagName);
     if (boltInfo.boneIndex < 0) {
         return;
     }
@@ -124,9 +123,5 @@ void CG_PlayFxOnTag(centity_t *self, int fxId)
     /* Play the tag-bound effect at the spawner's origin. The trailing by-address
      * argument is the 8-byte { entityNum, boneIndex } record at [ESP+8]; the
      * engine consumes both words. */
-    cgame_syscall(CG_PLAY_EFFECT_ON_TAG,
-                  coduo_int32_from_bits(handle),
-                  (intptr_t)self->lerpOrigin,
-                  0,
-                  (intptr_t)&boltInfo);
+    trap_FX_PlayEntityEffectID(coduo_int32_from_bits(handle), self->lerpOrigin, 0, &boltInfo);
 }

@@ -80,9 +80,11 @@ void Con_DrawMessageWindowBottomUp(console_message_window_t *window,
         const int32_t elapsed = (int32_t)(
             Sys_Milliseconds() - (uint32_t)startTime);
         if (elapsed < window->scrollTime) {
-            const float displacement =
-                (1.0f - (float)elapsed / (float)window->scrollTime) *
-                (float)lineHeight;
+            /* 0x0040a8e2..0x0040a8f4: FILD/FIDIV/FSUBR/FIMUL stay on the
+             * x87 stack; only the displacement is stored as float. */
+            const float displacement = (float)(
+                (1.0L - (WIDE_FLOAT)elapsed / (WIDE_FLOAT)window->scrollTime) *
+                (WIDE_FLOAT)lineHeight);
             y += FastRound(displacement);
         }
     }
@@ -104,19 +106,22 @@ void Con_DrawMessageWindowBottomUp(console_message_window_t *window,
         const int32_t elapsed = (int32_t)(
             Sys_Milliseconds() - (uint32_t)startTime);
         if (elapsed < window->fadeInTime) {
-            lineAlpha =
-                (float)elapsed * alpha / (float)window->fadeInTime;
-        } else {
+            /* 0x0040a9cf..0x0040a9db: the product stays wide into FIDIV. */
+            lineAlpha = (float)(
+                (WIDE_FLOAT)elapsed * alpha / (WIDE_FLOAT)window->fadeInTime);
+        } else if ((int32_t)((uint32_t)window->lineEndTimes[slot] -
+                             Sys_Milliseconds()) < window->fadeOutTime) {
+            /* The fade-out test (0x0040a9f7) and the alpha (0x0040aa24)
+             * each take their own clock sample. */
             const int32_t remaining = (int32_t)(
                 (uint32_t)window->lineEndTimes[slot] -
                 Sys_Milliseconds());
-            if (remaining < window->fadeOutTime) {
-                lineAlpha =
-                    (float)remaining * alpha /
-                    (float)window->fadeOutTime;
-            } else {
-                lineAlpha = alpha;
-            }
+            /* 0x0040aa3a..0x0040aa45: as for the fade-in alpha. */
+            lineAlpha = (float)(
+                (WIDE_FLOAT)remaining * alpha /
+                (WIDE_FLOAT)window->fadeOutTime);
+        } else {
+            lineAlpha = alpha;
         }
 
         const int32_t consoleLine = window->lineIndices[slot];
@@ -176,9 +181,10 @@ void Con_DrawMessageWindow(console_message_window_t *window,
             continue;
         }
 
-        if ((int32_t)(
-                Sys_Milliseconds() -
-                (uint32_t)window->lineEndTimes[slot]) > 0) {
+        /* The expiry test compares the signed clock with the end time
+         * directly rather than testing the sign of their difference
+         * (0x0040ab92..0x0040aba0). */
+        if ((int32_t)Sys_Milliseconds() > window->lineEndTimes[slot]) {
             const int32_t remaining = (int32_t)(
                 (uint32_t)window->lineEndTimes[slot] +
                 (uint32_t)window->scrollTime -
@@ -186,9 +192,11 @@ void Con_DrawMessageWindow(console_message_window_t *window,
             if (remaining <= 0)
                 continue;
 
-            const float displacement =
-                (float)remaining / (float)window->scrollTime *
-                (float)CON_HUD_LINE_HEIGHT;
+            /* 0x0040abc4..0x0040abd9: FILD/FIDIV/FMUL stay wide until the
+             * float store. */
+            const float displacement = (float)(
+                (WIDE_FLOAT)remaining / (WIDE_FLOAT)window->scrollTime *
+                (float)CON_HUD_LINE_HEIGHT);
             if (reversed != qfalse)
                 drawY -= FastRound(displacement);
             else
@@ -196,20 +204,24 @@ void Con_DrawMessageWindow(console_message_window_t *window,
             continue;
         }
 
+        /* Each fade test and its alpha take separate clock samples, and the
+         * alpha stays wide until the float store (0x0040ac14..0x0040ac6c). */
         float lineAlpha = alpha;
-        const int32_t elapsed = (int32_t)(
-            Sys_Milliseconds() - (uint32_t)startTime);
-        if (elapsed < window->fadeInTime) {
-            lineAlpha =
-                (float)elapsed / (float)window->fadeInTime * alpha;
-        } else {
+        if ((int32_t)(Sys_Milliseconds() - (uint32_t)startTime) <
+            window->fadeInTime) {
+            const int32_t elapsed = (int32_t)(
+                Sys_Milliseconds() - (uint32_t)startTime);
+            lineAlpha = (float)(
+                (WIDE_FLOAT)elapsed / (WIDE_FLOAT)window->fadeInTime *
+                alpha);
+        } else if ((int32_t)((uint32_t)window->lineEndTimes[slot] -
+                             Sys_Milliseconds()) < window->fadeOutTime) {
             const int32_t remaining = (int32_t)(
                 (uint32_t)window->lineEndTimes[slot] -
                 Sys_Milliseconds());
-            if (remaining < window->fadeOutTime) {
-                lineAlpha =
-                    (float)remaining / (float)window->fadeOutTime * alpha;
-            }
+            lineAlpha = (float)(
+                (WIDE_FLOAT)remaining / (WIDE_FLOAT)window->fadeOutTime *
+                alpha);
         }
 
         const int32_t consoleLine = window->lineIndices[slot];

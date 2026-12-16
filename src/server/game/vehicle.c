@@ -5,6 +5,7 @@
  * 4d2391c10e234559ace294fb69d96741cad522653c361f13f626f4dc1891acb7
  */
 
+#include "compat/crt/floor_compat.h"
 #include "compat/crt/sqrt_compat.h"
 #include "compat/coduo_posix.h"
 #include "compat/coduo_compiler.h"
@@ -572,7 +573,7 @@ int G_GetTankIndex(int entNum);
 void VEH_UpdateScriptedInput(gentity_t *ent, const vec3_t inputVector,
                              float scale, float speedScale,
                              float acceleration);
-void VEH_UpdateSuspension(gentity_t *ent, qboolean livePhysicsPass);
+void VEH_GroundPlant(gentity_t *ent, qboolean livePhysicsPass);
 void VEH_Backup(gentity_t *ent);
 void VEH_UpdatePath(gentity_t *ent);
 void VEH_UpdateAim(gentity_t *ent);
@@ -916,9 +917,9 @@ static float game_compat_veh_clamp_abs(float value, float maxAbs)
 static float game_compat_veh_length3(const vec3_t value)
 {
     return (float)coduomp_crt_sqrtl((
-        (long double)value[0] * (long double)value[0] +
-        (long double)value[1] * (long double)value[1] +
-        (long double)value[2] * (long double)value[2]));
+        (WIDE_FLOAT)value[0] * (WIDE_FLOAT)value[0] +
+        (WIDE_FLOAT)value[1] * (WIDE_FLOAT)value[1] +
+        (WIDE_FLOAT)value[2] * (WIDE_FLOAT)value[2]));
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: X/Y/Z squared sum and native square root without
@@ -1560,8 +1561,9 @@ static int game_compat_veh_motion_byte_from_axis(WIDE_FLOAT value)
     } else {
         scaled = 0.0;
     }
-    /* The clamp also maps unordered values to zero, so conversion is in range. */
-    return (int)floor(scaled);
+    /* The clamp also maps unordered values to zero, so conversion is in range.
+     * Windows game 0x45c9e and 0x45cfd call the module CRT floor (0x59e60). */
+    return (int)coduomp_crt_floor(scaled);
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: maintained source helper; no standalone original body. */
@@ -2592,18 +2594,18 @@ void VEH_DebugBox(const float *origin, float size, float red, float green, float
     vec3_t mins;
 
     maxs[0] =
-        (float)((long double)origin[0] + (long double)size * 0.5L);
+        (float)((WIDE_FLOAT)origin[0] + (WIDE_FLOAT)size * 0.5L);
     maxs[1] =
-        (float)((long double)origin[1] + (long double)size * 0.5L);
+        (float)((WIDE_FLOAT)origin[1] + (WIDE_FLOAT)size * 0.5L);
     maxs[2] =
-        (float)((long double)origin[2] + (long double)size * 0.5L);
+        (float)((WIDE_FLOAT)origin[2] + (WIDE_FLOAT)size * 0.5L);
 
     mins[0] =
-        (float)((long double)origin[0] - (long double)size * 0.5L);
+        (float)((WIDE_FLOAT)origin[0] - (WIDE_FLOAT)size * 0.5L);
     mins[1] =
-        (float)((long double)origin[1] - (long double)size * 0.5L);
+        (float)((WIDE_FLOAT)origin[1] - (WIDE_FLOAT)size * 0.5L);
     mins[2] =
-        (float)((long double)origin[2] - (long double)size * 0.5L);
+        (float)((WIDE_FLOAT)origin[2] - (WIDE_FLOAT)size * 0.5L);
 
     G_DebugBox(maxs, mins, color, 1, 0);
 }
@@ -2807,11 +2809,11 @@ void VEH_GetWheelOrigin(gentity_t *ent, int wheelIndex, vec3_t origin)
 }
 
 /* ------------------------------------------------------------------ */
-/*  0x7c525  VEH_TrackValue                                   */
+/*  0x7c525  VEH_LerpValue                                   */
 /* ------------------------------------------------------------------ */
 
 /* VERIFIED_DECOMPILER(0x7c525, 8c525_FUN_0008c525.c, VERIFY-VEHICLE-PACKET-2026-06-17): DATAFLOW_VERIFIED */
-float VEH_TrackValue(float target, float current, float speed)
+float VEH_LerpValue(float target, float current, float speed)
 {
     /* The sign test uses the live difference; the magnitude tests use its
      * float store. Keep the signed step wide through the final addition. */
@@ -2832,11 +2834,11 @@ float VEH_TrackValue(float target, float current, float speed)
 }
 
 /* ------------------------------------------------------------------ */
-/*  0x7c5c5  VEH_LerpValue                                  */
+/*  0x7c5c5  VEH_TrackValue                                  */
 /* ------------------------------------------------------------------ */
 
 /* VERIFIED_DECOMPILER(0x7c5c5, 8c5c5_FUN_0008c5c5.c, VERIFY-VEHICLE-PACKET-2026-06-17): DATAFLOW_VERIFIED */
-float VEH_LerpValue(float target, float current, float speed)
+float VEH_TrackValue(float target, float current, float speed)
 {
     /* The delta remains live; only the completed scaled step stores float. */
     const WIDE_FLOAT delta = (WIDE_FLOAT)target - current;
@@ -2856,11 +2858,11 @@ float VEH_LerpValue(float target, float current, float speed)
 }
 
 /* ------------------------------------------------------------------ */
-/*  0x7c63c  VEH_TrackAngle                                   */
+/*  0x7c63c  VEH_LerpAngle                                   */
 /* ------------------------------------------------------------------ */
 
 /* VERIFIED_DECOMPILER(0x7c63c, 8c63c_FUN_0008c63c.c, VERIFY-VEHICLE-PACKET-2026-06-17): DATAFLOW_VERIFIED */
-float VEH_TrackAngle(float target, float current, float speed)
+float VEH_LerpAngle(float target, float current, float speed)
 {
     /* Wrap in wide arithmetic, then round at the value-helper argument. */
     WIDE_FLOAT wrappedTarget = target;
@@ -2888,15 +2890,15 @@ float VEH_TrackAngle(float target, float current, float speed)
         }
     }
 
-    return AngleNormalize180(VEH_TrackValue((float)wrappedTarget, current, speed));
+    return AngleNormalize180(VEH_LerpValue((float)wrappedTarget, current, speed));
 }
 
 /* ------------------------------------------------------------------ */
-/*  0x7c6cf  VEH_LerpAngle                                  */
+/*  0x7c6cf  VEH_TrackAngle                                  */
 /* ------------------------------------------------------------------ */
 
 /* VERIFIED_DECOMPILER(0x7c6cf, 8c6cf_FUN_0008c6cf.c, VERIFY-VEHICLE-PACKET-2026-06-17): DATAFLOW_VERIFIED */
-float VEH_LerpAngle(float target, float current, float speed)
+float VEH_TrackAngle(float target, float current, float speed)
 {
     /* The inlined interpolation retains the wrapped target and delta until
      * the scaled-step and final angle stores. */
@@ -3003,7 +3005,7 @@ void Scr_Vehicle_Init(gentity_t *ent)
 
     if (vehicleInfo->type == VEHICLE_TYPE_4_WHEEL ||
         vehicleInfo->type == VEHICLE_TYPE_TANK) {
-        VEH_UpdateSuspension(ent, qfalse);
+        VEH_GroundPlant(ent, qfalse);
     }
 
     VEH_SetPosition(ent, vehicleState->origin,
@@ -3272,9 +3274,11 @@ void VEH_UpdateWeapon(gentity_t *ent)
         game_compat_veh_copy_bone_matrix_origin(&aimMatrix, muzzle);
     }
 
-    target[0] = muzzle[0] + forward[0] * VEH_ALT_TRACE_TARGET_DISTANCE;
-    target[1] = muzzle[1] + forward[1] * VEH_ALT_TRACE_TARGET_DISTANCE;
-    target[2] = muzzle[2] + forward[2] * VEH_ALT_TRACE_TARGET_DISTANCE;
+    /* 0x20046087..0x200460c0: each forward*distance product stays wide
+     * through the muzzle addition; only the target lane is stored. */
+    target[0] = (WIDE_FLOAT)forward[0] * VEH_ALT_TRACE_TARGET_DISTANCE + muzzle[0];
+    target[1] = (WIDE_FLOAT)forward[1] * VEH_ALT_TRACE_TARGET_DISTANCE + muzzle[1];
+    target[2] = (WIDE_FLOAT)forward[2] * VEH_ALT_TRACE_TARGET_DISTANCE + muzzle[2];
 
     vehicleState->motionControl[0] = target[0];
     vehicleState->motionControl[1] = target[1];
@@ -4316,7 +4320,7 @@ void CMD_VEH_AttachPath(uint32_t scriptObject)
 
     if (vehicleInfo->type == VEHICLE_TYPE_4_WHEEL ||
         vehicleInfo->type == VEHICLE_TYPE_TANK) {
-        VEH_UpdateSuspension(ent, qfalse);
+        VEH_GroundPlant(ent, qfalse);
     }
 
     VEH_SetPosition(ent, vehicleState->origin,
@@ -4879,9 +4883,9 @@ static qboolean game_compat_veh_fire_turret_muzzle(gentity_t *ent, gentity_t *at
         /* Draw spread from the selected server domain, then apply the original
          * max-spread and hip-spread arithmetic. */
         const float spread =
-            (float)((long double)weaponInfo->hipSpreadStandMin +
-                    (long double)coduo_server_rand_unit() *
-                        (long double)weaponInfo->maxSpread);
+            (float)((WIDE_FLOAT)weaponInfo->hipSpreadStandMin +
+                    (WIDE_FLOAT)coduo_server_rand_unit() *
+                        (WIDE_FLOAT)weaponInfo->maxSpread);
 
         return Bullet_Fire(attacker, spread, weaponInfo->flameDamage, muzzle,
                            ent);
@@ -5444,9 +5448,14 @@ void VEH_CalcAccel(gentity_t *ent, const int8_t input[3],
             (WIDE_FLOAT)accelLimit * VEH_PHYSICS_FRAME_SECONDS;
     } else if (vehicleInfo->type == VEHICLE_TYPE_4_WHEEL &&
                game_compat_veh_float_is_non_zero_or_nan(vehicleState->angularVelocity[0])) {
-        desiredLocalVelocity[0] =
-            game_compat_veh_approach_float_step(vehicleState->angularVelocity[0],
-                                  0.0f, VEH_IDLE_BRAKE_STEP);
+        const float currentSpeed = vehicleState->angularVelocity[0];
+        if (currentSpeed > 0.0f) {
+            const float braked = coduo_round_f32((WIDE_FLOAT)currentSpeed - VEH_IDLE_BRAKE_STEP);
+            desiredLocalVelocity[0] = braked > 0.0f ? braked : 0.0f;
+        } else {
+            const float braked = coduo_round_f32((WIDE_FLOAT)currentSpeed + VEH_IDLE_BRAKE_STEP);
+            desiredLocalVelocity[0] = braked < 0.0f ? braked : 0.0f;
+        }
     } else {
         desiredLocalVelocity[0] = 0.0f;
     }
@@ -5505,7 +5514,7 @@ void VEH_CalcAccel(gentity_t *ent, const int8_t input[3],
 
         VEH_GetWheelOrigin(ent, 0, frontWheel);
         VEH_GetWheelOrigin(ent, 2, rearWheel);
-        vehicleState->wheelBaseLength = VectorDistance(frontWheel, rearWheel);
+        vehicleState->wheelBaseLength = VectorDistance(rearWheel, frontWheel);
     }
 
     if (vehicleInfo->type != VEHICLE_TYPE_4_WHEEL) {
@@ -5957,9 +5966,14 @@ void VEH_UpdateClient(gentity_t *ent)
         if (vehGroundTraceWalkable) {
             vec3_t worldAccel;
 
-            MatrixTransformVector(linearAccel,
-                                  (const vec_t (*)[3])axis.axis,
-                                  worldAccel);
+            /* Windows 0x46b87..0x46be8 folds Z/Y/X for every lane, keeping
+             * each dot wide until its binary32 local store. */
+            for (int column = 0; column < 3; column++) {
+                worldAccel[column] =
+                    ((WIDE_FLOAT)axis.axis[2][column] * linearAccel[2] +
+                     (WIDE_FLOAT)axis.axis[1][column] * linearAccel[1]) +
+                    (WIDE_FLOAT)axis.axis[0][column] * linearAccel[0];
+            }
             for (int axisIndex = 0; axisIndex < 3; axisIndex++) {
                 vehicleState->velocity[axisIndex] +=
                     (WIDE_FLOAT)worldAccel[axisIndex] * VEH_PHYSICS_FRAME_SECONDS;
@@ -5984,7 +5998,7 @@ void VEH_UpdateClient(gentity_t *ent)
 
         if (vehicleInfo->type == VEHICLE_TYPE_4_WHEEL ||
             vehicleInfo->type == VEHICLE_TYPE_TANK) {
-            VEH_UpdateSuspension(ent, qtrue);
+            VEH_GroundPlant(ent, qtrue);
         }
     }
 
@@ -6018,14 +6032,24 @@ void VEH_UpdateClient(gentity_t *ent)
             }
         }
 
-        vehicleState->idleSoundBlendRepeatDelay =
-            VEH_LerpValue(1.0f - clampedSpeedFraction,
-                                    vehicleState->idleSoundBlendRepeatDelay,
-                                    VEH_SPEED_BLEND_RATE);
-        vehicleState->runSoundBlendRepeatDelay =
-            VEH_LerpValue(clampedSpeedFraction,
-                                    vehicleState->runSoundBlendRepeatDelay,
-                                    VEH_SPEED_BLEND_RATE);
+        /* Retail inlines both VEH_TrackValue approaches (0x20046d7b..0x20046e51):
+         * each target - current difference is stored as binary32 before the
+         * folded 0.2 step multiply and both magnitude tests. */
+        const float blendTargets[2] = {1.0f - clampedSpeedFraction, clampedSpeedFraction};
+        float *const blendValues[2] = {&vehicleState->idleSoundBlendRepeatDelay,
+                                       &vehicleState->runSoundBlendRepeatDelay};
+        for (int32_t lane = 0; lane < 2; ++lane) {
+            const float current = *blendValues[lane];
+            const float delta = (float)((WIDE_FLOAT)blendTargets[lane] - current);
+            const float step = (float)((WIDE_FLOAT)delta * (VEH_SPEED_BLEND_RATE * VEH_APPROACH_FRAME_SECONDS));
+            const float magnitude = fabsf(delta);
+
+            if (!(magnitude > (WIDE_FLOAT)VEH_APPROACH_EPSILON) || fabsf(step) > magnitude) {
+                *blendValues[lane] = blendTargets[lane];
+            } else {
+                *blendValues[lane] = (float)((WIDE_FLOAT)step + current);
+            }
+        }
     }
 
     if (g_vehicleDebug.integer != 0) {
@@ -6204,7 +6228,7 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
         endVelocity[2] = vehicleState->velocity[2] - VEH_SLIDE_GRAVITY_STEP;
 
         vehicleState->velocity[2] =
-            (vehicleState->velocity[2] + endVelocity[2]) * 0.5f;
+            ((WIDE_FLOAT)vehicleState->velocity[2] + endVelocity[2]) * 0.5f;
 
         if (vehGroundTraceHit) {
             VEH_ClipVelocity(vehicleState->velocity, vehLastGroundTrace.normal,
@@ -6230,9 +6254,9 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
         trace_t trace;
         vec3_t end;
 
-        end[0] = vehicleState->origin[0] + vehicleState->velocity[0] * timeLeft;
-        end[1] = vehicleState->origin[1] + vehicleState->velocity[1] * timeLeft;
-        end[2] = vehicleState->origin[2] + vehicleState->velocity[2] * timeLeft;
+        end[0] = vehicleState->origin[0] + (WIDE_FLOAT)vehicleState->velocity[0] * timeLeft;
+        end[1] = vehicleState->origin[1] + (WIDE_FLOAT)vehicleState->velocity[1] * timeLeft;
+        end[2] = vehicleState->origin[2] + (WIDE_FLOAT)vehicleState->velocity[2] * timeLeft;
 
         trap_Trace(&trace, vehicleState->origin, vehicleInfo->collisionMins,
                    vehicleInfo->collisionMaxs, end, ent->s.number,
@@ -6259,7 +6283,7 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
             touchCount++;
         }
 
-        timeLeft -= timeLeft * trace.fraction;
+        timeLeft -= (WIDE_FLOAT)timeLeft * trace.fraction;
         if (numPlanes >= VEH_SLIDE_MAX_CLIP_PLANES) {
             game_compat_veh_clear_vehicle_velocity(vehicleState);
             return qtrue;
@@ -6267,10 +6291,12 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
 
         int planeIndex;
         for (planeIndex = 0; planeIndex < numPlanes; planeIndex++) {
-            const float dot =
-                trace.normal[0] * planes[planeIndex][0] +
-                trace.normal[1] * planes[planeIndex][1] +
-                trace.normal[2] * planes[planeIndex][2];
+            /* Collision comparisons consume the live wide sum. Its grouping
+             * differs from the float-stored crease projections below. */
+            const WIDE_FLOAT dot =
+                ((WIDE_FLOAT)trace.normal[2] * planes[planeIndex][2] +
+                 (WIDE_FLOAT)trace.normal[0] * planes[planeIndex][0]) +
+                (WIDE_FLOAT)trace.normal[1] * planes[planeIndex][1];
 
             if (dot > VEH_SLIDE_RECOLLIDE_DOT) {
                 vehicleState->velocity[0] += trace.normal[0];
@@ -6292,10 +6318,10 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
         for (planeIndex = 0; planeIndex < numPlanes; planeIndex++) {
             vec3_t newVelocity;
             vec3_t clippedEndVelocity;
-            const float into =
-                vehicleState->velocity[0] * planes[planeIndex][0] +
-                vehicleState->velocity[1] * planes[planeIndex][1] +
-                vehicleState->velocity[2] * planes[planeIndex][2];
+            const WIDE_FLOAT into =
+                ((WIDE_FLOAT)vehicleState->velocity[0] * planes[planeIndex][0] +
+                 (WIDE_FLOAT)vehicleState->velocity[2] * planes[planeIndex][2]) +
+                (WIDE_FLOAT)vehicleState->velocity[1] * planes[planeIndex][1];
 
             if (into >= VEH_SLIDE_CLIP_EPSILON) {
                 continue;
@@ -6311,9 +6337,9 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
                     continue;
                 }
 
-                if (newVelocity[0] * planes[otherPlane][0] +
-                    newVelocity[1] * planes[otherPlane][1] +
-                    newVelocity[2] * planes[otherPlane][2] >=
+                if (((WIDE_FLOAT)newVelocity[0] * planes[otherPlane][0] +
+                     (WIDE_FLOAT)newVelocity[2] * planes[otherPlane][2]) +
+                    (WIDE_FLOAT)newVelocity[1] * planes[otherPlane][1] >=
                         VEH_SLIDE_CLIP_EPSILON) {
                     continue;
                 }
@@ -6324,9 +6350,9 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
 
                 /* 0x80a48..0x80a68 skips this arm only through an ordered
                  * dot >= 0 branch; an unordered dot enters the crease path. */
-                if (!(newVelocity[0] * planes[planeIndex][0] +
-                      newVelocity[1] * planes[planeIndex][1] +
-                      newVelocity[2] * planes[planeIndex][2] >= 0.0f)) {
+                if (!(((WIDE_FLOAT)newVelocity[2] * planes[planeIndex][2] +
+                       (WIDE_FLOAT)newVelocity[1] * planes[planeIndex][1]) +
+                      (WIDE_FLOAT)newVelocity[0] * planes[planeIndex][0] >= 0.0f)) {
                     vec3_t crease;
                     float projection;
 
@@ -6334,10 +6360,10 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
                                  crease);
                     VectorNormalize(crease);
 
-                    projection =
-                        crease[0] * vehicleState->velocity[0] +
-                        crease[1] * vehicleState->velocity[1] +
-                        crease[2] * vehicleState->velocity[2];
+                    projection = coduo_round_f32(
+                        ((WIDE_FLOAT)crease[0] * vehicleState->velocity[0] +
+                         (WIDE_FLOAT)crease[1] * vehicleState->velocity[1]) +
+                        (WIDE_FLOAT)crease[2] * vehicleState->velocity[2]);
                     newVelocity[0] = crease[0] * projection;
                     newVelocity[1] = crease[1] * projection;
                     newVelocity[2] = crease[2] * projection;
@@ -6346,10 +6372,10 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
                                  crease);
                     VectorNormalize(crease);
 
-                    projection =
-                        crease[0] * endVelocity[0] +
-                        crease[1] * endVelocity[1] +
-                        crease[2] * endVelocity[2];
+                    projection = coduo_round_f32(
+                        ((WIDE_FLOAT)crease[0] * endVelocity[0] +
+                         (WIDE_FLOAT)crease[1] * endVelocity[1]) +
+                        (WIDE_FLOAT)crease[2] * endVelocity[2]);
                     clippedEndVelocity[0] = crease[0] * projection;
                     clippedEndVelocity[1] = crease[1] * projection;
                     clippedEndVelocity[2] = crease[2] * projection;
@@ -6363,9 +6389,9 @@ qboolean VEH_SlideMove(gentity_t *ent, qboolean gravity, int *touchEnts,
 
                         /* 0x80c71..0x80c8d clears velocity unless an
                          * ordered dot >= epsilon branch succeeds. */
-                        if (!(newVelocity[0] * planes[thirdPlane][0] +
-                              newVelocity[1] * planes[thirdPlane][1] +
-                              newVelocity[2] * planes[thirdPlane][2] >=
+                        if (!(((WIDE_FLOAT)newVelocity[2] * planes[thirdPlane][2] +
+                               (WIDE_FLOAT)newVelocity[0] * planes[thirdPlane][0]) +
+                              (WIDE_FLOAT)newVelocity[1] * planes[thirdPlane][1] >=
                                   VEH_SLIDE_CLIP_EPSILON)) {
                             game_compat_veh_clear_vehicle_velocity(vehicleState);
                             return qtrue;
@@ -6540,11 +6566,11 @@ void VEH_AirMove(gentity_t *ent)
 }
 
 /* ------------------------------------------------------------------ */
-/*  0x81331  VEH_UpdateSuspension                                     */
+/*  0x81331  VEH_GroundPlant                                     */
 /* ------------------------------------------------------------------ */
 
 /* VERIFIED_DECOMPILER(0x81331, 91331_FUN_00091331.c, VERIFY-VEHICLE-PHYSICS-MOVE-2026-06-17): DATAFLOW_VERIFIED */
-void VEH_UpdateSuspension(gentity_t *ent, qboolean livePhysicsPass)
+void VEH_GroundPlant(gentity_t *ent, qboolean livePhysicsPass)
 {
     vehicle_state_t *vehicleState = (vehicle_state_t *)ent->vehicle;
     const vehicleInfo_t *vehicleInfo = game_compat_veh_get_vehicle_info(vehicleState->typeIndex);
@@ -6727,11 +6753,11 @@ void VEH_UpdateSuspension(gentity_t *ent, qboolean livePhysicsPass)
     AxisToAngles((const vec_t (*)[3])axis.axis, targetAngles);
 
     vehicleState->viewClampTargetAngles[0] =
-        VEH_LerpAngle(targetAngles[0],
+        VEH_TrackAngle(targetAngles[0],
                                 vehicleState->previousAngles[0],
                                 VEH_SUSPENSION_ANGLE_RATE);
     vehicleState->viewClampTargetAngles[2] =
-        VEH_LerpAngle(targetAngles[2],
+        VEH_TrackAngle(targetAngles[2],
                                 vehicleState->previousAngles[2],
                                 VEH_SUSPENSION_ANGLE_RATE);
 
@@ -7140,14 +7166,14 @@ void VEH_PlayerCollision(gentity_t *vehicle, gentity_t *player)
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: VERIFY-VEHICLE-PATH-TAIL-2026-06-17 reviewed helper extracted from VEH_VerifyPosition; no standalone original body. */
-static long double game_compat_veh_dot3(const vec3_t a, const vec3_t b)
+static WIDE_FLOAT game_compat_veh_dot3(const vec3_t a, const vec3_t b)
 {
     /* long double return: the original keeps these dot products on the
      * 80-bit x87 stack (never rounded to float) through every consuming
      * compare and multiply; mirrors the engine DotProduct idiom. */
-    return ((long double)a[0] * (long double)b[0]) +
-           ((long double)a[1] * (long double)b[1]) +
-           ((long double)a[2] * (long double)b[2]);
+    return ((WIDE_FLOAT)a[0] * (WIDE_FLOAT)b[0]) +
+           ((WIDE_FLOAT)a[1] * (WIDE_FLOAT)b[1]) +
+           ((WIDE_FLOAT)a[2] * (WIDE_FLOAT)b[2]);
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: maintained source helper; no standalone original body. */
@@ -7914,9 +7940,9 @@ void VEH_UpdateAim(gentity_t *ent)
     angleDelta[0] = fabsf(angleDelta[0]);
     angleDelta[1] = fabsf(angleDelta[1]);
 
-    desiredPitch = VEH_TrackAngle(localAimAngles[0], currentAngles[0],
+    desiredPitch = VEH_LerpAngle(localAimAngles[0], currentAngles[0],
                                   vehicleInfo->primaryTurnRate);
-    desiredYaw = VEH_TrackAngle(localAimAngles[1], currentAngles[1],
+    desiredYaw = VEH_LerpAngle(localAimAngles[1], currentAngles[1],
                                 vehicleInfo->primaryTurnRate);
 
     clampedPitch = game_compat_veh_clamp_float_symmetric(
@@ -7994,9 +8020,9 @@ void VEH_UpdateGunnerAim(gentity_t *ent)
     angleDelta[0] = fabsf(angleDelta[0]);
     angleDelta[1] = fabsf(angleDelta[1]);
 
-    desiredPitch = VEH_TrackAngle(localAimAngles[0], currentAngles[0],
+    desiredPitch = VEH_LerpAngle(localAimAngles[0], currentAngles[0],
                                   vehicleInfo->gunnerTurnRate);
-    desiredYaw = VEH_TrackAngle(localAimAngles[1], currentAngles[1],
+    desiredYaw = VEH_LerpAngle(localAimAngles[1], currentAngles[1],
                                 vehicleInfo->gunnerTurnRate);
 
     clampedPitch = game_compat_veh_clamp_float_symmetric(
@@ -9302,7 +9328,7 @@ void VEH_UpdatePath(gentity_t *ent)
             targetSpeed = vehicleState->viewState[3];
         }
 
-        /* 0x88634..0x886e8: inline approach-step, NOT the VEH_TrackValue
+        /* 0x88634..0x886e8: inline approach-step, NOT the VEH_LerpValue
          * (0x7c525) algorithm -- no epsilon and no fabs; the overshoot is
          * clamped back to the target after the step, and the rate*frame
          * product stays in the 80-bit chain of each step. */
@@ -9365,15 +9391,15 @@ void VEH_UpdatePath(gentity_t *ent)
     }
 
     vehicleState->viewClampTargetAngles[0] =
-        VEH_LerpAngle(vehicleState->viewClampTargetAngles[0],
+        VEH_TrackAngle(vehicleState->viewClampTargetAngles[0],
                                 vehicleState->previousAngles[0],
                                 VEH_PATH_ANGLE_SMOOTH_PITCH);
     vehicleState->viewClampTargetAngles[1] =
-        VEH_LerpAngle(vehicleState->viewClampTargetAngles[1],
+        VEH_TrackAngle(vehicleState->viewClampTargetAngles[1],
                                 vehicleState->previousAngles[1],
                                 VEH_PATH_ANGLE_SMOOTH_YAW);
     vehicleState->viewClampTargetAngles[2] =
-        VEH_LerpAngle(vehicleState->viewClampTargetAngles[2],
+        VEH_TrackAngle(vehicleState->viewClampTargetAngles[2],
                                 vehicleState->previousAngles[2],
                                 VEH_PATH_ANGLE_SMOOTH_PITCH);
 

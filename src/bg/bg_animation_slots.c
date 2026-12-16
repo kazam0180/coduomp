@@ -131,11 +131,13 @@ static float bg_compat_initial_loop_time(const clientInfo_t *ci, int duration)
 {
     /* 0x1d15e..0x1d17a: one 80-bit x87 chain with a single float rounding at
      * the phase store; separate framePhase/cyclePhase temporaries would round
-     * three times. All operands feed the chain via fild (int->80, exact). */
-    const double phase =
-        (double)(bg_compat_animation_time() % duration) / duration +
-        (double)ci->clientNum * 0.36f;
-    const int32_t phaseInteger = coduo_fp_to_i32_extended((long double)phase);
+     * three times. All operands feed the chain via fild (int->80, exact).
+     * Windows game 0x20003d15..0x20003d3b keeps the quotient, sum and
+     * fractional difference live until the float store. */
+    const WIDE_FLOAT phase =
+        (WIDE_FLOAT)(bg_compat_animation_time() % duration) / duration +
+        (WIDE_FLOAT)ci->clientNum * 0.36f;
+    const int32_t phaseInteger = coduo_fp_to_i32_extended((WIDE_FLOAT)phase);
     return (float)(phase - phaseInteger);
 }
 
@@ -167,6 +169,7 @@ void BG_SetNewAnimation(clientInfo_t *ci, bg_anim_slot_t *slot,
     const uint32_t oldAnimationWord = slot->animationWord;
     const qboolean isLegsSlot = bg_compat_anim_slot_is_legs(ci, slot);
     const uint32_t animationIndex = animationWord & ~ANIM_TOGGLEBIT;
+    bg_static_animation_t *currentAnimation = NULL;
     float startTime = 0.0f;
 
     slot->animationWord = animationWord;
@@ -183,10 +186,9 @@ void BG_SetNewAnimation(clientInfo_t *ci, bg_anim_slot_t *slot,
         bg_compat_set_slot_animation(slot, NULL);
         slot->blendTime = BG_ANIM_NO_ANIMATION_BLEND_TIME_MS;
     } else {
-        bg_static_animation_t *newAnimation = &bgAnimStaticTable->entries[animationIndex];
-
-        bg_compat_set_slot_animation(slot, newAnimation);
-        slot->blendTime = newAnimation->blendTime;
+        currentAnimation = &bgAnimStaticTable->entries[animationIndex];
+        bg_compat_set_slot_animation(slot, currentAnimation);
+        slot->blendTime = currentAnimation->blendTime;
 
         if (isLegsSlot && bg_compat_animation_stance_changed(
                               ci, oldAnimationWord, animationIndex)) {
@@ -199,8 +201,6 @@ void BG_SetNewAnimation(clientInfo_t *ci, bg_anim_slot_t *slot,
         slot->blendTime = 0;
     } else {
         int minimumBlendTime = -1;
-
-        bg_static_animation_t *currentAnimation = bg_compat_slot_animation(slot);
 
         if (currentAnimation == NULL || slot->blendTime < 1) {
             if (currentAnimation == NULL || currentAnimation->moveSpeed == 0) {
@@ -223,8 +223,6 @@ void BG_SetNewAnimation(clientInfo_t *ci, bg_anim_slot_t *slot,
             slot->blendTime = minimumBlendTime;
         }
     }
-
-    bg_static_animation_t *currentAnimation = bg_compat_slot_animation(slot);
 
     if (currentAnimation != NULL && currentAnimation->moveSpeed != 0) {
         const uint32_t newAnim =
@@ -303,8 +301,6 @@ void BG_SetNewAnimation(clientInfo_t *ci, bg_anim_slot_t *slot,
 
     const uint32_t newAnim =
         bg_compat_anim_slot_xanim(animTreeIndex, animationWord);
-
-    currentAnimation = bg_compat_slot_animation(slot);
 
     if ((currentAnimation->flags & BG_ANIM_ENTRY_DEATH) == 0) {
         const qboolean setStartTime =

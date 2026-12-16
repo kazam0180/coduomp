@@ -7,7 +7,7 @@
 // symbol is `qboolean PM_Weapon_FinishRechamber(void)` (items.c / pmove) and
 // was matched only by byte size (win 0x5d == server 0x5d), which the naming
 // rules forbid. This function instead returns a scalar in ST0, reads the client
-// game clock cg_time, and time-lerps a scalar property from a start value toward
+// game clock cg.time, and time-lerps a scalar property from a start value toward
 // a target value. Its callers (FUN_300299e0, FUN_3002a1d0, FUN_3002a000) pair it
 // with a sibling at 0x30029980 to produce UI item X/Y coordinates and colors, so
 // it is a UI menu-item animated-scalar helper, not weapon/pmove code.
@@ -24,16 +24,16 @@
  * coordinate path.  A nonzero integer is converted with signed FILD; zero means
  * use the descriptor's float default at +0x28. */
 // Source RVA: 0x30029900
-long double CG_HudElemShaderDimension(int32_t value, const cgAlignedDrawItem *item)
+WIDE_FLOAT CG_HudElemShaderDimension(int32_t value, const cgAlignedDrawItem *item)
 {
     /* Both exits return the live x87 value directly; neither has an m64 store.
      * Use the established raw-ST0 carrier so a native caller does not introduce
      * a double rounding that is absent at 0x3002990c/0x30029914. */
-    return value != 0 ? (long double)value : (long double)item->fontHeight;
+    return value != 0 ? (WIDE_FLOAT)value : (WIDE_FLOAT)item->fontHeight;
 }
 
 // Source RVA: 0x30029920
-long double CG_HudElemShaderWidth(const hudElem_t *elem,
+WIDE_FLOAT CG_HudElemShaderWidth(const hudElem_t *elem,
                               const cgAlignedDrawItem *item)
 {
     /*
@@ -41,9 +41,9 @@ long double CG_HudElemShaderWidth(const hudElem_t *elem,
      * the signed int exactly (FILD); otherwise use base->baseValue.
      * This is the animation's end value.
      */
-    long double endValue;
+    WIDE_FLOAT endValue;
     if (elem->width != 0) {
-        endValue = (long double)elem->width;
+        endValue = (WIDE_FLOAT)elem->width;
     } else {
         endValue = item->fontHeight;
     }
@@ -58,11 +58,10 @@ long double CG_HudElemShaderWidth(const hudElem_t *elem,
     }
 
     /*
-     * 0x30029940..0x3002994f: elapsed = cg_time - anim->startTime (signed).
+     * 0x30029940..0x3002994f: elapsed = cg.time - anim->startTime (signed).
      * If elapsed >= duration the animation has completed: return the end value.
      */
-    int32_t elapsed = coduo_int32_from_bits((uint32_t)cg_time -
-                                      (uint32_t)elem->scaleStartTime);
+    int32_t elapsed = coduo_wrap_sub_i32(cg.time, elem->scaleStartTime);
     if (elapsed >= duration) {
         return endValue;
     }
@@ -71,9 +70,9 @@ long double CG_HudElemShaderWidth(const hudElem_t *elem,
      * 0x30029951..0x30029960: startValue = anim->startValue. If nonzero, convert
      * the signed int exactly; otherwise use base->baseValue.
      */
-    long double startValue;
+    WIDE_FLOAT startValue;
     if (elem->scaleFromWidth != 0) {
-        startValue = (long double)elem->scaleFromWidth;
+        startValue = (WIDE_FLOAT)elem->scaleFromWidth;
     } else {
         startValue = item->fontHeight;
     }
@@ -91,7 +90,7 @@ long double CG_HudElemShaderWidth(const hudElem_t *elem,
      * / FADDP) evaluates startValue + (endValue - startValue) * fraction with
      * that subtraction done before the multiply, leaving the result in ST0.
      */
-    const long double fraction =
-        (1.0f / (long double)duration) * (long double)elapsed;
+    const WIDE_FLOAT fraction =
+        (1.0f / (WIDE_FLOAT)duration) * (WIDE_FLOAT)elapsed;
     return startValue + (endValue - startValue) * fraction;
 }

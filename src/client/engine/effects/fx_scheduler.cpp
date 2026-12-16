@@ -181,15 +181,6 @@ int32_t CFxScheduler::ParseEffect(const char *name, CGPGroup *parser)
             continue;
         }
 
-        /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
-        if (effectTemplate->primitiveCount >=
-            FX_EFFECT_TEMPLATE_PRIMITIVE_CAPACITY) {
-            SFxHelper_Print(
-                "^1FxScheduler:  Error--too many primitives in an effect\n");
-            parseFailed = qtrue;
-            break;
-        }
-
         CPrimitiveTemplate *primitiveTemplate = new CPrimitiveTemplate;
         /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
         if (primitiveTemplate == nullptr) {
@@ -205,6 +196,10 @@ int32_t CFxScheduler::ParseEffect(const char *name, CGPGroup *parser)
             parseFailed = qtrue;
             break;
         }
+        /* A primitive beyond the effect capacity is still parsed, so its media
+         * and nested effects are registered; AddPrimitiveToEffect then reports
+         * and releases it, and the effect keeps its first
+         * FX_EFFECT_TEMPLATE_PRIMITIVE_CAPACITY primitives. */
         AddPrimitiveToEffect(effectTemplate, primitiveTemplate);
     }
 
@@ -426,22 +421,20 @@ qboolean CFxScheduler_CopyEffectTemplate(
  * Scheduled records are always released.  When template cleanup is requested,
  * effect zero and preserveEffectId are retained; every other active template
  * is destroyed, and the name map is rebuilt with only the preserved entry. */
-void CFxScheduler_Clean(cfx_scheduler_t *scheduler,
-                        qboolean freeTemplates,
-                        int32_t preserveEffectId)
+void CFxScheduler::Clean(bool freeTemplates, int32_t preserveEffectId)
 {
-    auto scheduledIt = scheduler->scheduledEffects.begin();
-    while (scheduledIt != scheduler->scheduledEffects.end()) {
+    auto scheduledIt = scheduledEffects.begin();
+    while (scheduledIt != scheduledEffects.end()) {
         sfx_scheduled_effect_t *scheduledEffect = *scheduledIt;
         /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
-        scheduler->effectTemplates[scheduledEffect->effectId]
+        effectTemplates[scheduledEffect->effectId]
             .primitives[scheduledEffect->primitiveIndex]
             ->coduomp_retire_pending_spawn();
         delete scheduledEffect;
-        scheduledIt = scheduler->scheduledEffects.erase(scheduledIt);
+        scheduledIt = scheduledEffects.erase(scheduledIt);
     }
 
-    if (freeTemplates == qfalse) {
+    if (!freeTemplates) {
         return;
     }
 
@@ -453,7 +446,7 @@ void CFxScheduler_Clean(cfx_scheduler_t *scheduler,
         }
 
         sfx_effect_template_t *effectTemplate =
-            &scheduler->effectTemplates[effectId];
+            &effectTemplates[effectId];
         if (effectTemplate->active != 0) {
             for (int32_t primitiveIndex = 0;
                  primitiveIndex < effectTemplate->primitiveCount;
@@ -465,19 +458,19 @@ void CFxScheduler_Clean(cfx_scheduler_t *scheduler,
     }
 
     if (preserveEffectId == 0) {
-        scheduler->effectIdsByName.clear();
+        effectIdsByName.clear();
         return;
     }
 
     std::string preservedName;
-    for (const auto &entry : scheduler->effectIdsByName) {
+    for (const auto &entry : effectIdsByName) {
         if (entry.second == preserveEffectId) {
             preservedName = entry.first;
             break;
         }
     }
-    scheduler->effectIdsByName.clear();
-    scheduler->effectIdsByName[preservedName] = preserveEffectId;
+    effectIdsByName.clear();
+    effectIdsByName[preservedName] = preserveEffectId;
 }
 
 /* Source: CoDUOMP.exe 0x004a75f0..0x004a7654.  Windows-only scheduler member;

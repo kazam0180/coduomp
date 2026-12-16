@@ -32,7 +32,7 @@ void Com_DPrintf(const char *format, ...);
  * below retain the only result-affecting platform differences in this cluster.
  */
 
-void CM_InitWorldSector(void)
+void CM_ClearWorld(void)
 {
     CM_ModelBounds(CM_InlineModel(CM_WORLD_MODEL),
                    cm_worldMins, cm_worldMaxs);
@@ -47,14 +47,14 @@ void CM_InitWorldSector(void)
     cm_worldSectorPool[SERVER_WORLD_SECTOR_POOL_COUNT - 1].parent = NULL;
 
     /* Windows compares both unspilled x87 subtractions. */
-    const long double widthX =
-        (long double)cm_worldMaxs[0] - (long double)cm_worldMins[0];
-    const long double widthY =
-        (long double)cm_worldMaxs[1] - (long double)cm_worldMins[1];
+    const WIDE_FLOAT widthX =
+        (WIDE_FLOAT)cm_worldMaxs[0] - (WIDE_FLOAT)cm_worldMins[0];
+    const WIDE_FLOAT widthY =
+        (WIDE_FLOAT)cm_worldMaxs[1] - (WIDE_FLOAT)cm_worldMins[1];
     cm_worldSectorRoot.axis = widthX <= widthY ? 1 : 0;
     cm_worldSectorRoot.dist = (float)(
-        ((long double)cm_worldMins[cm_worldSectorRoot.axis] +
-         (long double)cm_worldMaxs[cm_worldSectorRoot.axis]) * 0.5L);
+        ((WIDE_FLOAT)cm_worldMins[cm_worldSectorRoot.axis] +
+         (WIDE_FLOAT)cm_worldMaxs[cm_worldSectorRoot.axis]) * 0.5L);
     cm_worldSectorRoot.children[0] = &cm_nullWorldSector;
     cm_worldSectorRoot.children[1] = &cm_nullWorldSector;
 }
@@ -70,11 +70,11 @@ worldSector_t *CM_AllocWorldSector(const vec2_t mins, const vec2_t maxs)
     }
 
     /* Windows keeps the X subtraction live while storing both array lanes. */
-    const long double liveSizeX =
-        (long double)maxs[0] - (long double)mins[0];
+    const WIDE_FLOAT liveSizeX =
+        (WIDE_FLOAT)maxs[0] - (WIDE_FLOAT)mins[0];
     sizes[0] = (float)liveSizeX;
-    sizes[1] = (float)((long double)maxs[1] - (long double)mins[1]);
-    axis = liveSizeX <= (long double)sizes[1] ? 1 : 0;
+    sizes[1] = (float)((WIDE_FLOAT)maxs[1] - (WIDE_FLOAT)mins[1]);
+    axis = liveSizeX <= (WIDE_FLOAT)sizes[1] ? 1 : 0;
 
     if (sizes[axis] <= (float)CM_WORLD_SECTOR_MIN_SPLIT_SIZE) {
         return NULL;
@@ -83,13 +83,13 @@ worldSector_t *CM_AllocWorldSector(const vec2_t mins, const vec2_t maxs)
     cm_freeWorldSectors = sector->parent;
     sector->axis = axis;
     sector->dist = (float)(
-        ((long double)mins[axis] + (long double)maxs[axis]) * 0.5L);
+        ((WIDE_FLOAT)mins[axis] + (WIDE_FLOAT)maxs[axis]) * 0.5L);
     sector->children[0] = &cm_nullWorldSector;
     sector->children[1] = &cm_nullWorldSector;
     return sector;
 }
 
-void CM_RebucketWorldSectorLinks(worldSector_t *sector,
+void CM_SortNode(worldSector_t *sector,
                                  const vec2_t sectorMins,
                                  const vec2_t sectorMaxs)
 {
@@ -194,7 +194,7 @@ void CM_RebucketWorldSectorLinks(worldSector_t *sector,
 }
 
 /* CoDUOMP.exe 0x0042a660; coduo_lnxded 0x0805d9df. */
-void SV_UnlinkEntityFromWorldSector(svEntity_t *serverEntity)
+void CM_UnlinkEntity(svEntity_t *serverEntity)
 {
     worldSector_t *sector = serverEntity->worldSector;
 
@@ -251,7 +251,7 @@ void SV_UnlinkEntityFromWorldSector(svEntity_t *serverEntity)
 }
 
 /* CoDUOMP.exe 0x0042a930; coduo_lnxded 0x0805de1a. */
-void SV_LinkEntityToWorldSector(svEntity_t *serverEntity,
+void CM_LinkEntity(svEntity_t *serverEntity,
                                 const vec2_t mins, const vec2_t maxs)
 {
     const int32_t contentsMask =
@@ -311,12 +311,12 @@ void SV_LinkEntityToWorldSector(svEntity_t *serverEntity,
                 serverEntity->linkMins[1] = mins[1];
                 serverEntity->linkMaxs[0] = maxs[0];
                 serverEntity->linkMaxs[1] = maxs[1];
-                CM_RebucketWorldSectorLinks(
+                CM_SortNode(
                     sector, sectorMins, sectorMaxs);
                 return;
             }
 
-            SV_UnlinkEntityFromWorldSector(serverEntity);
+            CM_UnlinkEntity(serverEntity);
             continue;
         }
 
@@ -329,7 +329,7 @@ void SV_LinkEntityToWorldSector(svEntity_t *serverEntity,
         serverEntity->linkMins[1] = mins[1];
         serverEntity->linkMaxs[0] = maxs[0];
         serverEntity->linkMaxs[1] = maxs[1];
-        CM_RebucketWorldSectorLinks(sector, sectorMins, sectorMaxs);
+        CM_SortNode(sector, sectorMins, sectorMaxs);
         return;
     }
 }
@@ -338,16 +338,16 @@ qboolean CM_IsBigStaticModel(const vec3_t mins, const vec3_t maxs)
 {
     /* CoDUOMP.exe 0x004c57b0 and the inlined copy at 0x0042aaa0 test Z,
      * Y, then X.  Unordered extents follow the large-model path. */
-    if ((long double)maxs[2] - (long double)mins[2] <
-        (long double)CM_BIG_STATIC_MODEL_MIN_VERTICAL_EXTENT) {
+    if ((WIDE_FLOAT)maxs[2] - (WIDE_FLOAT)mins[2] <
+        (WIDE_FLOAT)CM_BIG_STATIC_MODEL_MIN_VERTICAL_EXTENT) {
         return qfalse;
     }
-    if ((long double)maxs[1] - (long double)mins[1] <
-        (long double)CM_BIG_STATIC_MODEL_MIN_HORIZONTAL_EXTENT) {
+    if ((WIDE_FLOAT)maxs[1] - (WIDE_FLOAT)mins[1] <
+        (WIDE_FLOAT)CM_BIG_STATIC_MODEL_MIN_HORIZONTAL_EXTENT) {
         return qfalse;
     }
-    if ((long double)maxs[0] - (long double)mins[0] <
-        (long double)CM_BIG_STATIC_MODEL_MIN_HORIZONTAL_EXTENT) {
+    if ((WIDE_FLOAT)maxs[0] - (WIDE_FLOAT)mins[0] <
+        (WIDE_FLOAT)CM_BIG_STATIC_MODEL_MIN_HORIZONTAL_EXTENT) {
         return qfalse;
     }
     return qtrue;
@@ -393,7 +393,7 @@ void CM_LinkStaticModel(worldSectorAreaLink_t *areaLink)
 
     areaLink->nextInWorldSector = sector->staticModelLinkHead;
     sector->staticModelLinkHead = areaLink;
-    CM_RebucketWorldSectorLinks(sector, sectorMins, sectorMaxs);
+    CM_SortNode(sector, sectorMins, sectorMaxs);
 }
 
 void CM_AreaEntities_r(worldSector_t *sector, cmAreaEntitiesWork_t *work)
@@ -446,7 +446,10 @@ int32_t CM_AreaEntities(const vec3_t mins, const vec3_t maxs,
                         int32_t *entityList, int32_t maxEntityCount,
                         int32_t contentsMask)
 {
-    /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
+    /* NOT_FROM_ORIGINAL_SOURCE: the original walker stops only when its count
+     * equals the capacity, so a zero or negative capacity from a module call
+     * would write every qualifying entity. Such a query returns no entities;
+     * positive capacities behave as before. */
     if (entityList == NULL || maxEntityCount <= 0) {
         return 0;
     }

@@ -15,10 +15,10 @@ void Com_Restart(void);
 
 /* NOT_FROM_ORIGINAL_SOURCE: target adapter for the Windows client-owned map
  * transition calls embedded in SV_SpawnServer at 0x0045fb71..0x0045fb9e
- * (CL_SetupForNewServerMap call, then CL_ShutdownAll's body inlined). */
+ * (CL_MapLoading call, then CL_ShutdownAll's body inlined). */
 void server_compat_begin_map_load(void)
 {
-    CL_SetupForNewServerMap();
+    CL_MapLoading();
     CL_ShutdownAll();
 }
 
@@ -63,7 +63,8 @@ int32_t server_compat_generate_checksum_feed(void)
  * initialization and common-engine restart sequence. */
 void server_compat_initialize_new_server_pools(void)
 {
-    Com_InitDObj();
+    /* CoDUOMP.exe 0x0045fd80/0x0045fda6: Com_Restart alone, which
+     * initializes the DObj pools itself. */
     Com_Restart();
 }
 
@@ -71,8 +72,8 @@ void server_compat_initialize_new_server_pools(void)
  * pool resets. */
 void server_compat_initialize_restart_pools(void)
 {
+    /* CoDUOMP.exe 0x0045fdb5..0x0045feca inlines only Com_InitDObj. */
     Com_InitDObj();
-    DObjInit();
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: target adapter preserving the signed-byte input

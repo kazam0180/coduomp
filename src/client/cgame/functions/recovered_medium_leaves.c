@@ -15,7 +15,7 @@ void CG_FreeLocalEntity(localEntity_t *le) /* 0x3002aa30 */
     localEntity_t *freeHead;
 
     if (le->prev == NULL) {
-        Com_ErrorMessage("CG_FreeLocalEntity: not active");
+        CG_Error("CG_FreeLocalEntity: not active");
     }
 
     /* Preserve the target's individual loads and their order.  In particular,
@@ -40,10 +40,10 @@ void CG_LoadingString(const char *text) /* 0x3002a4e0 */
 {
     /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
     if (text == NULL) {
-        cg_loadingScratch[0] = '\0';
+        cg.infoScreenText[0] = '\0';
     } else {
-        strncpy(cg_loadingScratch, text, sizeof(cg_loadingScratch) - 1);
-        cg_loadingScratch[sizeof(cg_loadingScratch) - 1] = '\0';
+        strncpy(cg.infoScreenText, text, sizeof(cg.infoScreenText) - 1);
+        cg.infoScreenText[sizeof(cg.infoScreenText) - 1] = '\0';
     }
     if (text != NULL && text[0] != '\0') {
         /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered client-module boundary input and state before use. */
@@ -52,38 +52,40 @@ void CG_LoadingString(const char *text) /* 0x3002a4e0 */
     cgame_syscall(CG_UPDATE_SCREEN);
 }
 
-void VectorLerp(const vec3_t from, const vec3_t to, float fraction,
+void CG_FlameLerpVec(const vec3_t from, const vec3_t to, float fraction,
                 vec3_t out) /* 0x30023b20 */
 {
     /* 0x30023b20: inverse stays unrounded in st(0) across the three
      * multiplies (FLD ST0 copies, no float store); each inverse*from[k]
      * is STORED to out[k] (rounds to float) and then reloaded by the
-     * fraction*to[k] add -- two roundings per component, in this order. */
-    long double inverse = 1.0f - fraction;
-    out[0] = inverse * from[0];
-    out[1] = inverse * from[1];
-    out[2] = inverse * from[2];
-    out[0] += fraction * to[0];
-    out[1] += fraction * to[1];
-    out[2] += fraction * to[2];
+     * fraction*to[k] add -- two roundings per component, in this order.
+     * 0x30023b20..0x30023b26: 1.0f - fraction is itself unrounded, and each
+     * fraction*to[k] product feeds its FADD without a store (0x30023b3e..0x30023b5f). */
+    WIDE_FLOAT inverse = 1.0L - (WIDE_FLOAT)fraction;
+    out[0] = (float)(inverse * from[0]);
+    out[1] = (float)(inverse * from[1]);
+    out[2] = (float)(inverse * from[2]);
+    out[0] = (float)((WIDE_FLOAT)fraction * to[0] + out[0]);
+    out[1] = (float)((WIDE_FLOAT)fraction * to[1] + out[1]);
+    out[2] = (float)((WIDE_FLOAT)fraction * to[2] + out[2]);
 }
 
 qboolean CG_CheckDrawScoreboardLine(int32_t *line, float y,
                                      float height) /* 0x30036ed0 */
 {
-    if (cg_scoreboardOverflowed != 0) {
+    if (cg.scoreboardOverflowed != 0) {
         return qfalse;
     }
-    if (*line < cg_scoreboardScrollPos) {
+    if (*line < cg.scoreboardScrollPos) {
         *line = coduo_int32_from_bits((uint32_t)*line + 1u);
         return qfalse;
     }
-    long double bottom = (long double)y + (long double)height;
+    WIDE_FLOAT bottom = (WIDE_FLOAT)y + (WIDE_FLOAT)height;
     /* TEST AH,0x41 takes the draw path for ordered <= and unordered. */
     if (!(bottom > 432.0f)) {
         *line = coduo_int32_from_bits((uint32_t)*line + 1u);
         return qtrue;
     }
-    cg_scoreboardOverflowed = qtrue;
+    cg.scoreboardOverflowed = qtrue;
     return qfalse;
 }

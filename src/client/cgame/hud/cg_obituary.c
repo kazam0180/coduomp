@@ -94,7 +94,7 @@ void CG_Obituary(centity_t *self)
     }
 
     if (target < 0 || target >= CG_OBITUARY_MAX_CLIENTS) {
-        Com_ErrorMessage("CG_Obituary: target out of range");
+        CG_Error("CG_Obituary: target out of range");
     }
     uint32_t targetRowOffsetBits =
         (uint32_t)target * (uint32_t)sizeof(bgs.clientinfo[0]);
@@ -114,7 +114,7 @@ void CG_Obituary(centity_t *self)
     targetTeam = targetInfo->obituaryTeam;
     CG_DrawScoreboard_GetTeamColor(targetTeam, targetColor);
 
-    if (bgs.clientinfo[cg_clientNum].infoValid == 0) {
+    if (bgs.clientinfo[cg.clientNum].infoValid == 0) {
         return;
     }
 
@@ -130,10 +130,10 @@ void CG_Obituary(centity_t *self)
         team_t attackerColorTeam = attackerInfo->obituaryTeam;
         CG_DrawScoreboard_GetTeamColor(attackerColorTeam, attackerColor);
 
-        if (target == cg_snap->ps.psClientNum) {
-            Q_strncpyz(cg_fraggedByName, attackerName,
+        if (target == cg.snap->ps.psClientNum) {
+            Q_strncpyz(cg.killerName, attackerName,
                        CG_OBITUARY_NAME_SIZE);
-            cg_fraggedByName[CG_OBITUARY_NAME_SIZE - 1] = '\0';
+            cg.killerName[CG_OBITUARY_NAME_SIZE - 1] = '\0';
         }
     } else {
         attacker = CG_OBITUARY_WORLD_ATTACKER;
@@ -142,8 +142,8 @@ void CG_Obituary(centity_t *self)
 
     if (attacker == target) {
         attackerName[0] = '\0';
-    } else if (attacker == cg_snap->ps.psClientNum &&
-               (cg_snap->ps.playerStateFlags &
+    } else if (attacker == cg.snap->ps.psClientNum &&
+               (cg.snap->ps.playerStateFlags &
                 CG_OBITUARY_CENTERPRINT_SUPPRESS_FLAG) == 0) {
         const char *message;
         /* 0x30022567 reloads the attacker team after the name/color helpers,
@@ -165,13 +165,6 @@ void CG_Obituary(centity_t *self)
                                CG_OBITUARY_CENTERPRINT_PRIORITY);
     }
 
-    cgame_syscall(CG_DEATH_MESSAGE,
-                  (intptr_t)attackerName,
-                  (intptr_t)attackerColor,
-                  (intptr_t)targetName,
-                  (intptr_t)targetColor,
-                  (intptr_t)killIcon,
-                  CG_FloatBits(killIconScale),
-                  CG_FloatBits(CG_OBITUARY_ICON_SCALE),
-                  (intptr_t)iconColor);
+    trap_DeathMessage(attackerName, attackerColor, targetName, targetColor, killIcon, killIconScale,
+                      CG_OBITUARY_ICON_SCALE, iconColor);
 }

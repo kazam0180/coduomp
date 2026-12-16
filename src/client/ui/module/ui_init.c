@@ -41,10 +41,12 @@ void UI_Init(void)
         ui_displayContextStorage.context.glConfig.vidWidth * (1.0f / 640.0f);
     if (ui_displayContextStorage.context.glConfig.vidWidth * 480 >
         ui_displayContextStorage.context.glConfig.vidHeight * 640) {
-        ui_displayContextStorage.context.bias =
-            (ui_displayContextStorage.context.glConfig.vidWidth -
-             ui_displayContextStorage.context.glConfig.vidHeight *
-                 (4.0f / 3.0f)) * 0.5f;
+        /* 0x4000f97a..0x4000f98a: the aspect product and difference stay on
+         * the x87 stack until the bias store. */
+        ui_displayContextStorage.context.bias = (float)(
+            ((WIDE_FLOAT)ui_displayContextStorage.context.glConfig.vidWidth -
+             (WIDE_FLOAT)ui_displayContextStorage.context.glConfig.vidHeight *
+                 (4.0f / 3.0f)) * 0.5f);
     } else {
         ui_displayContextStorage.context.bias = 0.0f;
     }
@@ -156,7 +158,7 @@ void UI_Init(void)
         "ui_mp/assets/server_hardware_mac_listen", R_IMAGE_TRACK_UI);
     ui_punkbusterShader = trap_R_RegisterShaderNoMip(
         "ui_mp/assets/punkbusterlogo", R_IMAGE_TRACK_UI);
-    ui_compat_lan_load_cached_servers();
+    trap_LAN_LoadCachedServers();
 
     if (ui_serverSortKey != LAN_SERVER_SORT_PING) {
         ui_serverSortKey = LAN_SERVER_SORT_PING;

@@ -8,7 +8,7 @@
 // cg.frametime seconds plus an in-place trace-part begin/prep/flush pass,
 // processes weapon notetracks, offsets the entity origin by the cg_gunX/Y/Z
 // cvars along the refdef view axes, optionally submits it to the scene, commits
-// the placement to cg_specialTagPlacement, publishes the tag_brass bone's world
+// the placement to cg.specialTagPlacement, publishes the tag_brass bone's world
 // position to cg_brassEffectOrigin, and (for an actively-firing GAS weapon)
 // emits flame chunks from the tag_flash bone's world position. The tail
 // consumes the centity's weapon-fire effect latch and plays the muzzle-flash
@@ -57,8 +57,8 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
     /* 30045cc3..30045cee: localFirstPerson = snapshot first-person view flags
      * set AND this centity is the snapshot's own client. */
     qboolean localFirstPerson =
-        (cg_snap->ps.playerStateFlags & PSF_PLAYER_ENTITY_MASK) != 0 &&
-        cent->currentState.number == cg_snap->ps.psClientNum;
+        (cg.snap->ps.playerStateFlags & PSF_PLAYER_ENTITY_MASK) != 0 &&
+        cent->currentState.number == cg.snap->ps.psClientNum;
     /* 30045cee: EDI = cent->currentState.weapon (+0xcc). */
     int32_t weaponIndex = cent->currentState.weapon;
     weaponInfo_t *weapon;
@@ -67,7 +67,7 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
 
     /* 30045cf6..30045d0e: with a playerState, a nonzero screen/view transition
      * gate skips everything. */
-    if (ps != NULL && g_cgScreenReadyState != 0) {
+    if (ps != NULL && cg.screenReadyState != 0) {
         return;
     }
 
@@ -123,8 +123,8 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
         weaponEntity.lightingOrigin[0] = ps->psOrigin[0];
         weaponEntity.lightingOrigin[1] = ps->psOrigin[1];
         weaponEntity.lightingOrigin[2] = (float)(
-            (long double)ps->psOrigin[2] +
-            (long double)ps->viewHeightCurrent);
+            (WIDE_FLOAT)ps->psOrigin[2] +
+            (WIDE_FLOAT)ps->viewHeightCurrent);
         /* 30045e65: reType = 1; 30045e70: renderfx = 0x8c (whole-field write). */
         weaponEntity.reType = RT_MODEL;
         weaponEntity.renderfx = RF_LIGHTING_ORIGIN | RF_DEPTHHACK | RF_FIRST_PERSON;
@@ -138,12 +138,10 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
          * temporary, reload, then FMUL 0.001f (.rdata 0x3007bd94 = 0x3a83126f);
          * trap(0x98, viewDObjSelf, float bits) advances the view DObj animation. */
         {
-            float frameTime = (float)(long double)cg_frametime;
+            float frameTime = (float)(WIDE_FLOAT)cg.frametime;
             float dtSeconds = (float)(
-                (long double)frameTime * (long double)0.001f);
-            cgame_syscall(CG_DOBJ_ADVANCE_SERVER_TIME,
-                          (intptr_t)registered->viewDObjSelf,
-                          CG_FloatBits(dtSeconds));
+                (WIDE_FLOAT)frameTime * (WIDE_FLOAT)0.001f);
+            trap_DObjAdvanceServerTime(registered->viewDObjSelf, dtSeconds);
         }
 
         /* 30045eb5..30045f14: calculate every view-weapon DObj bone using a
@@ -189,9 +187,9 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
              * Each product stays wide through its origin addition; the three
              * coordinate stores preserve the rounding between axis terms. */
             for (i = 0; i < 3; ++i) {
-                weaponEntity.origin[i] = (float)((long double)forward * cg_refdef.viewaxis[0][i] + weaponEntity.origin[i]);
-                weaponEntity.origin[i] = (float)((long double)cg_refdef.viewaxis[1][i] * cg_gunY_vmCvar.value + weaponEntity.origin[i]);
-                weaponEntity.origin[i] = (float)((long double)cg_refdef.viewaxis[2][i] * cg_gunZ_vmCvar.value + weaponEntity.origin[i]);
+                weaponEntity.origin[i] = (float)((WIDE_FLOAT)forward * cg.refdef.viewaxis[0][i] + weaponEntity.origin[i]);
+                weaponEntity.origin[i] = (float)((WIDE_FLOAT)cg.refdef.viewaxis[1][i] * cg_gunY_vmCvar.value + weaponEntity.origin[i]);
+                weaponEntity.origin[i] = (float)((WIDE_FLOAT)cg.refdef.viewaxis[2][i] * cg_gunZ_vmCvar.value + weaponEntity.origin[i]);
             }
         }
 
@@ -202,12 +200,12 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
         }
 
         /* 300460a7..3004614a: unconditionally commit the view-weapon placement
-         * to cg_specialTagPlacement — origin to 0x3048b0e4/e8/ec, the nine axis
+         * to cg.specialTagPlacement — origin to 0x3048b0e4/e8/ec, the nine axis
          * floats to 0x3048b0f0..0x3048b110. */
-        memcpy(cg_specialTagPlacement.origin, weaponEntity.origin,
-               sizeof(cg_specialTagPlacement.origin));
-        memcpy(cg_specialTagPlacement.axis, weaponEntity.axis,
-               sizeof(cg_specialTagPlacement.axis));
+        memcpy(cg.specialTagPlacement.origin, weaponEntity.origin,
+               sizeof(cg.specialTagPlacement.origin));
+        memcpy(cg.specialTagPlacement.axis, weaponEntity.axis,
+               sizeof(cg.specialTagPlacement.axis));
 
         /* 30046119..30046234: publish the tag_brass bone's world position.
          * trap(0xb2, viewDObjSelf, "tag_brass" @0x3007a8cc); 3004615e JLE skips
@@ -221,9 +219,7 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
                 /* 30046164..30046172: bone-matrix table = trap(0xa0, self, 0);
                  * 300461f6/30046204: entry at table + (bone << 6) — a 0x40-byte
                  * (16-float) stride. */
-                DObjSkelMat *boneMatrixTable = (DObjSkelMat *)(intptr_t)cgame_syscall(
-                    CG_DOBJ_GET_BONE_MATRICES,
-                    (intptr_t)registered->viewDObjSelf, 0);
+                DObjSkelMat *boneMatrixTable = trap_DObjGetBoneMatrices(registered->viewDObjSelf);
                 matrix43_t placement;
                 DObjSkelMat worldMatrix;
 
@@ -242,10 +238,10 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
         }
 
         /* 3004623d: weapon->weaponType (+0x7c) == 4; 30046247/3004624c: TEST
-         * AH,0x2 on cg_predictedPlayerState.entityStateFlags (0x30483248) —
+         * AH,0x2 on cg.predictedPlayerState.entityStateFlags (0x30483248) —
          * flame chunks only for an actively-firing GAS weapon. */
         if (weapon->weaponType == WEAPTYPE_GAS &&
-            (cg_predictedPlayerState.entityStateFlags &
+            (cg.predictedPlayerState.entityStateFlags &
              EF_FIRING) != 0) {
             /* 30046255..30046274: trap(0xb2, viewDObjSelf, "tag_flash"
              * @0x300772c0); 30046274 JLE skips emission when the bone is
@@ -257,9 +253,7 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
             if (flashBone > -1) {
                 /* 3004627a..30046324: same bone-matrix composition as the
                  * tag_brass block, on the tag_flash bone. */
-                DObjSkelMat *boneMatrixTable = (DObjSkelMat *)(intptr_t)cgame_syscall(
-                    CG_DOBJ_GET_BONE_MATRICES,
-                    (intptr_t)registered->viewDObjSelf, 0);
+                DObjSkelMat *boneMatrixTable = trap_DObjGetBoneMatrices(registered->viewDObjSelf);
                 matrix43_t placement;
                 DObjSkelMat worldMatrix;
                 vec3_t flameViewAngles;
@@ -270,21 +264,21 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
 
                 /* 30046330..3004633e: the snapshot's own client uses the
                  * predicted view angles (0x304832ac =
-                 * cg_predictedPlayerState.viewAngles); anyone else uses
+                 * cg.predictedPlayerState.viewAngles); anyone else uses
                  * cent->lerpAngles (+0x214..0x21c) (30046353..3004635f). */
-                if (cent->currentState.number == cg_snap->ps.psClientNum) {
-                    memcpy(flameViewAngles, cg_predictedPlayerState.viewAngles,
+                if (cent->currentState.number == cg.snap->ps.psClientNum) {
+                    memcpy(flameViewAngles, cg.predictedPlayerState.viewAngles,
                            sizeof(flameViewAngles));
                 } else {
                     memcpy(flameViewAngles, cent->lerpAngles,
                            sizeof(flameViewAngles));
                 }
 
-                /* 30046365..30046387: CG_EmitPlayerFlameChunks(
+                /* 30046365..30046387: CG_FireFlameChunks(
                  * EAX=&flameViewAngles, cent, &worldMatrix[12] (tag_flash world
                  * position, out +0x30), 1.8f (imm 0x3fe66666), 1, 0) — same
                  * shape as the CG_Player call site (player_entity.c). */
-                CG_EmitPlayerFlameChunks(flameViewAngles, cent, worldMatrix.origin,
+                CG_FireFlameChunks(flameViewAngles, cent, worldMatrix.origin,
                                          1.8f, 1, 0);
             }
         }
@@ -337,9 +331,7 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
              * cg_muzzleTagNames[0] (0x30085eec -> "tag_flash");
              * bone = trap(0xe3, dobjEntityNum, tagName). */
             muzzleBolt.entityNum = dobjEntityNum;
-            boneIndex = coduo_int32_from_bits((uint32_t)cgame_syscall(
-                CG_RESOLVE_TAG, dobjEntityNum,
-                (intptr_t)cg_muzzleTagNames[0]));
+            boneIndex = trap_FX_GetBoneIndex(dobjEntityNum, cg_muzzleTagNames[0]);
             /* 30046411: the bone is stored next to the entity number before the
              * sign check; 30046415 JL -> return on a negative index. */
             muzzleBolt.boneIndex = boneIndex;
@@ -348,11 +340,9 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
             }
 
             /* 30046417..3004646d: trap(0xe9, effect,
-             * cg_specialTagPlacement.origin (0x3048b0e4 — the placement
+             * cg.specialTagPlacement.origin (0x3048b0e4 — the placement
              * committed above), 0, &muzzleBolt). */
-            cgame_syscall(CG_PLAY_EFFECT_ON_TAG, (intptr_t)effect,
-                          (intptr_t)cg_specialTagPlacement.origin,
-                          (intptr_t)NULL, (intptr_t)&muzzleBolt);
+            trap_FX_PlayEntityEffectID(effect, cg.specialTagPlacement.origin, NULL, &muzzleBolt);
         } else {
             /* 30046425..3004642d: world players use worldFlashEffect only — no
              * viewFlashEffect fallback; zero -> return. */
@@ -364,9 +354,8 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
             /* 3004642f..30046442: bone = trap(0xe3, cent->currentState.number,
              * cg_muzzleTagNames[0]); entity number stored at 3004643e. */
             muzzleBolt.entityNum = cent->currentState.number;
-            boneIndex = coduo_int32_from_bits((uint32_t)cgame_syscall(
-                CG_RESOLVE_TAG, cent->currentState.number,
-                (intptr_t)cg_muzzleTagNames[0]));
+            boneIndex = trap_FX_GetBoneIndex(cent->currentState.number,
+                cg_muzzleTagNames[0]);
             muzzleBolt.boneIndex = boneIndex;
             if (boneIndex < 0) {
                 return;
@@ -374,9 +363,7 @@ void CG_AddPlayerWeapon(refEntity_t *parent, playerState_t *ps,
 
             /* 30046453..3004646d: trap(0xe9, effect, &cent->lerpOrigin
              * (+0x208), 0, &muzzleBolt). */
-            cgame_syscall(CG_PLAY_EFFECT_ON_TAG, (intptr_t)effect,
-                          (intptr_t)cent->lerpOrigin,
-                          (intptr_t)NULL, (intptr_t)&muzzleBolt);
+            trap_FX_PlayEntityEffectID(effect, cent->lerpOrigin, NULL, &muzzleBolt);
         }
     }
     /* 30046470: shared epilogue (i386 /GS cookie check, not modeled). */

@@ -1,3 +1,5 @@
+#include "compat/crt/ceil_compat.h"
+#include "compat/crt/floor_compat.h"
 #include "cgame.h"
 
 #include "cinematic.h"
@@ -261,6 +263,9 @@ intptr_t CL_CgameSystemCalls(intptr_t *arguments)
     const cgameSyscallId_t syscall = (cgameSyscallId_t)CG_ARG(0);
 
     switch (syscall) {
+    /* NOT_FROM_ORIGINAL_SOURCE: engine-local lock reacquisition input. */
+    case CG_CODUOMP_SPECTATOR_INPUT:
+        return coduomp_spectator_input(CG_INT(1), CG_INT(2), CG_INT(3), CG_INT(4));
     case CG_PRINT:
         Com_Printf("%s", CG_STRING(1));
         return 0;
@@ -740,22 +745,22 @@ intptr_t CL_CgameSystemCalls(intptr_t *arguments)
         /* CoDUOMP.exe RVAs 0x368f..0x3711: inline x87 math consumes
          * float VM operands and stores the result once as float. */
         return FloatAsInt((float)coduo_x87_sinl(
-            (long double)CL_CgameSyscallFloatArgument(CG_ARG(1))));
+            (WIDE_FLOAT)CL_CgameSyscallFloatArgument(CG_ARG(1))));
     case CG_COS:
         return FloatAsInt((float)coduo_x87_cosl(
-            (long double)CL_CgameSyscallFloatArgument(CG_ARG(1))));
+            (WIDE_FLOAT)CL_CgameSyscallFloatArgument(CG_ARG(1))));
     case CG_ATAN2:
         return FloatAsInt((float)coduo_x87_atan2l(
-            (long double)CL_CgameSyscallFloatArgument(CG_ARG(1)),
-            (long double)CL_CgameSyscallFloatArgument(CG_ARG(2))));
+            (WIDE_FLOAT)CL_CgameSyscallFloatArgument(CG_ARG(1)),
+            (WIDE_FLOAT)CL_CgameSyscallFloatArgument(CG_ARG(2))));
     case CG_SQRT:
         return FloatAsInt((float)coduo_x87_sqrtl(
-            (long double)CL_CgameSyscallFloatArgument(CG_ARG(1))));
+            (WIDE_FLOAT)CL_CgameSyscallFloatArgument(CG_ARG(1))));
     case CG_FLOOR:
-        return FloatAsInt((float)floor(
+        return FloatAsInt((float)coduomp_crt_floor(
             (double)CL_CgameSyscallFloatArgument(CG_ARG(1))));
     case CG_CEIL:
-        return FloatAsInt((float)ceil(
+        return FloatAsInt((float)coduomp_crt_ceil(
             (double)CL_CgameSyscallFloatArgument(CG_ARG(1))));
     case CG_TEST_PRINT_INT:
         Com_Printf("%s%i\n", CG_STRING(1), CG_INT(2));
@@ -804,7 +809,7 @@ intptr_t CL_CgameSystemCalls(intptr_t *arguments)
                          (uint16_t)CG_ARG(2), CG_STRING(3));
         return 0;
     case CG_XANIM_CREATE_TREE:
-        return (intptr_t)XAnimAllocRuntimeTree(
+        return (intptr_t)XAnimCreateTree(
             CG_PTR(XAnim, 1),
             Hunk_AllocXAnimClientCreateTree);
     case CG_XANIM_BLEND:
@@ -994,7 +999,7 @@ intptr_t CL_CgameSystemCalls(intptr_t *arguments)
         Com_SafeClientDObjFree(CG_INT(1), (qboolean)CG_ARG(2));
         return 0;
     case CG_XANIM_GET_ANIMS:
-        return (intptr_t)XAnimRuntimeTreeSourceTree(
+        return (intptr_t)XAnimGetAnims(
             CG_PTR(XAnimTree, 1));
     case CG_DOBJ_GET_ALLOC_SKEL_SIZE:
         /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */

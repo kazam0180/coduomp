@@ -1,17 +1,17 @@
 // Source: uo_cgame_mp_x86.dll 0x3003ffc0..0x300402a7
 // Evidence: cgame_mp/mcode/uo_cgame_mp_x86/FUN_3003ffc0_300402a7.mcode
 //
-// CG_CalcFov (0x3003ffc0) — compute the current view field of view (degrees) and,
-// as a side effect, maintain the FOV/zoom transition trackers and the cg_fovFade
+// CG_GetViewFov (0x3003ffc0) — compute the current view field of view (degrees) and,
+// as a side effect, maintain the FOV/zoom transition trackers and the cgs.scrFade
 // animator. The value is returned on the x87 stack (a float return).
 //
 // Naming: the .mcode carries the size-guessed name BG_ParseWeaponInfoSpecificFieldType.
 // That is REJECTED here — this function parses nothing and touches no weapon-info
 // field-parse table. It is pure x87 FOV/zoom math over the cgame view globals
-// (cg_fov_vmCvar.value, cg_predictedPlayerState.pmType, cg.predictedPlayerState.{adsFraction, currentWeapon,
-// vehicleType, vehiclePosition, entityStateFlags}, cg_currentWeaponInfo). The FOV
+// (cg_fov_vmCvar.value, cg.predictedPlayerState.pmType, cg.predictedPlayerState.{adsFraction, currentWeapon,
+// vehicleType, vehiclePosition, entityStateFlags}, cg.currentWeaponInfo). The FOV
 // clamp signature (base FOV forced to 90 in game mode 5, clamped to [80,160]) plus
-// the float FOV return matches the cgame_mp.dll PPC symbol CG_CalcFov; adopted as a
+// the float FOV return matches the cgame_mp.dll PPC symbol CG_GetViewFov; adopted as a
 // provisional (behavior-based, NOT size-based) name.
 //
 // Callers observed: 0x300402b0 and 0x30042085, both consuming the returned float
@@ -28,13 +28,13 @@
 //   fov       (E-8) : the working FOV / return value
 //   adsFrac   (E-4) : a snapshot of cg.predictedPlayerState.adsFraction
 //
-// This function reads cg_frametime (0x304831ac): the current frame's elapsed time
+// This function reads cg.frametime (0x304831ac): the current frame's elapsed time
 // in ms; here it is the staleness-window width for the per-ADS-slot FOV update
 // (resolved from the cgame time-cluster consumers; see globals.h).
 //
 // Unresolved symbols left address-shaped (referenced but not proven from this one
 // function's evidence, so not renamed here):
-//   cg_timeoutEndTime (0x30447fd0): the "timeout HUD end time (ms)"; a
+//   cgs.timeoutEndTime (0x30447fd0): the "timeout HUD end time (ms)"; a
 //     prior worker proved the timeout role but kept the address suffix pending full
 //     adjudication. Used here only as a `== 0` gate ("no HUD timeout active").
 
@@ -44,7 +44,7 @@
 #include <math.h>
 
 /* File-local FOV constants (degrees), all proven as float immediates in the .mcode. */
-#define FOV_DEFAULT_GAMEMODE5 90.0f /* 0x42b40000, forced FOV in cg_predictedPlayerState.pmType == 5 */
+#define FOV_DEFAULT_GAMEMODE5 90.0f /* 0x42b40000, forced FOV in cg.predictedPlayerState.pmType == 5 */
 #define FOV_CLAMP_MIN         80.0f /* 0x42a00000 (0x3007bfb0), low clamp */
 #define FOV_CLAMP_MAX        160.0f /* 0x43200000 (0x3007be90), high clamp */
 #define FOV_VEHICLE_ADS       70.0f /* 0x428c0000 (0x3007bf84), vehicle-ADS lerp target */
@@ -66,18 +66,18 @@ enum {
     FOV_FADE_SETTLE_MS     = 700  /* 0x2bc, settle-out fade duration */
 };
 
-float CG_CalcFov(void)
+float CG_GetViewFov(void)
 {
     /* EDX in the machine code: held live across the whole body. */
-    const int32_t now = coduo_int32_from_bits(cg_time);
+    const int32_t now = cg.time;
     /* EBP: local player's predicted entityStateFlags. */
-    const uint32_t flags = cg_predictedPlayerState.entityStateFlags;
+    const uint32_t flags = cg.predictedPlayerState.entityStateFlags;
 
     float fov;
     /* adsFrac snapshot (local E-4), read as a float. */
-    const float adsFrac = cg_predictedPlayerState.adsFraction;
+    const float adsFrac = cg.predictedPlayerState.adsFraction;
 
-    if (cg_predictedPlayerState.pmType == PM_TYPE_INTERMISSION) {
+    if (cg.predictedPlayerState.pmType == PM_TYPE_INTERMISSION) {
         /* 0x3003ffe2: forced 90 degrees, then straight to the tail transition logic. */
         fov = FOV_DEFAULT_GAMEMODE5;
     } else {
@@ -97,9 +97,9 @@ float CG_CalcFov(void)
 
         {
             /* Vehicle/turret view FOV path (0x3004003a). */
-            const int32_t vehiclePosition = cg_predictedPlayerState.vehiclePosition; /* ESI */
+            const int32_t vehiclePosition = cg.predictedPlayerState.vehiclePosition; /* ESI */
 
-            if (cg_predictedPlayerState.vehicleType == VEHICLE_TYPE_4_WHEEL &&
+            if (cg.predictedPlayerState.vehicleType == VEHICLE_TYPE_4_WHEEL &&
                 vehiclePosition == VEHICLE_POSITION_PASSENGER) {
                 /* 0x3004004c: passenger of a type-1 vehicle -> non-vehicle path. */
                 goto non_vehicle;
@@ -109,36 +109,37 @@ float CG_CalcFov(void)
             const int32_t adsSlot = (adsFrac != 0.0f) ? 1 : 0; /* EDI */
 
             /* 0x3004006f: current predicted weapon's ADS-enable flag. */
-            weaponInfo_t *weapon = bg_weaponInfos[cg_predictedPlayerState.currentWeapon];
+            weaponInfo_t *weapon = bg_weaponInfos[cg.predictedPlayerState.currentWeapon];
             const int32_t adsEnabled = weapon->adsEnabled; /* +0x328 */
 
             /* 0x30040083..0x300400ac: only the driver of an ADS-capable vehicle runs
              * the lerp toward FOV_VEHICLE_ADS; gunner (==2) or a non-ADS weapon skips
              * the lerp, and any position other than driver diverts to the commit path. */
             if (adsEnabled != 0 && vehiclePosition == VEHICLE_POSITION_DRIVER) {
-                /* 0x30040091: fov = fov - (fov - 70.0f) * adsFrac. */
-                fov = fov - (fov - FOV_VEHICLE_ADS) * adsFrac;
+                /* 0x30040091..0x300400a3: fov = fov - (fov - 70.0f) * adsFrac, with the
+                 * difference and product kept in x87 until the single float store. */
+                fov = (float)((WIDE_FLOAT)fov - ((WIDE_FLOAT)fov - FOV_VEHICLE_ADS) * adsFrac);
             } else if (vehiclePosition != VEHICLE_POSITION_DRIVER) {
                 goto commit_position; /* 0x30040096/0x300400ac -> 0x300400f6 */
             }
 
             /* 0x300400ae (COMMIT for the driver, adsSlot-indexed).
              * If this slot's last update is inside the current
-             * [now - cg_frametime, now] window, fall through to
+             * [now - cg.frametime, now] window, fall through to
              * the shared position-commit path; otherwise start a fade and finish. */
             {
                 const int32_t last = cg_fovAdsUpdateTime[adsSlot];
                 /* 0x300400b5: JG do-fade; 0x300400c3: JGE (in-window) commit_position. */
                 if (last <= now) {
                     int32_t windowStart = coduo_int32_from_bits(
-                        (uint32_t)now - (uint32_t)cg_frametime);
+                        (uint32_t)now - (uint32_t)cg.frametime);
                     if (last >= windowStart) {
                         goto commit_position;
                     }
                 }
                 /* 0x300400c5: only when no HUD timeout is active. */
-                if (cg_timeoutEndTime == 0) {
-                    CG_StartFovFade(
+                if (cgs.timeoutEndTime == 0) {
+                    CG_Fade(
                         coduo_int32_from_bits(
                             (uint32_t)now
                             - (uint32_t)FOV_FADE_BACKDATE_MS),
@@ -151,14 +152,14 @@ float CG_CalcFov(void)
 
         commit_position:
             /* 0x300400f6: commit the current vehiclePosition; fade on a change.
-             * The commit-path CG_StartFovFade call at 0x3004010b is NOT guarded
-             * by cg_timeoutEndTime -- 0x30447fd0 is never loaded between 0x300400f6
+             * The commit-path CG_Fade call at 0x3004010b is NOT guarded
+             * by cgs.timeoutEndTime -- 0x30447fd0 is never loaded between 0x300400f6
              * and 0x30040119; only the driver do-fade block at 0x300400c5 checks
-             * it. A prior pass added a spurious `if (cg_timeoutEndTime == 0)` here,
+             * it. A prior pass added a spurious `if (cgs.timeoutEndTime == 0)` here,
              * suppressing the FOV fade on a vehicle-position change whenever a HUD
              * timeout was active. */
             if (cg_fovLastVehiclePosition != vehiclePosition) {
-                CG_StartFovFade(
+                CG_Fade(
                     coduo_int32_from_bits(
                         (uint32_t)now
                         - (uint32_t)FOV_FADE_BACKDATE_MS),
@@ -176,13 +177,13 @@ float CG_CalcFov(void)
 non_vehicle:
     /* 0x3004012c: non-vehicle FOV, blended by the ADS zoom fraction. */
     {
-        weaponInfo_t *weapon = bg_weaponInfos[cg_predictedPlayerState.currentWeapon];
+        weaponInfo_t *weapon = bg_weaponInfos[cg.predictedPlayerState.currentWeapon];
         if (weapon->adsEnabled == 0) {   /* 0x30040140 */
             goto tail;
         }
         if (adsFrac == 1.0f) {           /* 0x30040148: fully zoomed */
             /* 0x30040161: FOV := current weapon's fully-zoomed ADS FOV. */
-            fov = cg_currentWeaponInfo->adsZoomFov; /* +0x274 */
+            fov = cg.currentWeaponInfo->adsZoomFov; /* +0x274 */
             goto tail;
         }
         if (adsFrac == 0.0f) {           /* 0x30040170: not zooming -> leave FOV as-is */
@@ -191,22 +192,22 @@ non_vehicle:
 
         /* 0x30040183: partial zoom. Map adsFrac through the in/out zoom fraction to a
          * blend parameter t in (0,1], then lerp FOV toward adsZoomFov by t. */
-        weaponInfo_t *cur = cg_currentWeaponInfo;
+        weaponInfo_t *cur = cg.currentWeaponInfo;
         /* t is carried in st0/st1 across both `t <= 0` FCOMs, the FDIV, and the fov
          * lerp FMUL (0x3004019e..0x300401ed) with no float store -- long double. */
-        long double t;
-        if (cg_adsZoomingIn != 0) {
+        WIDE_FLOAT t;
+        if (cg.weaponPosition.adsZoomingIn != 0) {
             /* 0x30040198: t0 = adsFrac - (1.0f - adsZoomInFrac). */
-            t = (long double)adsFrac -
-                ((long double)1.0f - cur->adsZoomInFrac);
+            t = (WIDE_FLOAT)adsFrac -
+                ((WIDE_FLOAT)1.0f - cur->adsZoomInFrac);
             if (isnan(t) || t <= 0.0f) { /* FCOM/TEST 0x41 also bails unordered */
                 goto tail;
             }
             t = t / cur->adsZoomInFrac;  /* 0x300401af */
         } else {
             /* 0x300401b7: t0 = adsFrac - (1.0f - adsZoomOutFrac). */
-            t = (long double)adsFrac -
-                ((long double)1.0f - cur->adsZoomOutFrac);
+            t = (WIDE_FLOAT)adsFrac -
+                ((WIDE_FLOAT)1.0f - cur->adsZoomOutFrac);
             if (isnan(t) || t <= 0.0f) { /* 0x300401c1 */
                 goto tail;
             }
@@ -216,8 +217,9 @@ non_vehicle:
         if (isnan(t) || t <= 0.0f) {     /* 0x300401d4: final guard on t */
             goto tail;
         }
-        /* 0x300401e1: fov = fov - (fov - adsZoomFov) * t. */
-        fov = fov - (fov - cur->adsZoomFov) * t;
+        /* 0x300401e1..0x300401f1: fov = fov - (fov - adsZoomFov) * t; the
+         * difference stays in x87 (FSUB) before the FMUL by t. */
+        fov = (float)((WIDE_FLOAT)fov - ((WIDE_FLOAT)fov - cur->adsZoomFov) * t);
     }
 
 tail:
@@ -227,19 +229,21 @@ tail:
         if (cg_fovLastVehiclePosition > 0) {
             int32_t fadeStart = coduo_int32_from_bits(
                 (uint32_t)now - (uint32_t)FOV_FADE_BACKDATE_MS);
-            cg_fovFade.startTime = fadeStart;
+            cgs.scrFadeStartTime = fadeStart;
             int32_t fadeEnd = coduo_int32_from_bits(
                 (uint32_t)fadeStart + (uint32_t)FOV_FADE_QUICK_MS);
             /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
             qboolean expired = fadeEnd <= now;
-            cg_fovFade.startValue = 1.0f;
-            cg_fovFade.durationMs = FOV_FADE_QUICK_MS;
+            cgs.scrFadeAlpha = 1.0f;
+            cgs.scrFadeDuration = FOV_FADE_QUICK_MS;
             if (expired) {
-                cg_fovFade.currentValue = 1.0f;                /* 0x3044b6a0 */
+                cgs.scrFadeAlphaCurrent = 1.0f;                /* 0x3044b6a0 */
             }
             cg_fovTransitionTime = now;                        /* 0x30040234 */
-            cg_fovLastVehiclePosition = 0;                     /* 0x3004023a */
         }
+        /* 0x30040207 JLE and the fade fall-through both reach 0x3004023a: the
+         * position reset is unconditional on the non-vehicle path. */
+        cg_fovLastVehiclePosition = 0;                         /* 0x3004023a */
     }
 
     /* 0x30040244: settle-out an old transition. */
@@ -249,15 +253,15 @@ tail:
             (uint32_t)now - (uint32_t)FOV_FADE_STALE_MS);
         if (transitionTime < staleThreshold) {
             int32_t fadeStart = coduo_int32_from_bits((uint32_t)now - 1u);
-            cg_fovFade.startTime = fadeStart;
+            cgs.scrFadeStartTime = fadeStart;
             int32_t fadeEnd = coduo_int32_from_bits(
                 (uint32_t)fadeStart + (uint32_t)FOV_FADE_SETTLE_MS);
             /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
             qboolean expired = fadeEnd <= now;
-            cg_fovFade.startValue = 0.0f;
-            cg_fovFade.durationMs = FOV_FADE_SETTLE_MS;
+            cgs.scrFadeAlpha = 0.0f;
+            cgs.scrFadeDuration = FOV_FADE_SETTLE_MS;
             if (expired) {
-                cg_fovFade.currentValue = 0.0f;                /* 0x30040279 */
+                cgs.scrFadeAlphaCurrent = 0.0f;                /* 0x30040279 */
             }
             cg_fovTransitionTime = -1;                         /* 0x30040283 */
         }

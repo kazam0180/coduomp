@@ -373,6 +373,8 @@ int G_SpawnVector(const char *key, const char *defaultValue, float *out);
 void SetMoverState(gentity_t *ent, int moverState, int time);
 void Reached_BinaryMover(gentity_t *ent);
 void ReturnToPos1(gentity_t *ent);
+void ReturnToPos2(gentity_t *ent);
+void GotoPos3(gentity_t *ent);
 void ReturnToPos1Rotate(gentity_t *ent);
 void InitMover(gentity_t *ent);
 void Use_BinaryMover(gentity_t *ent, gentity_t *other,
@@ -509,7 +511,7 @@ static int game_compat_g_mover_angle_to_short(float angle)
     /* Linux truncates the live product to a signed dword; Windows takes the
      * low word of the CRT's signed-qword conversion for both push and rollback. */
     int32_t packed = coduo_fp_to_i32_extended(
-        (long double)angle * MOVER_ANGLE_SHORT_SCALE);
+        (WIDE_FLOAT)angle * MOVER_ANGLE_SHORT_SCALE);
     return packed & 0xffff;
 }
 
@@ -753,10 +755,10 @@ void use_trigger_use(gentity_t *ent, gentity_t *other, gentity_t *activator)
     /* 0x64eea/0x64f0a: stock fild keeps level.time exact in the 80-bit
      * register for both the compare and the add -- a (float) cast would
      * insert an extra rounding under -std=c99. */
-    if ((long double)ent->itemWait < (long double)level.time) {
+    if ((WIDE_FLOAT)ent->itemWait < (WIDE_FLOAT)level.time) {
         ent->itemWait =
-            (float)((long double)level.time +
-                    (long double)ent->concussiveFxEndTime);
+            (float)((WIDE_FLOAT)level.time +
+                    (WIDE_FLOAT)ent->concussiveFxEndTime);
         if (other->client == NULL) {
             if ((ent->spawnflags & TRIGGER_USE_SPAWNFLAG_TOGGLE) == 0) {
                 ent->spawnflags |= TRIGGER_USE_SPAWNFLAG_TOGGLE;
@@ -1547,6 +1549,24 @@ void ReturnToPos1(gentity_t *ent)
     MatchTeam(ent, MOVER_STATE_DOOR_MOVING_TO_POS1, level.time);
     G_PlaySoundAlias(ent, ent->doorSoundClosing);
     ent->s.clientSound = ent->doorSoundCloseLoop;
+}
+
+/* Original RVA 0x32f50 (Linux symbol ReturnToPos2). The original keeps this
+ * three-position door helper although nothing references it. */
+void ReturnToPos2(gentity_t *ent)
+{
+    MatchTeam(ent, MOVER_STATE_DOOR_MOVING_TO_POS2_FROM_POS3, level.time);
+    ent->s.clientSound = ent->doorMovingClientSound;
+    G_PlaySoundAlias(ent, ent->doorSoundCloseLoop);
+}
+
+/* Original RVA 0x32f90 (Linux symbol GotoPos3); retained and unreferenced,
+ * like ReturnToPos2. */
+void GotoPos3(gentity_t *ent)
+{
+    MatchTeam(ent, MOVER_STATE_DOOR_MOVING_TO_POS3, level.time);
+    ent->s.clientSound = ent->doorMovingClientSound;
+    G_PlaySoundAlias(ent, ent->doorSoundOpenLoop);
 }
 
 /* NOT_FROM_ORIGINAL_SOURCE: PVS sound gate extracted from rotate-door return; extracted during reconstruction of 0x620c3. */

@@ -167,22 +167,26 @@ void SCR_DrawDebugGraph(void)
         const uint32_t sampleIndex =
             (scr_debugGraphCursor - (uint32_t)x - 1u) &
             SCR_DEBUG_GRAPH_SAMPLE_MASK;
-        float value =
-            scr_debugGraphSamples[sampleIndex].value *
-                (float)scr_graphscale->integer +
-            (float)scr_graphshift->integer;
+        /* The scaled sample stays on the x87 stack through the wrap and the
+         * bar-height truncation (0x00419c2b..0x00419c7d). */
+        WIDE_FLOAT value =
+            (WIDE_FLOAT)scr_debugGraphSamples[sampleIndex].value *
+                scr_graphscale->integer +
+            scr_graphshift->integer;
 
+        /* Both conversions keep the low dword of _ftol2's signed-qword
+         * result (0x00419c66, 0x00419c7d). */
         if (value < 0.0f) {
             const int32_t quotient =
-                (int32_t)(value / (float)graphHeight);
-            value +=
-                (float)((1 - quotient) * graphHeight);
+                coduo_fp_to_i32_extended(value / graphHeight);
+            value += (1 - quotient) * graphHeight;
         }
 
         const int32_t barHeight =
-            (int32_t)value % graphHeight;
+            coduo_fp_to_i32_extended(value) % graphHeight;
+        /* Newest sample on the right: column x draws at width - 1 - x. */
         rendererExports.StretchPic(
-            (float)x, (float)(screenHeight - barHeight),
+            (float)(width - 1 - x), (float)(screenHeight - barHeight),
             1.0f, (float)barHeight,
             0.0f, 0.0f, 0.0f, 0.0f, cls.whiteShader);
     }
@@ -250,7 +254,7 @@ void SCR_DrawScreenField(stereoFrame_t stereoFrame)
         case CA_CONNECTED:
             coduomp_queue_ui_2d_presentation(qtrue);
             (void)VM_Call(
-                coduo_uiVm, UIVM_REFRESH, cls.realTime,
+                coduo_uiVm, UIVM_REFRESH, cls.realtime,
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             (void)VM_Call(
                 coduo_uiVm, UIVM_DRAW_CONNECT_SCREEN, qfalse,
@@ -263,7 +267,7 @@ void SCR_DrawScreenField(stereoFrame_t stereoFrame)
             CL_CGameRendering(stereoFrame, qtrue);
             coduomp_queue_ui_2d_presentation(qtrue);
             (void)VM_Call(
-                coduo_uiVm, UIVM_REFRESH, cls.realTime,
+                coduo_uiVm, UIVM_REFRESH, cls.realtime,
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             /* 0x00419eca pushes the overlay flag 1 after rendering the
              * loading/primed cgame frame. */
@@ -294,18 +298,37 @@ void SCR_DrawScreenField(stereoFrame_t stereoFrame)
         default:
             Com_Error(
                 ERR_FATAL,
-                "SCR_DrawScreenField: bad cls.state");
+                "\x15SCR_DrawScreenField: bad cls.state");
         }
-    } else if (cls.state == CA_LOADING ||
-               cls.state == CA_PRIMED ||
-               cls.state == CA_ACTIVE) {
-        CL_CGameRendering(stereoFrame, qfalse);
+    } else {
+        /* 0x00419eeb..0x00419f15: the fullscreen-UI dispatch also rejects a
+         * state outside 0..8 with the fatal bad cls.state error. */
+        switch (cls.state) {
+        case CA_DISCONNECTED:
+        case CA_CONNECTING:
+        case CA_CHALLENGING:
+        case CA_CONNECTED:
+        case CA_CINEMATIC:
+        case CA_LOGO:
+            break;
+
+        case CA_LOADING:
+        case CA_PRIMED:
+        case CA_ACTIVE:
+            CL_CGameRendering(stereoFrame, qfalse);
+            break;
+
+        default:
+            Com_Error(
+                ERR_FATAL,
+                "\x15SCR_DrawScreenField: bad cls.state");
+        }
     }
 
     if ((cls.keyCatchers & KEYCATCH_UI) != 0) {
         coduomp_queue_ui_2d_presentation(qtrue);
         (void)VM_Call(
-            coduo_uiVm, UIVM_REFRESH, cls.realTime,
+            coduo_uiVm, UIVM_REFRESH, cls.realtime,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         coduomp_queue_ui_2d_presentation(qfalse);
     }
@@ -565,19 +588,18 @@ void SCR_Init(void)
  * emitted this standalone body even though the live Win32 callers inline it. */
 void SCR_AdjustTo640(float *x, float *y, float *width, float *height)
 {
-    const float inverseXScale =
-        640.0f / (float)cls.rendererConfig.vidWidth;
-    const float inverseYScale =
-        480.0f / (float)cls.rendererConfig.vidHeight;
-
+    /* 0x00419874..0x004198be: each quotient is recomputed inside its branch
+     * and stays on the x87 stack into the FMUL; the third pointer is scaled
+     * by the vertical ratio (0x0041989c) and the fourth by the horizontal
+     * ratio (0x004198b0). */
     if (x != NULL)
-        *x *= inverseXScale;
+        *x = (float)(640.0L / (WIDE_FLOAT)cls.rendererConfig.vidWidth * *x);
     if (y != NULL)
-        *y *= inverseYScale;
+        *y = (float)(480.0L / (WIDE_FLOAT)cls.rendererConfig.vidHeight * *y);
     if (width != NULL)
-        *width *= inverseXScale;
+        *width = (float)(480.0L / (WIDE_FLOAT)cls.rendererConfig.vidHeight * *width);
     if (height != NULL)
-        *height *= inverseYScale;
+        *height = (float)(640.0L / (WIDE_FLOAT)cls.rendererConfig.vidWidth * *height);
 }
 
 /* Source: CoDUOMP.exe 0x00419740..0x00419799.
@@ -585,7 +607,9 @@ void SCR_AdjustTo640(float *x, float *y, float *width, float *height)
  * Name and signature: exact same-module Mac symbol SCR_AdjustFrom640. */
 void SCR_AdjustFrom640(float *x, float *y, float *width, float *height)
 {
-    const float xScale = (float)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
+    /* The x scale stays on the x87 stack; the y scale is stored as a float
+     * (0x00419741..0x0041975f). */
+    const WIDE_FLOAT xScale = (WIDE_FLOAT)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
     const float yScale = (float)cls.rendererConfig.vidHeight * SCREEN_SCALE_Y;
 
     if (x != NULL)
@@ -605,10 +629,11 @@ void SCR_AdjustFrom640(float *x, float *y, float *width, float *height)
 void SCR_FillRect(float x, float y, float width, float height,
                   const vec4_t color)
 {
-    const float xScale =
-        (float)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
-    const float yScale =
-        (float)cls.rendererConfig.vidHeight * SCREEN_SCALE_Y;
+    /* Both scales stay on the x87 stack (0x004197a7..0x004197f4). */
+    const WIDE_FLOAT xScale =
+        (WIDE_FLOAT)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
+    const WIDE_FLOAT yScale =
+        (WIDE_FLOAT)cls.rendererConfig.vidHeight * SCREEN_SCALE_Y;
 
     rendererExports.SetColor(color);
     rendererExports.StretchPic(
@@ -624,10 +649,11 @@ void SCR_FillRect(float x, float y, float width, float height,
 void SCR_DrawPic(float x, float y, float width, float height,
                  int32_t shaderHandle)
 {
-    const float xScale =
-        (float)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
-    const float yScale =
-        (float)cls.rendererConfig.vidHeight * SCREEN_SCALE_Y;
+    /* Both scales stay on the x87 stack (0x00419810..0x0041985a). */
+    const WIDE_FLOAT xScale =
+        (WIDE_FLOAT)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
+    const WIDE_FLOAT yScale =
+        (WIDE_FLOAT)cls.rendererConfig.vidHeight * SCREEN_SCALE_Y;
 
     rendererExports.StretchPic(
         x * xScale, y * yScale, width * xScale, height * yScale,
@@ -643,10 +669,11 @@ void SCR_DrawPic(float x, float y, float width, float height,
 void SCR_DrawNamedPic(float x, float y, float width, float height,
                       const char *name, int32_t shaderUsage)
 {
-    const float xScale =
-        (float)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
-    const float yScale =
-        (float)cls.rendererConfig.vidHeight * SCREEN_SCALE_Y;
+    /* Both scales stay on the x87 stack (0x004196d8..0x00419725). */
+    const WIDE_FLOAT xScale =
+        (WIDE_FLOAT)cls.rendererConfig.vidWidth * SCREEN_SCALE_X;
+    const WIDE_FLOAT yScale =
+        (WIDE_FLOAT)cls.rendererConfig.vidHeight * SCREEN_SCALE_Y;
     const int32_t shaderHandle =
         rendererExports.RegisterShader(name, shaderUsage);
 
@@ -662,10 +689,12 @@ void SCR_DrawNamedPic(float x, float y, float width, float height,
 void SCR_DrawSmallChar(int32_t x, int32_t y, int32_t character)
 {
     const vec4_t color = {1.0f, 1.0f, 1.0f, 1.0f};
-    const float inverseXScale =
-        640.0f / (float)cls.rendererConfig.vidWidth;
-    const float inverseYScale =
-        480.0f / (float)cls.rendererConfig.vidHeight;
+    /* Both inverse scales stay on the x87 stack; only the text arguments
+     * are stored as floats (0x004198d3..0x00419939). */
+    const WIDE_FLOAT inverseXScale =
+        (WIDE_FLOAT)640.0f / cls.rendererConfig.vidWidth;
+    const WIDE_FLOAT inverseYScale =
+        (WIDE_FLOAT)480.0f / cls.rendererConfig.vidHeight;
 
     rendererExports.TextPaint(
         (float)x * inverseXScale,
@@ -683,10 +712,12 @@ void SCR_DrawSmallChar(int32_t x, int32_t y, int32_t character)
 void SCR_DrawSmallStringExt(int32_t x, int32_t y, const char *text,
                             const vec4_t color)
 {
-    const float inverseXScale =
-        640.0f / (float)cls.rendererConfig.vidWidth;
-    const float inverseYScale =
-        480.0f / (float)cls.rendererConfig.vidHeight;
+    /* Both inverse scales stay on the x87 stack; only the text arguments
+     * are stored as floats (0x00419980..0x004199d3). */
+    const WIDE_FLOAT inverseXScale =
+        (WIDE_FLOAT)640.0f / cls.rendererConfig.vidWidth;
+    const WIDE_FLOAT inverseYScale =
+        (WIDE_FLOAT)480.0f / cls.rendererConfig.vidHeight;
 
     rendererExports.TextPaint(
         (float)x * inverseXScale,
@@ -704,10 +735,12 @@ void SCR_DrawConsoleString(int32_t x, int32_t y,
                            const uint16_t *encodedText,
                            int32_t encodedCount, const vec4_t color)
 {
-    const float inverseXScale =
-        640.0f / (float)cls.rendererConfig.vidWidth;
-    const float inverseYScale =
-        480.0f / (float)cls.rendererConfig.vidHeight;
+    /* Both inverse scales stay on the x87 stack; only the text arguments
+     * are stored as floats (0x004199f0..0x00419a42). */
+    const WIDE_FLOAT inverseXScale =
+        (WIDE_FLOAT)640.0f / cls.rendererConfig.vidWidth;
+    const WIDE_FLOAT inverseYScale =
+        (WIDE_FLOAT)480.0f / cls.rendererConfig.vidHeight;
 
     rendererExports.TextConsolePaint(
         (float)x * inverseXScale,

@@ -13,11 +13,13 @@
 #include <string.h>
 
 #include "recovered_game.h"
+#include "compat/coduo_fp_conversion.h"
 #include "compat/coduo_x87_eval.h"
 #include "game_globals.h"
 #include "game_functions.h"
 #include "g_syscalls.h"
 #include "qcommon/info.h"
+#include "compat/crt/format_compat.h"
 #include "compat/crt/qsort_compat.h"
 #include "level_locals.h"
 
@@ -134,8 +136,11 @@ void G_Printf(const char *format, ...)
 
     va_start(args, format);
     /* NOT_FROM_ORIGINAL_SOURCE: bound the formatted diagnostic to its fixed
-     * destination. */
-    (void)vsnprintf(buffer, sizeof(buffer), format, args);
+     * destination. The retail body (game RVA 0x2ad90) formats with the module
+     * CRT vsprintf (0x595aa); the shared adapter keeps its floating
+     * conversions. */
+    (void)coduo_crt_vsnprintf(buffer, sizeof(buffer) - 1, format, args);
+    buffer[sizeof(buffer) - 1] = '\0';
     va_end(args);
 
     trap_Printf(buffer);
@@ -200,9 +205,12 @@ void Com_Error(errorParm_t code, const char *format, ...)
 
     va_start(args, format);
     /* NOT_FROM_ORIGINAL_SOURCE: bound the formatted diagnostic to its fixed
-     * destination. */
-    (void)vsnprintf(buffer, sizeof(buffer), format, args);
+     * destination. The retail body (game RVA 0x2c570) formats with the module
+     * CRT vsprintf (0x595aa); the shared adapter keeps its floating
+     * conversions. */
+    (void)coduo_crt_vsnprintf(buffer, sizeof(buffer) - 1, format, args);
     va_end(args);
+    buffer[sizeof(buffer) - 1] = '\0';
 
     G_Error("%s", buffer);
 }
@@ -215,9 +223,12 @@ void Com_Printf(const char *format, ...)
 
     va_start(args, format);
     /* NOT_FROM_ORIGINAL_SOURCE: bound the formatted diagnostic to its fixed
-     * destination. */
-    (void)vsnprintf(buffer, sizeof(buffer), format, args);
+     * destination. The retail body (game RVA 0x2c5c0) formats with the module
+     * CRT vsprintf (0x595aa); the shared adapter keeps its floating
+     * conversions. */
+    (void)coduo_crt_vsnprintf(buffer, sizeof(buffer) - 1, format, args);
     va_end(args);
+    buffer[sizeof(buffer) - 1] = '\0';
 
     G_Printf("%s", buffer);
 }
@@ -245,10 +256,12 @@ void Com_DPrintf(const char *format, ...)
 /* VERIFIED_DECOMPILER(0x56a7d, 66a7d_FUN_00066a7d.c, VERIFY-GAME-HELPERS-PARSE-INFO-2026-06-17): DATAFLOW_VERIFIED; Linux float-plus-half integer conversion. */
 int Game_RoundAmmoCount(float value)
 {
-    /* Windows adds a double bias and converts in the current rounding mode.
-     * Ammo generation keeps the result in int32_t range on either long ABI. */
+    /* Windows uo_game_mp_x86.dll 0x2000e5c0..0x2000e5e0 (called from
+     * Drop_Weapon) adds the binary64 2^-30 bias to the float argument and
+     * converts with FISTP m32 under round-to-nearest; NaN or out-of-range
+     * gives INT32_MIN. */
     static const double roundingBias = 0x1p-30;
-    return (int32_t)lrintl((long double)value + roundingBias);
+    return coduo_fp_round_to_i32_extended((WIDE_FLOAT)value + roundingBias);
 }
 
 /* 0x56e4a FUN_00066e4a */
@@ -260,7 +273,7 @@ int G_CompareActivateEntScores(const void *lhs, const void *rhs)
 
     /* Preserve this recovered boundary's validated input, state, and compatibility invariants. */
     return game_compat_int32_from_long_double_trunc(
-        (long double)a->score - (long double)b->score);
+        (WIDE_FLOAT)a->score - (WIDE_FLOAT)b->score);
 }
 
 /* ------------------------------------------------------------------ */

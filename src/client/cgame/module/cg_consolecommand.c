@@ -54,6 +54,19 @@ qboolean CG_ConsoleCommand(void)
      * 1KB text scratch buffer. Length is the raw 0x400 = 1024 pushed at 0x300178c1. */
     trap_Argv(0, g_textScratchBuffer, (int32_t)sizeof(g_textScratchBuffer));
 
+    /* NOT_FROM_ORIGINAL_SOURCE: explicit follow commands release the lock.
+     * Automatic acquisition bypasses console dispatch entirely; team changes
+     * only suspend pending pulses until the next spectator-state update. */
+    if (Q_stricmp(g_textScratchBuffer, "follownext") == 0 ||
+        Q_stricmp(g_textScratchBuffer, "followprev") == 0 ||
+        Q_stricmp(g_textScratchBuffer, "follow") == 0 ||
+        Q_stricmp(g_textScratchBuffer, "team") == 0) {
+        if (Q_stricmp(g_textScratchBuffer, "team") == 0) coduomp_suspend_spectator_lock();
+        else coduomp_clear_spectator_lock();
+        /* NOT_FROM_ORIGINAL_SOURCE: explicit navigation also cancels queued wheel input. */
+        cgame_syscall(CG_SEND_CONSOLE_COMMAND, (intptr_t)"coduomp_speccancel\n");
+    }
+
     for (i = 0; cg_consoleCommands[i].name != NULL; i++) {
         /* EAX=99999 limit, ECX=name (s1), EDX=buffer (s2); 0 => equal. */
         if (Q_stricmpn(cg_consoleCommands[i].name, g_textScratchBuffer, 99999) == 0) {

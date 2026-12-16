@@ -23,7 +23,7 @@ uint32_t CM_LittleLong(uint32_t value)
     return value;
 }
 
-long double CM_LittleFloat(float value)
+WIDE_FLOAT CM_LittleFloat(float value)
 {
     return value;
 }
@@ -35,7 +35,7 @@ long double CM_LittleFloat(float value)
  * The PATCHPARITY dump only covers patch->terrainCollide (the triangle-soup
  * builder). Curved patches instead populate patch->curveCollide via
  * CM_GeneratePatchCollide, whose float pipeline (CM_Subdivide, CM_PlaneFromPoints,
- * CM_FindPlane2, CM_AddFacetBevels, ChopWindingInPlace, ...) is otherwise
+ * CM_FindPlane, CM_AddFacetBevels, ChopWindingInPlace, ...) is otherwise
  * unmeasured. This hashes what that pipeline actually produces: every generated
  * plane's float bits, plus each facet's plane indices/flags (which catch
  * plane-selection and border-classification divergence).

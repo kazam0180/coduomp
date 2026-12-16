@@ -1,10 +1,12 @@
 #include "server_browser.h"
+#include "server_favorites.h"
 
 #include "cgame.h"
 #include "../networking/net_address.h"
 #include "../ui/ui_client_state.h"
 #include "client/common/client_legacy_crt.h"
 #include "compat/crt/qsort_compat.h"
+#include "compat/crt/scan_compat.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +28,7 @@ static char cl_serverIPAddress[128];
 enum {
     LAN_SERVER_INFO_STRING_SIZE = MAX_STRING_CHARS,
     LAN_SERVER_PRINT_MESSAGE_CAPACITY = LAN_SERVER_INFO_STRING_SIZE + 1,
-    LAN_SERVER_CACHE_VERSION = 1,
+    LAN_SERVER_CACHE_VERSION = 3,
     LAN_ADD_SERVER_DUPLICATE = 0,
     LAN_ADD_SERVER_ADDED = 1,
     LAN_ADD_SERVER_LIST_FULL = -1,
@@ -47,13 +49,10 @@ char cl_cdkey[CL_CDKEY_STRING_SIZE] =
 char cl_cdkeyChecksums[CL_CDKEY_CHECKSUM_STORAGE_SIZE] =
     {' ', ' ', ' ', ' '}; /* original 0x005c51f0 */
 
-static const char lan_serverCacheFileName[] = "uoservercache.dat";
-
-/* The cache compatibility marker is the combined byte count of the two
- * serialized arrays. It is 0x2eaf00 in the original build: 0x2e6300 bytes of
- * global-server records followed by 0x4c00 bytes of favorite records. */
-static const int32_t lan_serverCacheArrayBytes =
-    (int32_t)(sizeof(cls.globalServers) + sizeof(cls.favoriteServers));
+/* NOT_FROM_ORIGINAL_SOURCE: disposable version-3 cache holds global server
+ * metadata only. Favorites and both older combined caches are separate files. */
+static const char lan_serverCacheFileName[] = "opencoduo-browsercache.dat";
+static const int32_t lan_serverCacheArrayBytes = (int32_t)sizeof(cls.globalServers);
 
 /* Source: CoDUOMP.exe 0x00412500..0x0041250c.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_00412500_0041250d.mcode.
@@ -266,7 +265,7 @@ void CL_DisconnectPacket(netadr_t address)
         return;
     if (NET_CompareAdrSigned(&address, &clc.netchan.remoteAddress) != 0)
         return;
-    if (cls.realtime - clc.lastPacketTime <
+    if (cls.realTime - clc.lastPacketTime <
             CL_DISCONNECT_PACKET_GRACE_MSEC) {
         return;
     }
@@ -381,6 +380,27 @@ void CL_ServersResponsePacket(msg_t *message)
                parsedCount, globalServerCount);
 }
 
+/* NOT_FROM_ORIGINAL_SOURCE: retain complete color escapes at the storage
+ * boundary. Literal carets advance individually, so ^^1 is a literal caret
+ * followed by ^1, not an escaped pair of carets. Match browser name sorting's
+ * digit colors and extended ^# convention. */
+static void coduomp_copy_hostname(char *destination, size_t capacity, const char *source)
+{
+    if (capacity == 0)
+        return;
+    size_t output = 0;
+    while (*source != '\0' && output < capacity - 1) {
+        const size_t width = source[0] == '^' &&
+            ((source[1] >= '0' && source[1] <= '9') || source[1] == '#') ? 2u : 1u;
+        if (width > capacity - 1 - output)
+            break;
+        memcpy(destination + output, source, width);
+        output += width;
+        source += width;
+    }
+    destination[output] = '\0';
+}
+
 /* Source: CoDUOMP.exe 0x00415180..0x0041537e.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_00415180_0041537f.mcode and the exact
  * key strings at 0x0058e7e0/0x00593334..0x005933dc.
@@ -396,9 +416,7 @@ void CL_SetServerInfo(lan_server_info_t *server, const char *info,
     if (info != NULL) {
         server->clients = (uint8_t)coduo_crt_atoi(Info_ValueForKey(info, "clients"));
 
-        strncpy(server->hostName, Info_ValueForKey(info, "hostname"),
-                sizeof(server->hostName) - 1);
-        server->hostName[sizeof(server->hostName) - 1] = '\0';
+        coduomp_copy_hostname(server->hostName, sizeof(server->hostName), Info_ValueForKey(info, "hostname"));
 
         strncpy(server->mapName, Info_ValueForKey(info, "mapname"),
                 sizeof(server->mapName) - 1);
@@ -452,7 +470,7 @@ void CL_SetServerInfo(lan_server_info_t *server, const char *info,
  * The original helper has no Mac traceback symbol. Its role is proven by the
  * two ui_lastServerRefresh cvar format strings and the clean-server/client
  * accumulation over the selected browser list. */
-static void CL_UpdateServerRefreshCvars(lan_server_info_t *servers,
+static void CL_UpdateServerTotals(lan_server_info_t *servers,
                                         int32_t serverCount,
                                         lan_server_source_t source)
 {
@@ -490,7 +508,7 @@ void CL_SetServerInfoByAddress(netadr_t address, const char *info,
         if (NET_CompareAdrSigned(&address,
                                  &cls.localServers[index].address) == 0) {
             CL_SetServerInfo(&cls.localServers[index], info, pingTime);
-            CL_UpdateServerRefreshCvars(
+            CL_UpdateServerTotals(
                 cls.localServers, cls.numLocalServers,
                 LAN_SERVER_SOURCE_LOCAL);
         }
@@ -525,7 +543,7 @@ void CL_SetServerInfoByAddress(netadr_t address, const char *info,
                 break;
             }
             CL_SetServerInfo(&cls.globalServers[index], info, pingTime);
-            CL_UpdateServerRefreshCvars(
+            CL_UpdateServerTotals(
                 cls.globalServers, cls.numGlobalServers,
                 LAN_SERVER_SOURCE_GLOBAL);
         }
@@ -536,7 +554,7 @@ void CL_SetServerInfoByAddress(netadr_t address, const char *info,
         if (NET_CompareAdr(address,
                            cls.favoriteServers[index].address) != qfalse) {
             CL_SetServerInfo(&cls.favoriteServers[index], info, pingTime);
-            CL_UpdateServerRefreshCvars(
+            CL_UpdateServerTotals(
                 cls.favoriteServers, cls.numFavoriteServers,
                 LAN_SERVER_SOURCE_FAVORITES);
         }
@@ -674,8 +692,8 @@ void CL_ServerInfoPacket(netadr_t address, msg_t *message,
  * Evidence: coduomp/mcode/CoDUOMP/FUN_0041a4e0_0041a5a4.mcode.
  * Name and file-handle argument: exact same-module Mac symbol
  * LAN_LoadCachedServersInternal. Every read must return its complete byte
- * count. The original unsigned bounds reject a cache containing exactly the
- * nominal array capacity as well as corrupt negative counts. */
+ * count. NOT_FROM_ORIGINAL_SOURCE: version 3 stores only disposable globals,
+ * accepts full arrays, and never changes the persistent favorites list. */
 qboolean LAN_LoadCachedServersInternal(int32_t fileHandle)
 {
     int32_t cacheVersion;
@@ -690,14 +708,7 @@ qboolean LAN_LoadCachedServersInternal(int32_t fileHandle)
     if (FS_Read(&cls.numGlobalServers,
                 (int32_t)sizeof(cls.numGlobalServers), fileHandle) !=
             (int32_t)sizeof(cls.numGlobalServers) ||
-        (uint32_t)cls.numGlobalServers >= LAN_GLOBAL_SERVER_CAPACITY) {
-        return qfalse;
-    }
-
-    if (FS_Read(&cls.numFavoriteServers,
-                (int32_t)sizeof(cls.numFavoriteServers), fileHandle) !=
-            (int32_t)sizeof(cls.numFavoriteServers) ||
-        (uint32_t)cls.numFavoriteServers >= LAN_FAVORITE_SERVER_CAPACITY) {
+        (uint32_t)cls.numGlobalServers > LAN_GLOBAL_SERVER_CAPACITY) {
         return qfalse;
     }
 
@@ -708,13 +719,9 @@ qboolean LAN_LoadCachedServersInternal(int32_t fileHandle)
         return qfalse;
     }
 
-    if (FS_Read(cls.globalServers, (int32_t)sizeof(cls.globalServers),
-                fileHandle) != (int32_t)sizeof(cls.globalServers) ||
-        FS_Read(cls.favoriteServers,
-                (int32_t)sizeof(cls.favoriteServers), fileHandle) !=
-            (int32_t)sizeof(cls.favoriteServers)) {
+    if (FS_Read(cls.globalServers, (int32_t)sizeof(cls.globalServers), fileHandle) !=
+            (int32_t)sizeof(cls.globalServers))
         return qfalse;
-    }
 
     /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
     for (size_t serverIndex = 0;
@@ -728,33 +735,23 @@ qboolean LAN_LoadCachedServersInternal(int32_t fileHandle)
             return qfalse;
         }
     }
-    for (size_t serverIndex = 0;
-         serverIndex < LAN_FAVORITE_SERVER_CAPACITY; ++serverIndex) {
-        const lan_server_info_t *const server =
-            &cls.favoriteServers[serverIndex];
-        if (memchr(server->hostName, '\0', sizeof(server->hostName)) == NULL ||
-            memchr(server->mapName, '\0', sizeof(server->mapName)) == NULL ||
-            memchr(server->game, '\0', sizeof(server->game)) == NULL ||
-            memchr(server->gameType, '\0', sizeof(server->gameType)) == NULL) {
-            return qfalse;
-        }
-    }
     return qtrue;
 }
 
 /* Source: CoDUOMP.exe 0x0041a5b0..0x0041a617.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_0041a5b0_0041a618.mcode.
- * Name: exact same-module Mac symbol LAN_LoadCachedServers. A failed open or
- * malformed/truncated cache discards both active counts but deliberately does
- * not clear the backing arrays. */
+ * Name: exact same-module Mac symbol LAN_LoadCachedServers. Originally a
+ * failed cache discarded both counts without clearing the arrays.
+ * NOT_FROM_ORIGINAL_SOURCE: favorites now load independently, so a discarded
+ * browser cache cannot discard user data. */
 void LAN_LoadCachedServers(void)
 {
     int32_t fileHandle;
 
-    if (FS_SV_FOpenFileRead(
-            lan_serverCacheFileName, &fileHandle) == 0) {
+    coduomp_load_favorites(cls.favoriteServers, &cls.numFavoriteServers);
+    (void)FS_SV_FOpenFileRead(lan_serverCacheFileName, &fileHandle);
+    if (fileHandle == 0) {
         cls.numGlobalServers = 0;
-        cls.numFavoriteServers = 0;
         return;
     }
 
@@ -762,7 +759,6 @@ void LAN_LoadCachedServers(void)
     FS_FCloseFile(fileHandle);
     if (loaded == qfalse) {
         cls.numGlobalServers = 0;
-        cls.numFavoriteServers = 0;
         return;
     }
 
@@ -778,11 +774,16 @@ void LAN_LoadCachedServers(void)
  * active prefix is then restored to address order. */
 void LAN_SaveServersToCache(void)
 {
+    /* NOT_FROM_ORIGINAL_SOURCE: favorite saves are checked and independent of
+     * the disposable cache, including when opening that cache fails. */
+    coduomp_save_favorites(cls.favoriteServers, cls.numFavoriteServers);
     const int32_t fileHandle =
         FS_SV_FOpenFileWrite(lan_serverCacheFileName);
     int32_t cacheVersion = LAN_SERVER_CACHE_VERSION;
     int32_t serializedArrayBytes = lan_serverCacheArrayBytes;
 
+    if (fileHandle == 0)
+        return;
     (void)FS_Write(&cacheVersion, (int32_t)sizeof(cacheVersion), fileHandle);
 
     for (int32_t serverIndex = cls.numGlobalServers - 1;
@@ -811,14 +812,10 @@ void LAN_SaveServersToCache(void)
                         sizeof(cls.globalServers[0]), CL_CompareAdrSigned);
     (void)FS_Write(&cls.numGlobalServers,
                    (int32_t)sizeof(cls.numGlobalServers), fileHandle);
-    (void)FS_Write(&cls.numFavoriteServers,
-                   (int32_t)sizeof(cls.numFavoriteServers), fileHandle);
     (void)FS_Write(&serializedArrayBytes,
                    (int32_t)sizeof(serializedArrayBytes), fileHandle);
     (void)FS_Write(cls.globalServers, (int32_t)sizeof(cls.globalServers),
                    fileHandle);
-    (void)FS_Write(cls.favoriteServers,
-                   (int32_t)sizeof(cls.favoriteServers), fileHandle);
     FS_FCloseFile(fileHandle);
 }
 
@@ -1009,12 +1006,36 @@ void CL_GetPing(int32_t pingIndex, char *address, int32_t addressSize,
             reportedTime = 0;
     }
 
-    /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
+    /* NOT_FROM_ORIGINAL_SOURCE: hand over server info only once a reply has
+     * arrived. The original passes the request's info buffer while the ping
+     * is still pending, which applies an empty or stale info string to the
+     * browser entry. */
     const char *responseInfo =
         ping->pingMsec != 0 ? ping->serverInfo : NULL;
     CL_SetServerInfoByAddress(ping->address, responseInfo,
                               ping->pingMsec);
     *pingTime = reportedTime;
+}
+
+/* Source: CoDUOMP.exe 0x00416760..0x004167ae.
+ * Name: Quake 3 CL_UpdateServerInfo; the original keeps this body between
+ * CL_GetPing and CL_GetPingInfo without any caller. It republishes an occupied
+ * ping slot's stored time and info through CL_SetServerInfoByAddress. */
+void CL_UpdateServerInfo(int32_t pingIndex)
+{
+    /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
+    if ((uint32_t)pingIndex >= CL_MAX_PING_REQUESTS)
+        return;
+
+    const cl_ping_t *ping = &cl_pingList[pingIndex];
+    if (ping->address.port == 0)
+        return;
+
+    /* NOT_FROM_ORIGINAL_SOURCE: same pending-response metadata invariant as
+     * CL_GetPing. */
+    const char *responseInfo =
+        ping->pingMsec != 0 ? ping->serverInfo : NULL;
+    CL_SetServerInfoByAddress(ping->address, responseInfo, ping->pingMsec);
 }
 
 /* Source: CoDUOMP.exe 0x00416a90..0x00416d81.
@@ -1244,24 +1265,29 @@ void CL_ServerStatusResponse(netadr_t address, msg_t *message)
 
     const char *settings = MSG_ReadStringLine(message);
     Com_sprintf(serverStatus->responseText, CL_SERVER_STATUS_TEXT_SIZE,
-                "\x15%s", settings);
+                "%s", settings);
 
     if (serverStatus->printResponse != qfalse) {
         Com_Printf("Server settings:\n");
         const char *cursor = settings;
         while (*cursor != '\0') {
-            for (int32_t column = 0; column < 2; ++column) {
+            /* Retail stops the pair at the end of the text and copies the
+             * first character before testing for a separator
+             * (0x00416097..0x004160c7). */
+            for (int32_t column = 0; column < 2 && *cursor != '\0';
+                 ++column) {
                 char token[MAX_TOKEN_CHARS];
                 int32_t length = 0;
 
                 if (*cursor == '\\')
                     ++cursor;
-                while (*cursor != '\0' && *cursor != '\\' &&
-                       length < (int32_t)sizeof(token) - 1) {
+                while (*cursor != '\0') {
                     token[length++] = *cursor;
                     if (length >= (int32_t)sizeof(token) - 1)
                         break;
                     ++cursor;
+                    if (*cursor == '\\')
+                        break;
                 }
                 token[length] = '\0';
 
@@ -1291,9 +1317,12 @@ void CL_ServerStatusResponse(netadr_t address, msg_t *message)
                     "\\%s", player);
 
         if (serverStatus->printResponse != qfalse) {
-            int32_t score = 0;
-            int32_t ping = 0;
-            (void)sscanf(player, "%d %d", &score, &ping);
+            enum { CL_SERVER_STATUS_PLAYER_FIELDS = 2 };
+            /* Retail zeroes both fields, then ignores the "%d %d" count. */
+            int32_t scoreAndPing[CL_SERVER_STATUS_PLAYER_FIELDS] = {0, 0};
+            (void)coduo_crt_scan_ints(player, scoreAndPing, CL_SERVER_STATUS_PLAYER_FIELDS);
+            const int32_t score = scoreAndPing[0];
+            const int32_t ping = scoreAndPing[1];
 
             const char *name = strchr(player, ' ');
             if (name != NULL) {
@@ -1304,7 +1333,7 @@ void CL_ServerStatusResponse(netadr_t address, msg_t *message)
             if (name == NULL)
                 name = "unknown";
 
-            Com_Printf("%-2d    %-3d    %-3d    %s\n",
+            Com_Printf("%-2d   %-3d    %-3d   %s\n",
                        playerNumber, score, ping, name);
         }
 
@@ -1357,7 +1386,7 @@ void CL_ServerStatus_f(void)
  * Evidence: coduomp/mcode/CoDUOMP/FUN_004162e0_00416451.mcode.
  * Name and command behavior: exact same-module Mac symbol CL_LocalServers_f.
  * The two four-port broadcast passes cover 28960..28963. Resetting each local
- * record deliberately preserves its dirty byte, ping, and trailing strings. */
+ * record clears all of it except its dirty byte. */
 void CL_LocalServers_f(void)
 {
     enum {
@@ -1388,7 +1417,7 @@ void CL_LocalServers_f(void)
     for (int32_t index = 0; index < LAN_LOCAL_SERVER_CAPACITY; ++index) {
         const uint8_t dirty = cls.localServers[index].dirty;
         memset(&cls.localServers[index], 0,
-               offsetof(lan_server_info_t, ping));
+               sizeof(cls.localServers[index]));
         cls.localServers[index].dirty = dirty;
     }
 
@@ -1443,6 +1472,7 @@ void CL_GlobalServers_f(void)
     cls.pingUpdateSource = LAN_SERVER_SOURCE_GLOBAL;
     cls.numGlobalServerAddresses = 0;
     masterAddress.port = (uint16_t)BigShort(LAN_MASTER_PORT);
+    masterAddress.type = NA_IP;
 
     char query[LAN_MASTER_QUERY_SIZE];
     /* NOT_FROM_ORIGINAL_SOURCE: validate this recovered engine boundary input and state before use. */
@@ -1563,7 +1593,10 @@ void LAN_ResetPings(lan_server_source_t source)
         return;
     }
 
-    /* NOT_FROM_ORIGINAL_SOURCE: preserve this recovered boundary's validated input, state, and compatibility invariants. */
+    /* NOT_FROM_ORIGINAL_SOURCE: also drop outstanding ping requests. The
+     * original only marks each listed server's ping unknown (-1), so replies
+     * to requests sent before the reset still fill in the refreshed list
+     * with stale times. */
     for (int32_t pingIndex = 0; pingIndex < CL_MAX_PING_REQUESTS; ++pingIndex) {
         cl_pingList[pingIndex].address.port = 0;
     }
@@ -1620,8 +1653,7 @@ int32_t LAN_AddServer(lan_server_source_t source, const char *name,
 
     lan_server_info_t *server = &servers[*serverCount];
     server->address = parsedAddress;
-    strncpy(server->hostName, name, sizeof(server->hostName) - 1);
-    server->hostName[sizeof(server->hostName) - 1] = '\0';
+    coduomp_copy_hostname(server->hostName, sizeof(server->hostName), name);
     server->dirty = 1;
     ++*serverCount;
 
@@ -2005,6 +2037,10 @@ int32_t LAN_CompareServers(lan_server_source_t source,
         return 0;
     }
 
+    /* Tie breakers keep the requested direction only for the ping key;
+     * for every other key they are ascending. */
+    if (comparison == 0 && sortKey != LAN_SERVER_SORT_PING)
+        sortDescending = qfalse;
     /* COMPATIBILITY_PATCH (NOT_FROM_ORIGINAL_SOURCE): keep equal primary keys
      * stable under the complete user-facing server identity. */
     if (comparison == 0)
@@ -2108,5 +2144,5 @@ qboolean LAN_ServerIsDirty(lan_server_source_t source, int32_t serverIndex)
 
     if (serverIndex < 0 || serverIndex >= serverCount)
         return qfalse;
-    return servers[serverIndex].dirty != 0 ? qtrue : qfalse;
+    return servers[serverIndex].dirty;
 }

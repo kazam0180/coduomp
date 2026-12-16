@@ -44,8 +44,7 @@ void CG_SpawnRailCoreSegment(const vec3_t start, const vec3_t end,
     /* 300430be MOV ECX,[cg_railTrailTime_vmCvar.integer]; 300430c4 MOV EDX,[cg.time];
      * 300430ca ADD EDX,ECX; 300430cc MOV [EAX+0x10],EDX:
      * le->endTime = cg.time + cg_railTrailTime_vmCvar.integer. */
-    le->endTime = coduo_int32_from_bits(
-        cg_time + (uint32_t)cg_railTrailTime_vmCvar.integer);
+    le->endTime = coduo_wrap_add_i32(cg.time, cg_railTrailTime_vmCvar.integer);
 
     /* 300430cf FILD [cg_railTrailTime_vmCvar.integer]; 300430d5 FSTP [ESP+8] (spill to float);
      * 300430d9 FLD [0x3007bce0](=1.0f); 300430df FDIV [ESP+8];
@@ -53,7 +52,7 @@ void CG_SpawnRailCoreSegment(const vec3_t start, const vec3_t end,
      * The x87 divide operates on the float-rounded lifetime (FILD -> FSTP dword). */
     float lifetime = (float)coduo_int32_from_bits(
         (uint32_t)cg_railTrailTime_vmCvar.integer);
-    le->lifeRate = (float)(1.0L / (long double)lifetime);
+    le->lifeRate = (float)(1.0L / (WIDE_FLOAT)lifetime);
 
     /* 300430ec MOV [EAX+0x50],0x7: le->refEntity.reType = RT_RAIL_CORE. */
     le->refEntity.reType = RT_RAIL_CORE;
@@ -61,13 +60,13 @@ void CG_SpawnRailCoreSegment(const vec3_t start, const vec3_t end,
     /* 300430e6 FILD [cg.time]; 300430f3 FSTP [ESP+8]; 300430f7 FLD [ESP+8];
      * 300430fb FDIV [0x3007be88](=1000.0f); 30043101 FSTP [EAX+0xc8]:
      * le->refEntity.shaderTime = (float)cg.time / 1000.0f (ms -> seconds). */
-    float timeMilliseconds = (float)coduo_int32_from_bits(cg_time);
+    float timeMilliseconds = (float)cg.time;
     le->refEntity.shaderTime = (float)(
-        (long double)timeMilliseconds / 1000.0L);
+        (WIDE_FLOAT)timeMilliseconds / 1000.0L);
 
-    /* 30043107 MOV ECX,[cg_railCoreShader]; 3004310d MOV [EAX+0xb8],ECX:
-     * le->refEntity.spriteShaderHandle = cg_railCoreShader (registered "railCore"). */
-    le->refEntity.spriteShaderHandle = cg_railCoreShader;
+    /* 30043107 MOV ECX,[cgs.media.railCoreShader]; 3004310d MOV [EAX+0xb8],ECX:
+     * le->refEntity.spriteShaderHandle = cgs.media.railCoreShader (registered "railCore"). */
+    le->refEntity.spriteShaderHandle = cgs.media.railCoreShader;
 
     /* 30043113..30043127 copy [EBX+0/4/8] into [EAX+0x94/0x98/0x9c]:
      * le->refEntity.origin = start. */

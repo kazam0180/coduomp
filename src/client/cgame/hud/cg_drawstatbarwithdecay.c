@@ -29,7 +29,7 @@
 // game_mp_uo is a server gentity_t player routine (client_commands.c). This is a
 // cgame 2D HUD draw, not StopFollowing. The exact original name is unresolved; the
 // role (health bar with a time-decaying trailing indicator) is proven, so a role
-// name is used. At 0x3002f9d4 EBX still holds cg_snap when [EBX+0x128] loads the
+// name is used. At 0x3002f9d4 EBX still holds cg.snap when [EBX+0x128] loads the
 // numerator, making it snapshot+0x128 == playerState+0x11c (health). Only after
 // that load does 0x3002f9e0 advance EBX by 0x0c to the embedded playerState; the
 // denominator load [EBX+0x124] is therefore
@@ -59,9 +59,9 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
                              const rectDef_t *rect /* EDI */,
                              int32_t hShader)
 {
-    /* 0x3002f9d4 loads cg_snap into EBX. The health load at 0x3002f9da occurs
+    /* 0x3002f9d4 loads cg.snap into EBX. The health load at 0x3002f9da occurs
      * before 0x3002f9e0 adds 0x0c and turns EBX into the playerState base. */
-    const snapshot_t *snapshot = cg_snap;
+    const snapshot_t *snapshot = cg.snap;
     const playerState_t *ps = &snapshot->ps;
 
     /* .rdata float pool @0x3007bce0 (bytes dumped from the DLL):
@@ -87,7 +87,7 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
      * never stored to a float slot (the FCOM at 0x3002fa73 and the FSUBR at
      * 0x3002fa80 both consume it unrounded, and the unused path discards it with
      * FSTP ST0 at 0x3002fb3a), so it is long double, not float. */
-    long double barWidthFrac; /* surviving x87 ST(0): the width multiplier of segment 1 */
+    WIDE_FLOAT barWidthFrac; /* surviving x87 ST(0): the width multiplier of segment 1 */
     int   drawFirst;       /* whether the first (live) segment is painted */
 
     // 0x3002f9da..0x3002fa11: compute frac = health/maxHealth, but only if both are
@@ -101,8 +101,8 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
          * float before the divide (no FSTP DWORD). (long double)health keeps the
          * dividend exact and the implicit conversion keeps the divisor exact; a
          * (float) cast on either would round it under -std=c11. */
-        long double quotient =
-            (long double)health / ps->stats[STAT_MAX_HEALTH]; /* FILD/FIDIV */
+        WIDE_FLOAT quotient =
+            (WIDE_FLOAT)health / ps->stats[STAT_MAX_HEALTH]; /* FILD/FIDIV */
         frac = (float)quotient;      /* 0x3002fa02 FST [ESP+8] */
         /* TEST AH,0x05; JP accepts ordered >= and unordered. The integer
          * numerator/divisor guards make unordered unreachable in normal state,
@@ -142,12 +142,12 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
 
     if (drawFirst) {
         // 0x3002fa3c..0x3002fa6f: build the four scaled coordinates of segment 1.
-        float x = cgs_screenXScale * rect->x;      /* [ESP+0x18] */
-        float y = cgs_screenYScale * rect->y;      /* [ESP+0x14] */
+        float x = cgs.screenXScale * rect->x;      /* [ESP+0x18] */
+        float y = cgs.screenYScale * rect->y;      /* [ESP+0x14] */
         scaledFillW = (float)(
-            (long double)frac * (long double)rect->w *
-            (long double)cgs_screenXScale); /* [ESP+0x10] */
-        float h = cgs_screenYScale * rect->h;      /* [ESP+0x0c] */
+            (WIDE_FLOAT)frac * (WIDE_FLOAT)rect->w *
+            (WIDE_FLOAT)cgs.screenXScale); /* [ESP+0x10] */
+        float h = cgs.screenYScale * rect->h;      /* [ESP+0x0c] */
 
         // 0x3002fa73 FCOM 0.5f (0x3007bce8); TEST AH,0x41; JNZ 0x3002faf2 -> the
         // green path runs when barWidthFrac <= 0.5, the white-fade path when it is
@@ -157,7 +157,7 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
             //   t = 1.0 - barWidthFrac; color[0] = 2*(t*color[0]); color[2] = 2*(t*color[2]);
             // t is never stored (FSUBR leaves it in st0, FLD ST0 duplicates it), so
             // it is long double; each color component rounds once, at its own FSTP.
-            long double t = one - barWidthFrac;   /* FSUBR 1.0 : ST0 = 1.0 - ST0 */
+            WIDE_FLOAT t = one - barWidthFrac;   /* FSUBR 1.0 : ST0 = 1.0 - ST0 */
             color[0] = (t * color[0]) + (t * color[0]); /* FLD ST0; FMUL [ESI]; FADD ST0,ST0 */
             color[2] = (t * color[2]) + (t * color[2]); /* FMUL [ESI+8]; FADD ST0,ST0 */
         } else {
@@ -201,7 +201,7 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
             // decrement by cg.frametime (ms) and floor at 0.
             int32_t held = coduo_int32_from_bits(
                 (uint32_t)cg_statBarHoldTimer -
-                (uint32_t)cg_frametime); /* SUB [0x304831ac] */
+                (uint32_t)cg.frametime); /* SUB [0x304831ac] */
             cg_statBarHoldTimer = held;
             if (held < 0) {                                /* JNS: keep when >= 0 */
                 cg_statBarHoldTimer = 0;                   /* 0x3002fb90 */
@@ -213,12 +213,12 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
             // FST-keep (0x3002fbae FST, not FSTP): the store to cg_statBarDisplayFrac
             // rounds a copy to float, but the FCOMP at 0x3002fbb4 tests the
             // UNROUNDED 80-bit chain, so the compare runs on `display` as long double.
-            /* 0x3002fb9c FILD cg_frametime; FMUL decayRatePerMs -- cg_frametime is
+            /* 0x3002fb9c FILD cg.frametime; FMUL decayRatePerMs -- cg.frametime is
              * FILD'd straight into the multiply (no FSTP DWORD), so no (float) cast. */
-            long double display =
-                (long double)cg_statBarDisplayFrac -
-                (long double)coduo_int32_from_bits((uint32_t)cg_frametime) *
-                    (long double)decayRatePerMs; /* FILD;FMUL;FSUBR */
+            WIDE_FLOAT display =
+                (WIDE_FLOAT)cg_statBarDisplayFrac -
+                (WIDE_FLOAT)coduo_int32_from_bits((uint32_t)cg.frametime) *
+                    (WIDE_FLOAT)decayRatePerMs; /* FILD;FMUL;FSUBR */
             cg_statBarDisplayFrac = (float)display;        /* 0x3002fbae FST (no pop) */
             if (display <= frac) {                         /* FCOMP [ESP+8]; !(display>frac) */
                 cg_statBarDisplayFrac = frac;                 /* 0x3002fbbf */
@@ -233,16 +233,16 @@ void CG_DrawStatBarWithDecay(float *color /* ESI */,
         float display = cg_statBarDisplayFrac;
         // 0x3002fc01..0x3002fc52: coordinates of the trailing segment.
         float trailX = (float)(
-            ((long double)frac * (long double)rect->w +
-             (long double)rect->x) *
-            (long double)cgs_screenXScale);                                   /* [ESP+0x20] */
-        float trailY = cgs_screenYScale * rect->y;                             /* [ESP+0x1c] */
+            ((WIDE_FLOAT)frac * (WIDE_FLOAT)rect->w +
+             (WIDE_FLOAT)rect->x) *
+            (WIDE_FLOAT)cgs.screenXScale);                                   /* [ESP+0x20] */
+        float trailY = cgs.screenYScale * rect->y;                             /* [ESP+0x1c] */
         /* 0x3002fc2c executes after two pushes, so [esp+0x10] aliases the
          * original live-frac slot [esp+0x08], not scaledFillW [esp+0x10]. */
         float trailW = (float)(
-            ((long double)display - (long double)frac) *
-            (long double)rect->w * (long double)cgs_screenXScale);             /* [ESP+0x18] */
-        float trailH = cgs_screenYScale * rect->h;                             /* [ESP+0x14] */
+            ((WIDE_FLOAT)display - (WIDE_FLOAT)frac) *
+            (WIDE_FLOAT)rect->w * (WIDE_FLOAT)cgs.screenXScale);             /* [ESP+0x18] */
+        float trailH = cgs.screenYScale * rect->h;                             /* [ESP+0x14] */
 
         // 0x3002fc46: force the trailing bar RGB to red (1,0,0), retaining
         // the caller's alpha; EAX=0 from XOR sets color[1],color[2].

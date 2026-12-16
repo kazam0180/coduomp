@@ -2,6 +2,7 @@
 #define CODUO_UI_FUNCTIONS_H
 
 
+#include "compat/coduo_x87_eval.h"
 #include "compat/coduo_fp_conversion.h"
 #include "compat/coduo_int32_bits.h"
 #include "compat/coduo_native_x87.h"
@@ -88,13 +89,40 @@ void trap_Key_GetBindingBuf(int32_t keynum, char *buffer,
 void trap_Key_SetBinding(int32_t keynum, const char *binding);
 void trap_GetAutoUpdate(void);
 qboolean trap_RunningGame(void);
-long double ui_compat_display_cvar_value(const char *name);
-void ui_compat_lan_load_cached_servers(void);
-qboolean ui_compat_lan_server_is_punkbuster(int32_t source, int32_t server);
-void ui_compat_lan_remove_server(int32_t source, const char *address);
-void ui_compat_set_pb_client_status(int32_t status);
-qboolean ui_compat_verify_cd_key(const char *key, const char *checksum);
-void ui_compat_set_cd_key(const char *key, const char *checksum);
+WIDE_FLOAT ui_compat_display_cvar_value(const char *name);
+void trap_LAN_LoadCachedServers(void);
+qboolean trap_LAN_GetServerPunkBuster(int32_t source, int32_t server);
+void trap_LAN_RemoveServer(int32_t source, const char *address);
+void trap_SetPbClStatus(int32_t status);
+qboolean trap_VerifyCDKey(const char *key, const char *checksum);
+void trap_SetCDKey(const char *key, const char *checksum);
+void trap_Cvar_Reset(const char *name);
+void trap_Cvar_Create(const char *name, const char *value, int32_t flags);
+void trap_Cvar_InfoStringBuffer(int32_t bit, char *buffer, int32_t bufferSize);
+int32_t trap_Argc(void);
+int32_t trap_FS_Seek(int32_t handle, int32_t offset, int32_t origin);
+void trap_FS_Write(const void *buffer, int32_t length, int32_t handle);
+int32_t trap_FS_Delete(const char *filename);
+float UI_ClampCvar(float min, float max, float value);
+void trap_R_AddPolyToScene(qhandle_t shader, int32_t numVerts, const polyVert_t *verts);
+void trap_R_AddLightToScene(const vec3_t origin, float intensity, float r, float g, float b);
+void trap_R_AddCoronaToScene(const vec3_t origin, float r, float g, float b, float scale, int32_t id, qboolean visible);
+void trap_MSS_FadeAllSounds(float volume, int32_t fadeTime);
+qboolean trap_Key_IsDown(int32_t keynum);
+void trap_GetClipboardData(char *buffer, int32_t bufferSize);
+int32_t trap_LAN_GetLocalServerCount(void);
+void trap_LAN_GetLocalServerAddressString(int32_t n, char *buffer, int32_t bufferSize);
+int32_t trap_LAN_GetGlobalServerCount(void);
+void trap_LAN_GetGlobalServerAddressString(int32_t n, char *buffer, int32_t bufferSize);
+int32_t trap_LAN_GetPingQueueCount(void);
+void trap_LAN_ClearPing(int32_t n);
+void trap_LAN_GetPing(int32_t n, char *buffer, int32_t bufferSize, int32_t *pingTime);
+void trap_LAN_GetPingInfo(int32_t n, char *buffer, int32_t bufferSize);
+int32_t trap_MemoryRemaining(void);
+void trap_GetCDKey(char *key, int32_t keySize, char *checksum, int32_t checksumSize);
+int32_t trap_PC_AddGlobalDefine(char *define);
+void *trap_Z_MallocInternal(int32_t size);
+void trap_Z_FreeInternal(void *pointer);
 void UI_Test_f(void);
 
 /* vmMain commands 13..16 are identified by the executable callers and the
@@ -241,9 +269,9 @@ void UI_UpdatePendingPings(void);
 void UI_ClearDisplayedServers(void);
 void UI_UpdateDisplayServers(void);
 void UI_AddServerToFavoritesList(const char *name, const char *address);
-void UI_BinaryServerInsertion(int32_t index, int32_t server);
+void UI_InsertServerIntoDisplayList(int32_t index, int32_t server);
 void UI_RemoveServerFromDisplayList(int32_t server);
-void UI_InsertServerIntoDisplayList(int32_t server);
+void UI_BinaryServerInsertion(int32_t server);
 void UI_BuildServerDisplayList(int32_t force);
 void UI_StopServerRefresh(void);
 void UI_BuildServerStatus(qboolean force);

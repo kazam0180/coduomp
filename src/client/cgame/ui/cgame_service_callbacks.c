@@ -9,7 +9,7 @@
 #include "compat/crt/atof_compat.h"
 #include "client/cgame/globals.h"
 
-long double CG_Cvar_Get(const char *name) /* 0x3002d530 */
+WIDE_FLOAT CG_Cvar_Get(const char *name) /* 0x3002d530 */
 {
     char buffer[128] = {0};
     cgame_syscall(CG_CVAR_VARIABLE_STRING_BUFFER, (intptr_t)name,
@@ -17,7 +17,7 @@ long double CG_Cvar_Get(const char *name) /* 0x3002d530 */
     /* 0x3002d56f CALL atof; authoritative Win32 returns immediately with the
      * binary64 value still in ST0.  Keep that value in the display-context
      * carrier; consumers perform their own proven binary32/binary64 stores. */
-    return (long double)coduo_compat_atof(buffer);
+    return (WIDE_FLOAT)coduo_compat_atof(buffer);
 }
 
 int32_t CG_OwnerDrawWidth(int32_t ownerDraw, int32_t font,
@@ -30,11 +30,11 @@ int32_t CG_OwnerDrawWidth(int32_t ownerDraw, int32_t font,
 
     if (ownerDraw == OWNERDRAW_WIDTH_GAMETYPE)
         return coduo_int32_from_bits((uint32_t)cgame_syscall(
-            CG_R_TEXT_WIDTH, (intptr_t)cgs_gametype, font,
+            CG_R_TEXT_WIDTH, (intptr_t)cgs.gametype, font,
             CG_FloatBits(scale), 0));
     if (ownerDraw != OWNERDRAW_WIDTH_FRAGGED_BY) return 0;
-    const char *text = cg_fraggedByName[0] != '\0'
-        ? va("Fragged by %s", cg_fraggedByName) : g_str_empty;
+    const char *text = cg.killerName[0] != '\0'
+        ? va("Fragged by %s", cg.killerName) : g_str_empty;
     return coduo_int32_from_bits((uint32_t)cgame_syscall(
         CG_R_TEXT_WIDTH, (intptr_t)text, font, CG_FloatBits(scale), 0));
 }

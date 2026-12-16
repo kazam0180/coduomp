@@ -168,7 +168,7 @@ float CG_DrawObjectiveInfo(const cgScoreboardDrawCtx_t *drawCtx,
 
     y += SCOREBOARD_OBJECTIVE_BOTTOM_PAD;
 
-    if (cg_snap == NULL && cg_updateScreenActive == 0) {
+    if (cg.snap == NULL && cg_updateScreenActive == 0) {
         char hunkUsageString[LOADING_HUNK_USAGE_BUFFER_SIZE];
         const char *serverInfo;
         const char *mapName;
@@ -189,7 +189,7 @@ float CG_DrawObjectiveInfo(const cgScoreboardDrawCtx_t *drawCtx,
         }
 
         serverInfo =
-            &cg_gameState.stringData[cg_gameState.stringOffsets[0]];
+            &cgs.gameState.stringData[cgs.gameState.stringOffsets[0]];
         mapName = Info_ValueForKey(serverInfo, "mapname");
         if (mapName != NULL && mapName[0] != '\0') {
             levelshotShader = trap_R_RegisterShaderNoMip(
@@ -204,10 +204,10 @@ float CG_DrawObjectiveInfo(const cgScoreboardDrawCtx_t *drawCtx,
         }
 
         trap_R_SetColor(NULL);
-        trap_R_DrawStretchPic(CG_FloatBits(cgs_screenXScale * 0.0f),
-                              CG_FloatBits(cgs_screenYScale * 0.0f),
-                              CG_FloatBits(cgs_screenXScale * 640.0f),
-                              CG_FloatBits(cgs_screenYScale * 480.0f),
+        trap_R_DrawStretchPic(CG_FloatBits(cgs.screenXScale * 0.0f),
+                              CG_FloatBits(cgs.screenYScale * 0.0f),
+                              CG_FloatBits(cgs.screenXScale * 640.0f),
+                              CG_FloatBits(cgs.screenYScale * 480.0f),
                               CG_FloatBits(0.0f),
                               CG_FloatBits(0.0f),
                               CG_FloatBits(1.0f),
@@ -229,9 +229,9 @@ float CG_DrawObjectiveInfo(const cgScoreboardDrawCtx_t *drawCtx,
              * the single rounding and the unrounded compare. (Same shape as
              * cg_drawinformation.c.) */
             int32_t hunkUsed = coduo_int32_from_bits(
-                (uint32_t)cgame_syscall(CG_HUNK_USED));
-            long double progressRaw =
-                (long double)hunkUsed / (long double)expectedHunkUsage;
+                (uint32_t)trap_Hunk_Used());
+            WIDE_FLOAT progressRaw =
+                (WIDE_FLOAT)hunkUsed / (WIDE_FLOAT)expectedHunkUsage;
             float progress = (float)progressRaw; /* 0x30036c7b FST DWORD [0x10] */
 
             if (progressRaw > 1.0f) {

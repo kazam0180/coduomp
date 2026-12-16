@@ -33,6 +33,6 @@
 
 void CG_EndShellShockMouse(void)
 {
-    cg_shellshockMouseSensitivityScale = 1.0f;
-    cgame_syscall(CG_SET_SHELLSHOCK_MOUSE_LIMITS, 0, 0);
+    cg.shellshockMouseSensitivityScale = 1.0f;
+    trap_SetShellshockMouseLimits(0.0f, 0.0f);
 }

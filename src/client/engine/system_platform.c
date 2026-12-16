@@ -44,6 +44,15 @@ uint32_t sysExecutableChecksum;       /* original 0x009ceda8 */
 static char sysCurrentUser[SYS_USER_NAME_CAPACITY];
                                         /* original 0x009d0518..0x009d0917 */
 
+/* Source: CoDUOMP.exe 0x0046be00..0x0046be09, the address Sys_Init registers
+ * for net_restart (0x0046be28). Its body repeats NET_Restart_f
+ * (0x0046dfe0..0x0046dfe9).
+ * Name: Quake 3 win_main.c Sys_Net_Restart_f. */
+void Sys_Net_Restart_f(void)
+{
+    NET_Restart_f();
+}
+
 /* Source: CoDUOMP.exe 0x0046be10..0x0046c26a.
  * Evidence: coduomp/mcode/CoDUOMP/FUN_0046be10_0046c26b.mcode, the exact
  * strings at 0x0059efdc..0x0059f2bf, and the imported Win32 calls.
@@ -54,7 +63,7 @@ void Sys_Init(void)
 
 
     Cmd_AddCommand("in_restart", IN_Restart);
-    Cmd_AddCommand("net_restart", NET_Restart_f);
+    Cmd_AddCommand("net_restart", Sys_Net_Restart_f);
 
     /* NOT_FROM_ORIGINAL_SOURCE: native Unix renderers do not consume the
      * Win32 architecture/instance/window-procedure cvars. */
@@ -643,6 +652,9 @@ void *Sys_LoadDll(const char *moduleName, char *loadedPath,
     if (Q_strncmp(moduleName, "game", 4) != 0) {
         int32_t fileHandle;
         qboolean packagedCopyMatches = qfalse;
+        /* The fallback path keeps the pack's game directory once a pack copy
+         * was found (0x0046b897 lea ebp, reused at 0x0046b8f2). */
+        const char *fallbackGame = game;
         const char *const packagedModuleName =
             reconstructedClientModule != qfalse
                 ? pureIdentityName
@@ -655,8 +667,9 @@ void *Sys_LoadDll(const char *moduleName, char *loadedPath,
             FS_FCloseFile(fileHandle);
             if (pack != NULL &&
                 reconstructedClientModule == qfalse) {
+                fallbackGame = pack->pakGamename;
                 FS_BuildOSPath_Internal(
-                    basePath, pack->pakGamename, dllName, dllPath, qfalse);
+                    basePath, fallbackGame, dllName, dllPath, qfalse);
                 packagedCopyMatches = Sys_FilesMatch(dllName, dllPath);
             }
         }
@@ -672,7 +685,7 @@ void *Sys_LoadDll(const char *moduleName, char *loadedPath,
                 basePath,
                 reconstructedClientModule != qfalse
                     ? "main"
-                    : game,
+                    : fallbackGame,
                 dllName, dllPath, qfalse);
         }
     }
