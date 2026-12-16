@@ -77,7 +77,8 @@ top_include = include_directories('src', '.')
 build_identity_h = custom_target('coduomp_build_identity',
   output: 'coduomp_build_identity.h',
   command: [find_program('sh'), root + '/tools/build-identity.sh', root, '@OUTPUT@'],
-  build_by_default: true)
+  build_by_default: true,
+  build_always_stale: true)
 
 # Source manifests live in meson/sources/*.txt.  They are one path per line so
 # they remain reviewable without turning meson.build into a thousand-line
